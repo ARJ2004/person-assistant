@@ -1,0 +1,17 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; uname -m; ls /Applications | grep -i xcode; swift --version; which claude codex xcodegen gh git unzip swiftlint swiftformat || true
+          system_profiler SPDisplaysDataType | head -20
+          screencapture -x /tmp/a.png && ls -la /tmp/a.png || echo no-screen
