@@ -175,7 +175,7 @@ public enum DemoData {
             try store.save(ChatThread(id: ids.live, projectID: ids.portal, title: "Does the calendar use the same date?", createdAt: ago(3), updatedAt: ago(1)))
             try store.insert(ChatMessage(id: newID(), chatID: ids.live, author: .user, text: "Does the calendar use the same date?", createdAt: ago(1)))
             let run = Run(id: newID(), chatID: ids.live, projectID: ids.portal, engine: .claudeCode, stage: .chat, attempt: 1, state: .running, priority: 5,
-                          spec: RunSpec(access: .readProject, conversation: .oneOff, workingFolder: "/", prompt: "", rules: "", maxTurns: 1, timeout: 1), queuedAt: ago(1))
+                          spec: RunSpec(access: .readProject, conversation: .oneOff, workingFolder: "/", prompt: "", rules: "", schema: nil, maxTurns: 1, timeout: 1), queuedAt: ago(1))
             try store.insert(run)
             assistant.live.begin(run.id)
             assistant.live.append("Yes. The calendar places each order on `order.delivery_date`, in `src/pages/orders/DeliveryCalendar.tsx:2`.\n\n```tsx\n<Day key={order.id} date={order.delivery_date} />", to: run.id)
