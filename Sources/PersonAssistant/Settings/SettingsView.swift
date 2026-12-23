@@ -40,7 +40,9 @@ struct SettingsView: View {
             }
             EngineChecks(engine: model.settings.engine)
             HStack(spacing: 10) {
-                Button("Check again") { model.perform { await model.checkEngine(model.settings.engine) } }.buttonStyle(.small)
+                if model.probes[model.settings.engine]?.isReady == true {
+                    Button("Check again") { model.perform { await model.checkEngine(model.settings.engine) } }.buttonStyle(.small)
+                }
                 Text("The app never sees your password. You sign in to \(model.settings.engine.programName) yourself.")
                     .font(.control).foregroundStyle(Theme.second)
             }

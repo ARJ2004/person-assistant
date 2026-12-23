@@ -43,6 +43,8 @@ private struct MainWindow: View {
                 // Nothing typed for one request may show up in the next one.
                 .id(model.screen)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Keeps what scrolls from showing through the title bar.
+                .padding(.top, 1)
                 .background(Theme.window)
                 .toolbar {
                     ToolbarItem(placement: .navigation) {
@@ -51,7 +53,8 @@ private struct MainWindow: View {
                     }
                 }
         }
-        .toolbarBackground(Theme.window, for: .windowToolbar)
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .modifier(NoWindowTitle())
         .onChange(of: model.screen) { old, _ in
             if isGoingBack { isGoingBack = false } else { earlier = (earlier + [old]).suffix(30) }
         }
@@ -87,10 +90,26 @@ private struct WindowLook: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 
     private final class Finder: NSView {
+        private var watcher: NSObjectProtocol?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.titleVisibility = .hidden
-            window?.titlebarAppearsTransparent = true
+            if let watcher { NotificationCenter.default.removeObserver(watcher) }
+            guard let window else { return }
+            window.titlebarAppearsTransparent = true
+            Self.hideTitle(of: window)
+            // SwiftUI shows the title again when it rebuilds the toolbar.
+            watcher = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { note in
+                MainActor.assumeIsolated { (note.object as? NSWindow).map(Self.hideTitle) }
+            }
         }
+        private static func hideTitle(of window: NSWindow) {
+            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
+        }
+    }
+}
+
+private struct NoWindowTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) { content.toolbar(removing: .title) } else { content }
     }
 }

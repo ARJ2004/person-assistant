@@ -24,6 +24,7 @@ struct Sidebar: View {
                 SidebarRow(title: "Settings", symbol: "gearshape", isSelected: model.screen == .settings) { model.screen = .settings }
             }.padding(.horizontal, 12).padding(.vertical, 12)
         }
+        .padding(.top, 1)
         .background(Theme.sidebar)
         .accessibilityElement(children: .contain).accessibilityLabel("Main")
     }
@@ -104,7 +105,7 @@ struct SidebarRow: View {
                 WaitingCount(count: count)
             }
             .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .background(isSelected ? Theme.selected : isHovered ? Theme.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(isSelected ? Theme.ink.opacity(0.1) : isHovered ? Theme.ink.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain).onHover { isHovered = $0 }.help(title)

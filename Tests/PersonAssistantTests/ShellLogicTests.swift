@@ -4,9 +4,9 @@ import XCTest
 @testable import PersonAssistant
 
 final class MessageCutTests: XCTestCase {
-    func testAListStartsARequestAtEachItemAndKeepsTheOpeningApart() throws {
+    func testAListStartsARequestAtEachItemAndTheOpeningGoesWithTheFirst() throws {
         let cut = try XCTUnwrap(MessageCut("Two things:\n1. Show the phone number\non the printed order.\n2. Fix the filter."))
-        XCTAssertEqual(cut.parts, ["Two things:", "1. Show the phone number\non the printed order.", "2. Fix the filter."])
+        XCTAssertEqual(cut.parts, ["Two things:\n1. Show the phone number\non the printed order.", "2. Fix the filter."])
     }
 
     func testAListWithNoOpeningGivesOneRequestForEachItem() throws {

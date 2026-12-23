@@ -24,7 +24,19 @@ enum ShellPictures {
         if let saved = model.drafts.first { draft.load(saved.id) }
         draft.cut = MessageCut(draft.text)
         let problem = try? JSON.decode(EngineProblem.self, from: #"{"engine":"claude_code","failure":{"signedOut":{}},"action":"claude auth login"}"#)
+        let id = model.projects.first?.id ?? ""
+        let scan = try? JSON.decode(ProjectScan.self, from: #"{"languages":["TypeScript","SQL"],"fileCount":1240,"suggestedCommands":[],"secretFiles":["config/live.properties",".env.production"]}"#)
         return [
+            ("settings-middle", AnyView(SettingsView().defaultScrollAnchor(.center))),
+            ("settings-end", AnyView(SettingsView().defaultScrollAnchor(.bottom))),
+            ("project-settings-middle", AnyView(ProjectSettingsView(projectID: id).defaultScrollAnchor(.center))),
+            ("project-settings-end", AnyView(ProjectSettingsView(projectID: id).defaultScrollAnchor(.bottom))),
+            ("home-end", AnyView(HomeView(projectID: nil).defaultScrollAnchor(.bottom))),
+            ("setup-questions", AnyView(WithSetup(project: id, isFinal: false))),
+            ("setup-guide", AnyView(WithSetup(project: id, isFinal: true))),
+            ("added-project", AnyView(model.projects.first.map { project in
+                VStack(alignment: .leading, spacing: 22) { AddedProject(project: project, scan: scan, folders: []) }.padding(40).background(Theme.window)
+            })),
             ("first-start-check", AnyView(FirstStartView(step: .check).frame(width: 880, height: 620))),
             ("split", AnyView(QuickPasteView(editor: draft, close: {}).frame(width: 760, height: 560))),
             ("home-empty", AnyView(ScreenScroll { EmptyHome(editor: DraftEditor(model: model), projectID: nil) }.frame(width: 1000, height: 760))),
@@ -33,5 +45,21 @@ enum ShellPictures {
             ("menu", AnyView(MenuBarContent(delegate: AppDelegate()).padding(20).background(Theme.sidebar))),
             ("icon", AnyView(Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 512, height: 512)))
         ]
+    }
+}
+
+/// Project settings with setup waiting for answers, or for the guide to be checked.
+private struct WithSetup: View {
+    let project: RowID
+    let isFinal: Bool
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ProjectSettingsView(projectID: project).frame(width: 900, height: 700).onAppear {
+            let questions = #"[{"text":"Who has to approve a change to payroll?","depends":"Whether a report tells you to ask first.","choices":["The HR lead","Nobody"],"suggestion":"The HR lead"}]"#
+            let text = #"{"guide":"# HR App\n\n- Leave is counted in days, never hours.\n- payslips are made by a nightly job.","questions":\#(isFinal ? "[]" : questions),"answers":[],"commands":[{"command":"npm run test","why":"Runs the unit tests"}],"words":["leave","payslip"],"isFinal":\#(isFinal)}"#
+            guard let draft = try? JSON.decode(SetupDraft.self, from: text) else { return }
+            try? model.store.saveSetting("setup:\(project)", draft)
+        }
     }
 }

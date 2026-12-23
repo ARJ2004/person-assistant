@@ -102,7 +102,7 @@ private struct VoiceNoteRow: View {
                 Text(note.name).font(.control).lineLimit(1).truncationMode(.middle)
                 Text(note.problem ?? "Turning speech into text on this Mac").font(.small)
                     .foregroundStyle(note.problem == nil ? Theme.second : Theme.risk).fixedSize(horizontal: false, vertical: true)
-                if note.problem != nil { Button("Try again") { editor.listenAgain(to: note) }.buttonStyle(.link).font(.small) }
+                if note.problem != nil { Button("Try again") { editor.listenAgain(to: note) }.buttonStyle(.textLink).font(.small) }
             }
             Spacer(minLength: 0)
             IconButton(title: note.problem == nil ? "Stop reading \(note.name)" : "Remove \(note.name)", symbol: "xmark") { editor.forget(note) }

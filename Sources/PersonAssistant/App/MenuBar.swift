@@ -90,7 +90,7 @@ private struct MenuItemRow: View {
                     .frame(width: 18, height: 18).background(Theme.marker, in: RoundedRectangle(cornerRadius: 3))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(.controlStrong).lineLimit(2).multilineTextAlignment(.leading)
-                    Waited(since: item.createdAt, prefix: "\(item.kind.label), waiting").font(.small).foregroundStyle(Theme.second)
+                    Waited(since: item.createdAt, prefix: "\(item.kind.shortLabel), waiting").font(.small).foregroundStyle(Theme.second)
                 }
                 Spacer(minLength: 0)
             }

@@ -123,7 +123,7 @@ enum ProjectName {
 }
 
 /// What was found in a new project, before the user decides about setup.
-private struct AddedProject: View {
+struct AddedProject: View {
     let project: Project
     let scan: ProjectScan?
     let folders: [URL]

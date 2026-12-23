@@ -31,13 +31,14 @@ struct QuickPasteView: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
+                Text("What did the client send?").font(.controlStrong)
+                MessageBox(editor: editor, takesFocus: true).frame(minHeight: 110)
                 HStack {
-                    Text("What did the client send?").font(.controlStrong)
+                    Button { editor.chooseFiles() } label: { Label("Add a file", systemImage: "plus") }.buttonStyle(.small)
                     Spacer()
-                    Button("This holds more than one request") { startSplit() }.buttonStyle(.link).font(.small)
-                        .disabled(MessageCut(editor.text) == nil)
-                }
-                MessageBox(editor: editor, takesFocus: true).frame(minHeight: 120)
+                    Button("This holds more than one request") { startSplit() }.buttonStyle(.textLink).font(.control)
+                        .disabled(editor.text.isEmpty)
+                }.padding(.top, 3)
             }
             if filesHeight > 0 { ScrollView { DraftFiles(editor: editor) }.frame(height: filesHeight).scrollBounceBehavior(.basedOnSize) }
             project
@@ -67,18 +68,19 @@ struct QuickPasteView: View {
         DraftEditor.channels + (editor.channel.isEmpty || DraftEditor.channels.contains(editor.channel) ? [] : [editor.channel])
     }
 
+    /// Yellow while it waits for the user to say which project this is.
     private var project: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .bottom, spacing: 14) {
-                Field(title: "Project") { ProjectPicker(editor: editor).frame(maxWidth: 300) }
-                Spacer(minLength: 0)
-                Button { editor.chooseFiles() } label: { Label("Add a file", systemImage: "plus") }.buttonStyle(.normal)
-            }
+        let isWaiting = editor.projectID == nil && editor.hasContent
+        return VStack(alignment: .leading, spacing: 10) {
+            Field(title: "Project") { ProjectPicker(editor: editor).frame(maxWidth: 300) }
             if model.projects.isEmpty {
                 Text("Add a project in the main window first. This is kept as a draft until then.").font(.control).foregroundStyle(Theme.second)
             }
             SuggestedProject(editor: editor)
         }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(isWaiting ? Theme.markerSoft : Theme.panel, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line, lineWidth: 1))
     }
 
     private var footer: some View {
@@ -102,7 +104,10 @@ struct QuickPasteView: View {
         }.padding(.horizontal, 20).padding(.vertical, 12)
     }
 
-    private func startSplit() { editor.cut = MessageCut(editor.text) }
+    private func startSplit() {
+        editor.cut = MessageCut(editor.text)
+        editor.problem = editor.cut == nil ? "This is one short sentence, so there's nowhere to split it." : nil
+    }
     /// Puts it away under Drafts on Home, and leaves the window empty for the next one.
     private func saveDraft() {
         guard editor.save() != nil else { return }
@@ -173,7 +178,7 @@ private struct PieceRow: View {
                 }
                 if !isFirst {
                     Button(number == nil ? "Start a new request here" : "Join with the one above", action: toggle)
-                        .buttonStyle(.link).font(.small)
+                        .buttonStyle(.textLink).font(.small)
                 }
             }
             Text(text.trimmingCharacters(in: .whitespacesAndNewlines)).font(.client).textSelection(.enabled)

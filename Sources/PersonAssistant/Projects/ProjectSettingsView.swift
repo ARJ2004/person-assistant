@@ -99,7 +99,7 @@ struct ProjectSettingsView: View {
             if project.blockedFiles != Project.defaultBlockedFiles {
                 Button("Put the usual list back") {
                     change { $0.blockedFiles = Project.defaultBlockedFiles + $0.blockedFiles.filter { !Project.defaultBlockedFiles.contains($0) } }
-                }.buttonStyle(.link).font(.control)
+                }.buttonStyle(.textLink).font(.control)
             }
         }
     }
@@ -114,7 +114,7 @@ struct ProjectSettingsView: View {
                     Text("Found in the folders").font(.small).foregroundStyle(Theme.second)
                     ForEach(suggested.prefix(6), id: \.self) { command in
                         Button { change { $0.checkCommands.append(command) } } label: { Label(command, systemImage: "plus").font(.code) }
-                            .buttonStyle(.link).accessibilityLabel("Add \(command)")
+                            .buttonStyle(.textLink).accessibilityLabel("Add \(command)")
                     }
                 }
             }

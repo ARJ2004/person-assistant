@@ -31,6 +31,29 @@ struct WaitingTag: View {
     }
 }
 
+/// Words that act, inside a line of text. Inside our own ink colour the system's link style loses its colour.
+struct TextLinkStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.foregroundStyle(Theme.link).underline(isHovered && isEnabled)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.5).contentShape(Rectangle()).onHover { isHovered = $0 }
+    }
+}
+extension ButtonStyle where Self == TextLinkStyle { static var textLink: TextLinkStyle { .init() } }
+
+extension AttentionKind {
+    /// For a narrow column.
+    var shortLabel: String {
+        switch self {
+        case .permission: "Risky step"
+        case .heardRequests: "Heard in a meeting"
+        case .guide: "Guide to check"
+        default: label
+        }
+    }
+}
+
 extension View {
     /// A soft yellow area around something the user has to look at.
     func waitingPanel(padding: CGFloat = 16) -> some View {

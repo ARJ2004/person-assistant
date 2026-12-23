@@ -52,12 +52,12 @@ func draw(_ pixels: Int) -> CGImage? {
 
     bar(318, 288, 300, 40, ink, radius: 6)
     // At the smallest sizes the thin rules only make the page look grey.
-    if pixels > 32 { for line in [394, 612, 688] as [CGFloat] { bar(318, line, 388, 9, rule, radius: 4) } }
+    if pixels > 32 { for line in [394, 612, 678] as [CGFloat] { bar(318, line, 388, 9, rule, radius: 4) } }
     // The marked line runs past the edge of the page, the way a real marker does.
     bar(228, 446, 568, 106, marker, radius: 14)
     bar(318, 480, 330, 38, ink, radius: 6)
     if pixels <= 32 { bar(318, 640, 260, 40, ink) }
-    bar(318, 724, 210, 9, pixels > 32 ? rule : ink, radius: 4)
+    if pixels > 32 { bar(318, 744, 210, 9, rule, radius: 4) }
     return context.makeImage()
 }
 

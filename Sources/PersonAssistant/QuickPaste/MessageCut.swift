@@ -9,6 +9,7 @@ struct MessageCut: Equatable {
 
     /// Nil when there's only one piece, so nothing to cut.
     init?(_ text: String) {
+        guard text.contains(where: { !$0.isWhitespace }) else { return nil }
         var pieces = Self.lines(of: text)
         if pieces.count < 2 { pieces = Self.sentences(of: text) }
         guard pieces.count > 1 else { return nil }
@@ -54,10 +55,11 @@ struct MessageCut: Equatable {
         return result
     }
 
-    /// A numbered or bulleted line most likely starts a new request. So does the text after a blank line, when there's no list.
+    /// A numbered or bulleted line most likely starts a new request, and what comes before the list belongs to its first item.
+    /// Without a list, the text after a blank line does.
     private static func likelyStarts(in pieces: [String]) -> Set<Int> {
         let listItems = pieces.indices.filter { isListItem(pieces[$0]) }
-        if listItems.count > 1 { return Set(listItems.dropFirst(pieces.indices.first == listItems[0] ? 1 : 0).filter { $0 > 0 }) }
+        if listItems.count > 1 { return Set(listItems.dropFirst()) }
         return Set(pieces.indices.dropFirst().filter { pieces[$0 - 1].filter { $0 == "\n" }.count > 1 })
     }
     static func isListItem(_ line: String) -> Bool {

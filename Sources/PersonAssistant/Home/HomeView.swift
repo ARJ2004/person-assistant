@@ -44,7 +44,7 @@ struct SectionHead<Trailing: View>: View {
     var isScreenTitle = false
     @ViewBuilder let trailing: Trailing
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Text(title).font(isScreenTitle ? .screenTitle : .section).accessibilityAddTraits(.isHeader)
             trailing
         }.padding(.bottom, isScreenTitle ? 12 : 8)
@@ -57,6 +57,7 @@ private struct WaitingSection: View {
     let rows: [HomePage.Waiting]
     let projectID: RowID?
     @Environment(AppModel.self) private var model
+    @Environment(\.isNarrow) private var isNarrow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -65,7 +66,7 @@ private struct WaitingSection: View {
                 Spacer(minLength: 8)
                 if let projectID {
                     Button("Project settings") { model.screen = .projectSettings(projectID) }.buttonStyle(.small)
-                } else if rows.count > 1 {
+                } else if rows.count > 1 && !isNarrow {
                     Text("What blocks work comes first, then the longest wait").font(.control).foregroundStyle(Theme.second)
                         .lineLimit(1).layoutPriority(-1)
                 }
@@ -106,7 +107,7 @@ private struct WaitingRow: View {
                 if case .guideLine = row.action { guideButtons.padding(.top, 6) }
             }
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            if !isNarrow { waited.frame(width: 104, alignment: .leading).padding(.top, 2) }
+            if !isNarrow { waited.lineLimit(1).frame(width: 126, alignment: .leading).padding(.top, 2) }
             if case .open(let title) = row.action {
                 Button(title) { model.open(row.item) }.buttonStyle(AppButtonStyle(kind: isFirst ? .main : .normal))
                     .fixedSize().frame(minWidth: isNarrow ? 0 : 152, alignment: .trailing)
@@ -120,7 +121,7 @@ private struct WaitingRow: View {
 
     private var labels: some View {
         VStack(alignment: .leading, spacing: 5) {
-            MarkerTag(kind: row.item.kind)
+            WaitingTag(title: row.item.kind.shortLabel, symbol: row.item.kind.symbol)
             HStack(spacing: 12) {
                 Text(row.project).font(.control).foregroundStyle(Theme.second)
                 if isNarrow { waited }
@@ -212,7 +213,7 @@ private struct WorkingRow: View {
             if !isNarrow {
                 Group {
                     if let now { Waited(since: now.startedAt, prefix: "For") }
-                }.font(.control).foregroundStyle(Theme.second).frame(width: 104, alignment: .leading)
+                }.font(.control).foregroundStyle(Theme.second).frame(width: 126, alignment: .leading)
             }
             Button { model.perform { try await model.assistant.stop(row.id) } } label: { Label("Stop", systemImage: "stop") }
                 .buttonStyle(.small).fixedSize().frame(minWidth: isNarrow ? 0 : 152, alignment: .trailing)
@@ -272,7 +273,7 @@ private struct RequestSection: View {
             SectionHead(title: title) {
                 Text(note).font(.control).foregroundStyle(Theme.second)
                 Spacer(minLength: 8)
-                if linksToAll { Button("All past requests") { model.screen = .history }.buttonStyle(.link).font(.control) }
+                if linksToAll { Button("All past requests") { model.screen = .history }.buttonStyle(.textLink).font(.control) }
             }
             LazyVStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -297,7 +298,7 @@ private struct RequestRow: View {
                 Text(row.title).font(.control).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 if !isNarrow {
                     Text(row.project.isEmpty ? "No project" : row.project).font(.control).foregroundStyle(Theme.second).lineLimit(1)
-                        .frame(width: 104, alignment: .leading)
+                        .frame(width: 126, alignment: .leading)
                 }
                 Text(When.words(row.request.updatedAt)).font(.control).foregroundStyle(Theme.second).lineLimit(1)
                     .frame(minWidth: isNarrow ? 0 : 120, alignment: .trailing)
