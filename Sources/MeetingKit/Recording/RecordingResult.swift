@@ -89,7 +89,8 @@ struct PieceName: Equatable {
 
     init?(fileName: String) {
         guard fileName.hasSuffix("." + Self.fileExtension) else { return nil }
-        let parts = fileName.dropLast(Self.fileExtension.count + 1).split(separator: "-")
+        let parts = fileName.dropLast(Self.fileExtension.count + 1)
+            .split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3,
               let track = RecordingTrack.allCases.first(where: { $0.filePrefix == parts[0] }),
               let number = Int(parts[1]), let start = Int(parts[2]), number > 0, start >= 0

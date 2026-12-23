@@ -31,9 +31,14 @@ jobs:
       - name: Build
         run: swift build --build-tests 2>&1 | Scripts/ci-filter.sh
       - name: Test
-        run: swift test --skip-build --parallel 2>&1 | tail -150
+        run: |
+          # Without this, the exit code is tail's and a failed test looks green.
+          set -o pipefail
+          swift test --skip-build --parallel 2>&1 | tail -150
   speech:
     name: Speech on real models
+    # Takes about ten minutes, so other branches don't wait for it.
+    if: contains(fromJSON('["main", "work/meetings"]'), github.ref_name)
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -62,10 +67,11 @@ jobs:
         run: |
           set -o pipefail
           swift test --skip-build --filter RealSpeechTests 2>&1 | grep -v "^\[" | tail -200
-      # The runner has no audio permissions, so this only shows what macOS answers.
+      # The runner has no audio permissions: the microphone gives zeros and the call's sound is refused.
       - name: Try the real audio devices
-        continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 5
         env:
           RUN_LIVE_AUDIO: "1"
-        run: swift test --skip-build --filter LiveAudioTests 2>&1 | tail -40
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter LiveAudioTests 2>&1 | tail -40

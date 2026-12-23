@@ -1,4 +1,5 @@
 import AudioToolbox
+import CoreAudio
 import XCTest
 @testable import MeetingKit
 
@@ -206,42 +207,64 @@ final class RealSpeechTests: FolderTestCase {
 
 /// Uses the Mac's real devices. Only when RUN_LIVE_AUDIO is 1, since macOS may ask for permission.
 final class LiveAudioTests: FolderTestCase {
-    func testCapturesFromRealDevices() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["RUN_LIVE_AUDIO"] == "1", "Set RUN_LIVE_AUDIO=1")
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["RUN_LIVE_AUDIO"] == "1", "Set RUN_LIVE_AUDIO=1 to run this"
+        )
+    }
+
+    private func heard(_ events: [AudioSourceEvent]) -> (samples: [Float], rate: Double) {
+        var samples: [Float] = []
+        var rate = 0.0
+        for case .audio(let chunk) in events {
+            samples += chunk.samples
+            rate = chunk.sampleRate
+        }
+        return (samples, rate)
+    }
+
+    /// Without permission the samples are zeros, but they arrive, and at the right speed.
+    func testTheMicrophoneDeliversAudio() async throws {
+        let events = Collector<AudioSourceEvent>()
+        let source = ReopeningSource(MicrophoneCapture(), name: "microphone")
+        source.start { events.add($0) }
+        await eventually(within: 20) { !self.heard(events.values).samples.isEmpty }
+        // The property that MicWatcher reads in other apps, seen here in this one.
+        let own = try XCTUnwrap(AudioObject.process(pid: ProcessInfo.processInfo.processIdentifier))
+        let usesMicrophone = try own.value(kAudioProcessPropertyIsRunningInput, initial: UInt32(0))
+        XCTAssertEqual(usesMicrophone, 1)
+        let before = heard(events.values).samples.count
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        let (samples, rate) = heard(events.values)
+        source.stop()
+        print("LIVE microphone: \(samples.count) samples at \(rate) Hz, peak \(Loudness.peak(samples))")
+        XCTAssertEqual(Double(samples.count - before) / rate, 3, accuracy: 0.5)
+        await eventually { (try? own.value(kAudioProcessPropertyIsRunningInput, initial: UInt32(1))) != 1 }
+    }
+
+    /// Prints what the Mac gives for the sound of another app. It needs the system audio permission,
+    /// which has no public check, so there's nothing here to assert.
+    func testReportsTheSoundOfAnotherApp() async throws {
         let tone = folder.appendingPathComponent("tone.wav")
         try AudioFixture.write(
             Tone.samples(seconds: 6, rate: 48_000), to: tone,
             type: kAudioFileWAVEType, format: kAudioFormatLinearPCM, rate: 48_000, channels: 2
         )
+        let events = Collector<AudioSourceEvent>()
+        let source = ReopeningSource(CallCapture(needsUsageText: false), name: "call")
+        source.start { events.add($0) }
         let player = Process()
         player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
         player.arguments = [tone.path]
-
-        for (name, capture) in [
-            ("call", CallCapture(needsUsageText: false) as AudioCapture), ("microphone", MicrophoneCapture())
-        ] {
-            let events = Collector<AudioSourceEvent>()
-            let source = ReopeningSource(capture, name: name)
-            source.start { events.add($0) }
-            if name == "call" { try player.run() }
-            try await Task.sleep(nanoseconds: 4_000_000_000)
-            source.stop()
-            var samples: [Float] = []
-            var rate = 0.0
-            for event in events.values {
-                switch event {
-                case .audio(let chunk):
-                    samples += chunk.samples
-                    rate = chunk.sampleRate
-                case .started: print("LIVE \(name): started")
-                case .lost(let reason): print("LIVE \(name): lost, \(reason)")
-                }
-            }
-            print("LIVE \(name): \(samples.count) samples at \(rate) Hz, peak \(Loudness.peak(samples)), "
-                + "pitch \(Tone.frequency(of: samples.filter { abs($0) > 0 }, rate: max(rate, 1)))")
-        }
+        try player.run()
+        try await Task.sleep(nanoseconds: 5_000_000_000)
+        source.stop()
         player.terminate()
-        let input = CoreAudioMicUsage().appsUsingMicrophone()
-        print("LIVE apps using the microphone: \(input)")
+        let (samples, rate) = heard(events.values)
+        let sound = samples.filter { $0 != 0 }
+        let other = events.values.filter { if case .audio = $0 { false } else { true } }
+        print("LIVE call: \(other), \(samples.count) samples at \(rate) Hz, peak \(Loudness.peak(samples)), "
+            + "pitch \(Tone.frequency(of: sound, rate: max(rate, 1)))")
     }
 }

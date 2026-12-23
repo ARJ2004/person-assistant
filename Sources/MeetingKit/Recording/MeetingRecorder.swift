@@ -14,7 +14,9 @@ public actor MeetingRecorder {
         var now: @Sendable () -> TimeInterval
         var pieceLength: TimeInterval
         var statusInterval: TimeInterval
-        var startTimeout: TimeInterval
+        var microphoneTimeout: TimeInterval
+        /// Long, because macOS may be asking the user for permission.
+        var callTimeout: TimeInterval
 
         static let live = Environment(
             microphone: { ReopeningSource(MicrophoneCapture(), name: "microphone") },
@@ -23,7 +25,8 @@ public actor MeetingRecorder {
             now: { ProcessInfo.processInfo.systemUptime },
             pieceLength: 60,
             statusInterval: 0.125,
-            startTimeout: 10
+            microphoneTimeout: 10,
+            callTimeout: 120
         )
     }
 
@@ -158,7 +161,7 @@ public actor MeetingRecorder {
             let track = makeTrack(.microphone, environment.microphone(), folder)
             microphone = track
             track.start()
-            microphoneOutcome = await track.outcome(within: environment.startTimeout)
+            microphoneOutcome = await track.outcome(within: environment.microphoneTimeout)
             guard attempt == mine else { throw CancellationError() }
         }
 
@@ -169,7 +172,7 @@ public actor MeetingRecorder {
             call = track
             track.start()
             if microphoneOutcome != .recording {
-                let outcome = await track.outcome(within: environment.startTimeout)
+                let outcome = await track.outcome(within: environment.callTimeout)
                 guard attempt == mine else { throw CancellationError() }
                 if case .unavailable(let reason) = outcome {
                     throw refusal ?? RecorderError.nothingToRecord(reason)

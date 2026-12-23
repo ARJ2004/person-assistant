@@ -50,7 +50,8 @@ final class MeetingRecorderTests: FolderTestCase {
             now: { ProcessInfo.processInfo.systemUptime * speed },
             pieceLength: 60,
             statusInterval: 0.02,
-            startTimeout: 5
+            microphoneTimeout: 5,
+            callTimeout: 5
         )
     }
 

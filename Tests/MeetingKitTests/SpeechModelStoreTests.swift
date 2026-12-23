@@ -40,7 +40,8 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
               var body = state.files[String(name)]
         else { return respond(404, Data()) }
         if state.hangs {
-            send(200, [:], body.prefix(10))
+            // Less than this can sit in URLSession's own buffer.
+            send(200, [:], body.prefix(20_000))
             return
         }
         if Self.change({ state in
@@ -193,7 +194,7 @@ final class SpeechModelStoreTests: FolderTestCase {
         let model = model
         let task = Task { try await store.download(model) }
         let part = folder.appendingPathComponent("test.partial/Encoder.mlmodelc/weights/weight.bin.part")
-        await eventually { FileDownload.size(of: part) == 10 }
+        await eventually { FileDownload.size(of: part) == 20_000 }
         do {
             try await store.delete(model)
             XCTFail("Deleted a model while it was being downloaded")
@@ -206,7 +207,7 @@ final class SpeechModelStoreTests: FolderTestCase {
         XCTAssertFalse(store.isInstalled(model))
         FakeServer.change { $0.hangs = false }
         try await store.download(model)
-        XCTAssertEqual(FakeServer.state.ranges, ["bytes=10-"])
+        XCTAssertEqual(FakeServer.state.ranges, ["bytes=20000-"])
         XCTAssertTrue(store.isInstalled(model))
     }
 

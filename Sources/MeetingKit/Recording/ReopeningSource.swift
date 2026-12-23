@@ -23,23 +23,29 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
     private var stallTimer: DispatchSourceTimer?
     private let gate = Gate()
 
-    /// Decides whether audio from the capture's own thread is still wanted.
+    /// Decides whether events are still wanted. A stopped or replaced capture has an old number.
     private final class Gate: @unchecked Sendable {
         private let lock = NSLock()
         private var current = 0
+        private var isClosedForGood = false
         private var lastAudio: TimeInterval = 0
 
-        func open() -> Int {
+        /// Gives nil after a stop.
+        func open() -> Int? {
             lock.withLock {
+                guard !isClosedForGood else { return nil }
                 current += 1
                 lastAudio = ProcessInfo.processInfo.systemUptime
                 return current
             }
         }
 
-        func close() { lock.withLock { current += 1 } }
-
-        func isOpen(_ number: Int) -> Bool { lock.withLock { number == current } }
+        func close(forGood: Bool = false) {
+            lock.withLock {
+                current += 1
+                if forGood { isClosedForGood = true }
+            }
+        }
 
         /// Holding the lock while the block runs means nothing slips through after `close`.
         func pass(_ number: Int, _ body: () -> Void) {
@@ -73,11 +79,12 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
         }
     }
 
+    /// Doesn't wait for the device: the first use of the call's sound can hold the queue for as long
+    /// as macOS's permission question is open. The device is let go of when that call returns.
     func stop() {
-        gate.close()
-        queue.sync {
+        gate.close(forGood: true)
+        queue.async { [self] in
             handler = nil
-            isLost = false
             reopening?.cancel()
             reopening = nil
             stallTimer?.cancel()
@@ -107,18 +114,17 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
     }
 
     private func open() {
-        guard let handler else { return }
-        let number = gate.open()
+        guard let handler, let number = gate.open() else { return }
         let gate = gate
         do {
             try capture.open { chunk in gate.pass(number) { handler(.audio(chunk)) } }
             isLost = false
-            handler(.started)
+            gate.pass(number) { handler(.started) }
         } catch {
+            gate.pass(number) { handler(.lost(error.localizedDescription)) }
             gate.close()
             capture.close()
             isLost = true
-            handler(.lost(error.localizedDescription))
             reopen(after: retryDelay)
             retryDelay = min(retryDelay * 2, timing.longestRetry)
         }

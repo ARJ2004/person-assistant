@@ -17,7 +17,7 @@ enum AudioSourceEvent: Sendable, Equatable {
 protocol AudioSource: AnyObject, Sendable {
     /// Events arrive on any thread, one at a time.
     func start(_ handler: @escaping @Sendable (AudioSourceEvent) -> Void)
-    /// Nothing arrives after this returns.
+    /// Nothing arrives after this returns. A source is used once: make a new one to start again.
     func stop()
 }
 

@@ -113,7 +113,12 @@ final class ReopeningSourceTests: XCTestCase {
         var opens: Int { lock.withLock { _opens } }
         var closes: Int { lock.withLock { _closes } }
 
+        /// Holds `open` up, like a permission question does.
+        let door = DispatchSemaphore(value: 0)
+        var isHeldUp = false
+
         func open(_ onAudio: @escaping @Sendable (AudioChunk) -> Void) throws {
+            if isHeldUp { door.wait() }
             try lock.withLock {
                 _opens += 1
                 if _failures > 0 {
@@ -152,7 +157,7 @@ final class ReopeningSourceTests: XCTestCase {
             .started, .audio(AudioChunk(samples: [1], sampleRate: 48_000)),
             .started, .audio(AudioChunk(samples: [2], sampleRate: 48_000))
         ])
-        XCTAssertGreaterThanOrEqual(capture.closes, 2)
+        await eventually { capture.closes >= 2 }
     }
 
     func testKeepsTryingUntilADeviceIsThere() async {
@@ -163,9 +168,26 @@ final class ReopeningSourceTests: XCTestCase {
         await eventually { events.values.last == .started }
         XCTAssertEqual(events.values, [.lost("No device"), .lost("No device"), .lost("No device"), .started])
         source.stop()
+        await eventually { capture.closes == 4 }
         let opens = capture.opens
         try? await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(capture.opens, opens)
+    }
+
+    func testStopDoesNotWaitForAPermissionQuestion() async {
+        let capture = FakeCapture()
+        capture.isHeldUp = true
+        let source = ReopeningSource(capture, name: "test", timing: quick)
+        let events = Collector<AudioSourceEvent>()
+        source.start { events.add($0) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let start = Date()
+        source.stop()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
+        capture.door.signal()
+        await eventually { capture.closes >= 1 }
+        capture.send(1)
+        XCTAssertEqual(events.values, [])
     }
 
     func testOpensAgainWhenAudioStops() async {

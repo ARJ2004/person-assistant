@@ -10,6 +10,9 @@ import MeetingKitRealtime
 final class CallCapture: AudioCapture {
     static let usageKey = "NSAudioCaptureUsageDescription"
 
+    /// What starting gives when the permission question stays open for a minute: a Mach timeout.
+    private static let noAnswer: OSStatus = 0x1000_4003
+
     var onDeviceChange: (@Sendable () -> Void)?
 
     private let needsUsageText: Bool
@@ -65,25 +68,7 @@ final class CallCapture: AudioCapture {
         description.muteBehavior = .unmuted
         try check(AudioHardwareCreateProcessTap(description, &tap), "Listening to the call")
 
-        let outputID = try output.string(kAudioDevicePropertyDeviceUID)
-        let composition: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Call recording",
-            kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: outputID,
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: false,
-            // Starting at once, and not at the first sound, keeps both tracks on the same time.
-            kAudioAggregateDeviceTapAutoStartKey: false,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputID]],
-            kAudioAggregateDeviceTapListKey: [[
-                kAudioSubTapUIDKey: description.uuid.uuidString,
-                kAudioSubTapDriftCompensationKey: true
-            ]]
-        ]
-        try check(
-            AudioHardwareCreateAggregateDevice(composition as CFDictionary, &aggregate),
-            "Setting up the call recording"
-        )
+        try createAggregate(tapID: description.uuid.uuidString, output: output)
 
         let format = try streamFormat()
         guard format.mFormatID == kAudioFormatLinearPCM,
@@ -109,9 +94,44 @@ final class CallCapture: AudioCapture {
                 if !isAlive || rateNow != rate { changed?() }
             })
         }
-        try check(AudioDeviceStart(aggregate, procedure), "Starting the call recording")
+        // The first time, this waits while macOS asks for permission.
+        let status = AudioDeviceStart(aggregate, procedure)
+        if status == Self.noAnswer {
+            throw CaptureError("macOS is waiting for an answer: allow this app to record system audio.")
+        }
+        try check(status, "Starting the call recording")
         isStarted = true
         startDraining(MKTapReaderRing(reader), rate: format.mSampleRate, onAudio)
+    }
+
+    private func createAggregate(tapID: String, output: AudioObject) throws {
+        var composition: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "Call recording",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            // Starting at once, and not at the first sound, keeps both tracks on the same time.
+            kAudioAggregateDeviceTapAutoStartKey: false,
+            kAudioAggregateDeviceTapListKey: [[
+                kAudioSubTapUIDKey: tapID,
+                kAudioSubTapDriftCompensationKey: true
+            ]]
+        ]
+        let kind = try? output.value(kAudioDevicePropertyTransportType, initial: UInt32(0))
+        // A multi-output device is an aggregate itself and can't go inside another one.
+        if kind != kAudioDeviceTransportTypeAggregate,
+           let outputID = try? output.string(kAudioDevicePropertyDeviceUID) {
+            var full = composition
+            full[kAudioAggregateDeviceMainSubDeviceKey] = outputID
+            full[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: outputID]]
+            if AudioHardwareCreateAggregateDevice(full as CFDictionary, &aggregate) == noErr { return }
+            aggregate = AudioObjectID(kAudioObjectUnknown)
+        }
+        composition[kAudioAggregateDeviceUIDKey] = UUID().uuidString
+        try check(
+            AudioHardwareCreateAggregateDevice(composition as CFDictionary, &aggregate),
+            "Setting up the call recording"
+        )
     }
 
     /// The format of the tap's stream as the audio thread will see it. The tap's stream is the last
