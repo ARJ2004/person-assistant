@@ -27,15 +27,15 @@ enum ShellPictures {
         let id = model.projects.first?.id ?? ""
         let scan = try? JSON.decode(ProjectScan.self, from: #"{"languages":["TypeScript","SQL"],"fileCount":1240,"suggestedCommands":[],"secretFiles":["config/live.properties",".env.production"]}"#)
         return [
-            ("settings-middle", AnyView(SettingsView().defaultScrollAnchor(.center))),
-            ("settings-end", AnyView(SettingsView().defaultScrollAnchor(.bottom))),
-            ("project-settings-middle", AnyView(ProjectSettingsView(projectID: id).defaultScrollAnchor(.center))),
-            ("project-settings-end", AnyView(ProjectSettingsView(projectID: id).defaultScrollAnchor(.bottom))),
-            ("home-end", AnyView(HomeView(projectID: nil).defaultScrollAnchor(.bottom))),
+            ("settings-middle", AnyView(SettingsView().defaultScrollAnchor(.center).frame(width: 1000, height: 780))),
+            ("settings-end", AnyView(SettingsView().defaultScrollAnchor(.bottom).frame(width: 1000, height: 780))),
+            ("project-settings-middle", AnyView(ProjectSettingsView(projectID: id).defaultScrollAnchor(.center).frame(width: 1000, height: 780))),
+            ("project-settings-end", AnyView(ProjectSettingsView(projectID: id).defaultScrollAnchor(.bottom).frame(width: 1000, height: 780))),
+            ("home-end", AnyView(HomeView(projectID: nil).defaultScrollAnchor(.bottom).frame(width: 1000, height: 780))),
             ("setup-questions", AnyView(WithSetup(project: id, isFinal: false))),
             ("setup-guide", AnyView(WithSetup(project: id, isFinal: true))),
             ("added-project", AnyView(model.projects.first.map { project in
-                VStack(alignment: .leading, spacing: 22) { AddedProject(project: project, scan: scan, folders: []) }.padding(40).background(Theme.window)
+                VStack(alignment: .leading, spacing: 22) { AddedProject(project: project, scan: scan, folders: []) }.padding(40).frame(width: 720).background(Theme.window)
             })),
             ("first-start-check", AnyView(FirstStartView(step: .check).frame(width: 880, height: 620))),
             ("split", AnyView(QuickPasteView(editor: draft, close: {}).frame(width: 760, height: 560))),

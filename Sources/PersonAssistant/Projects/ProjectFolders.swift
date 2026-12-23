@@ -98,7 +98,7 @@ struct SecretFilesNote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            WaitingTag(title: "Please check")
+            if block != nil { WaitingTag(title: "Please check") }
             Text(files.count == 1 ? "One file looks like it holds live passwords or keys" : "\(files.count) files look like they hold live passwords or keys")
                 .font(.section)
             ForEach(files.prefix(8), id: \.self) { Text($0).font(.code).textSelection(.enabled) }
@@ -109,7 +109,10 @@ struct SecretFilesNote: View {
                 if let block { Button(files.count == 1 ? "Block it" : "Block them", action: block).buttonStyle(.small) }
                 Button("Show in Finder", action: show).buttonStyle(.small)
             }.padding(.top, 4)
-        }.waitingPanel()
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .background(block == nil ? Theme.panel : Theme.markerSoft, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line, lineWidth: 1))
     }
     private var advice: String {
         let one = files.count == 1

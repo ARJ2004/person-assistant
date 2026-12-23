@@ -16,7 +16,7 @@ struct HomeView: View {
             page = HomePage(model, project: projectID)
             if first == nil && page.isEmpty { first = DraftEditor(model: model, project: projectID) }
         }
-        .onDisappear { first?.save() }
+        .onDisappear { first?.close() }
     }
 
     /// The draft being typed in the start box doesn't count, or the box would vanish while the user types.

@@ -58,7 +58,7 @@ struct PastRequestsView: View {
                 .padding(.leading, 10).padding(.trailing, text.isEmpty ? 10 : 0).frame(minHeight: 32)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.control, lineWidth: 1))
-            }.frame(minWidth: 180)
+            }.frame(minWidth: 140).layoutPriority(1)
             filter("Project", "All projects", $project, model.projects.map { ($0.id, $0.name) })
             filter("Type", "All types", $type, RequestType.allCases.map { ($0, $0.label) })
             filter("State", "All states", $state, RequestState.allCases.map { ($0, $0.label) })
@@ -72,7 +72,7 @@ struct PastRequestsView: View {
                 Divider()
                 ForEach(choices, id: \.0) { Text($0.1).tag(Optional($0.0)) }
             }.labelsHidden().frame(minHeight: 32)
-        }.frame(width: 140)
+        }.frame(minWidth: 110, maxWidth: 150)
     }
 
     private var table: some View {

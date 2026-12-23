@@ -59,7 +59,7 @@ struct HomePage {
                            liveID: run?.id ?? (try? model.store.changes(of: request.id))?.last?.id, activity: model.activity(of: request.id))
         }
         drafts = model.drafts.filter(belongs).map(row)
-        approved = model.recent.filter { $0.state == .approved && belongs($0) }.map(row)
+        approved = ((try? model.store.requests(in: project, states: [.approved])) ?? []).map(row)
         let closed = project == nil ? model.recent : (try? model.store.requests(in: project, states: [.done, .declined, .cancelled], limit: 12)) ?? []
         done = closed.filter { $0.state.isClosed }.map(row)
     }
