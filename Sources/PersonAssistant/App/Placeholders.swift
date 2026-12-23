@@ -19,11 +19,3 @@ struct ProjectSettingsView: View { let projectID: RowID; var body: some View { T
 }
 @MainActor final class Notifier { func start(model: AppModel, show: @escaping () -> Void) {} }
 @MainActor final class HotKey { init?(_ shortcut: Shortcut, action: @escaping @MainActor () -> Void) { return nil } }
-
-// --- Owned by the "work" part ---
-struct RequestView: View { let requestID: RowID; var body: some View { Text("Request") } }
-struct ChatView: View { let chatID: RowID?; var body: some View { Text("Chat") } }
-struct MeetingsView: View { var body: some View { Text("Meetings") } }
-struct MeetingView: View { let meetingID: RowID; var body: some View { Text("Meeting") } }
-/// Shown in the sidebar while something is recorded, and as the offer to record a call that was noticed.
-struct RecordingStrip: View { var body: some View { EmptyView() } }

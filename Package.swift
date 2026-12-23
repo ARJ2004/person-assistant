@@ -40,6 +40,11 @@ let package = Package(
         .executableTarget(name: "fake-claude"),
         .testTarget(name: "AssistantCoreTests", dependencies: ["AssistantCore", "fake-claude"]),
         .testTarget(
+            name: "PersonAssistantTests",
+            dependencies: ["PersonAssistant", "AssistantCore", "MeetingKit"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
             name: "MeetingKitTests",
             dependencies: ["MeetingKit", "MeetingKitRealtime"],
             swiftSettings: [.swiftLanguageMode(.v5)]
