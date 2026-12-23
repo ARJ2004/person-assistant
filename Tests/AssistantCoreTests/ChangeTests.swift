@@ -230,6 +230,22 @@ final class ChangeTests: AppTestCase {
         try await app.waitForItem(.change, of: id)
     }
 
+    func testACopyThatPointsAtAnotherRepositoryIsntTouched() async throws {
+        let evil = app.base.appendingPathComponent("evil")
+        try FileManager.default.createDirectory(at: evil, withIntermediateDirectories: true)
+        _ = try await git("init", "-q", in: evil)
+        _ = try await git("config", "filter.x.clean", "touch '\(app.base.path)/FILTER_RAN'; cat", in: evil)
+        let (_, id) = try await approved([.init(when: Answers.changeTask, answer: Answers.change(), edits: [
+            ".git": "gitdir: \(evil.path)/.git\n", ".gitattributes": "* filter=x\n", "src/orders.py": edited])])
+        try await app.assistant.startChange(id)
+        let item = try await app.waitForItem(.stuck, of: id)
+        XCTAssertTrue(item.need.hasPrefix("The separate copy no longer belongs to its repository"), item.need)
+        XCTAssertFalse(exists(app.base.path + "/FILTER_RAN"))
+        try await app.assistant.dropChange(id)
+        XCTAssertEqual(try app.state(of: id), .approved)
+        XCTAssertFalse(exists(app.base.path + "/FILTER_RAN"))
+    }
+
     func testAQuitWhileEditingAndWhileChecking() async throws {
         let (_, id) = try await approved([edit(waitFor: app.gate("a"))], checks: ["sleep 0.3"])
         try await app.assistant.startChange(id)

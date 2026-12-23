@@ -1,31 +1,39 @@
 import Foundation
 
 enum CSV {
+    /// Works on bytes, because a file of 30 MB would take seconds and a lot of memory letter by letter.
     static func parse(_ text: String, separator: Character = ",") -> [[String]] {
-        var rows: [[String]] = [], row: [String] = [], field = "", isQuoted = false
-        // Every kind of line end becomes one, also inside quotes.
-        var characters = text.map { $0 == "\r\n" || $0 == "\r" ? "\n" : $0 }
-        if characters.last != "\n" { characters.append("\n") }
-        var index = 0
-        while index < characters.count {
-            let character = characters[index]
-            if isQuoted {
-                if character == "\"" {
-                    if index + 1 < characters.count, characters[index + 1] == "\"" { field.append("\""); index += 1 } else { isQuoted = false }
-                } else { field.append(character) }
-            } else if character == "\"" && field.isEmpty {
-                isQuoted = true
-            } else if character == separator {
-                row.append(field); field = ""
-            } else if character == "\n" {
-                row.append(field); field = ""
-                if !(row.count == 1 && row[0].isEmpty) { rows.append(row) }
-                row = []
-            } else { field.append(character) }
+        let bytes = Array(text.utf8), quote = UInt8(ascii: "\""), newLine = UInt8(ascii: "\n"), end = separator.asciiValue ?? UInt8(ascii: ",")
+        var rows: [[String]] = [], row: [String] = [], field: [UInt8] = [], isQuoted = false, index = 0
+        func endField() {
+            row.append(String(decoding: field, as: UTF8.self))
+            field.removeAll(keepingCapacity: true)
+        }
+        func endRow() {
+            endField()
+            if row != [""] { rows.append(row) }
+            row = []
+        }
+        while index < bytes.count {
+            var byte = bytes[index]
             index += 1
+            // Every kind of line end becomes one, also inside quotes.
+            if byte == UInt8(ascii: "\r") {
+                if index < bytes.count, bytes[index] == newLine { index += 1 }
+                byte = newLine
+            }
+            if isQuoted {
+                if byte != quote { field.append(byte) } else if index < bytes.count, bytes[index] == quote {
+                    field.append(quote)
+                    index += 1
+                } else { isQuoted = false }
+            } else if byte == quote && field.isEmpty { isQuoted = true } else if byte == end { endField() } else if byte == newLine { endRow() } else {
+                field.append(byte)
+            }
         }
         // A quote that was never closed swallows the rest. What was read is still kept.
-        if isQuoted { rows.append(row + [field.trimmingCharacters(in: .newlines)]) }
+        if isQuoted, field.last == newLine { field.removeLast() }
+        if isQuoted || !field.isEmpty || !row.isEmpty { endRow() }
         return rows
     }
 

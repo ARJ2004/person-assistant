@@ -413,7 +413,7 @@ actor RunCenter {
             if run.state != .stopping, isWanted(run) {
                 if run.state != .interrupted, let engine = engines[run.engine],
                    let handle = await engine.reattach(run.spec, folder: paths.run(run.id), process: left) {
-                    live.begin(run.id)
+                    live.begin(run.id, at: run.startedAt ?? Date())
                     begin(run, handle)
                 } else {
                     _ = requeue(run)

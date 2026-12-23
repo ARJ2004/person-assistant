@@ -138,8 +138,9 @@ public struct CommandResult: Sendable {
 public enum Command {
     /// Runs a program to its end. Returns exit code 124 when it takes too long or the task is cancelled, and by then
     /// the program is gone. With `joinsErrors`, both kinds of output come back in `output`, in the order they came.
+    /// With `endsLeftovers`, anything it left running in the background goes too.
     public static func run(_ program: String, _ arguments: [String], folder: URL? = nil, environment: [String: String]? = nil,
-                           timeout: Double = 20, joinsErrors: Bool = false) async throws -> CommandResult {
+                           timeout: Double = 20, joinsErrors: Bool = false, endsLeftovers: Bool = false) async throws -> CommandResult {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("pa-\(newID())", isDirectory: true)
         try AppPaths.makePrivateFolder(scratch)
         defer { try? FileManager.default.removeItem(at: scratch) }
@@ -157,6 +158,7 @@ public enum Command {
         }
         let code = await withTaskCancellationHandler { await child.waitForExit() } onCancel: { end() }
         timer.cancel()
+        if endsLeftovers { ChildProcess.kill(child.mark) }
         return CommandResult(exitCode: cutOff.isSet ? 124 : code, output: read(output), errors: joinsErrors ? "" : read(errors),
                              seconds: Date().timeIntervalSince(began))
     }

@@ -301,6 +301,8 @@ public final class Assistant: Sendable {
     // MARK: Chat
 
     public func newChat(in project: RowID, about request: RowID? = nil) throws -> RowID {
+        // A chat sees its request's words, so it has to be in the same project (PRJ-4).
+        if let request, try store.request(request)?.projectID != project { throw AssistantError("That request belongs to another project.") }
         let chat = ChatThread(id: newID(), projectID: project, title: "New chat", requestID: request, createdAt: Date(), updatedAt: Date())
         try store.save(chat)
         return chat.id

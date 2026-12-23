@@ -4,6 +4,19 @@ import Foundation
 extension ChangeFlow {
     func url(_ path: String) -> URL { URL(fileURLWithPath: path, isDirectory: true) }
 
+    /// Git in the change's own working copy, once it's certain that the copy still belongs to its repository. The AI
+    /// can write there, and a link to a folder it made itself could name a program for Git to run.
+    func gitInCopy(_ arguments: [String], _ change: CodeChange, timeout: Double = 60, usesAgent: Bool = false) async throws -> CommandResult {
+        let link = try? String(contentsOf: url(change.worktree).appendingPathComponent(".git", isDirectory: false), encoding: .utf8)
+        let common = try await Git.run(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: url(change.folder))
+        let own = url(common.output.trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath().path + "/worktrees/"
+        let place = link.flatMap { $0.hasPrefix("gitdir: ") ? String($0.dropFirst(8)).trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+        guard common.succeeded, let place, url(place).resolvingSymlinksInPath().path.hasPrefix(own) else {
+            throw AssistantError("The separate copy no longer belongs to its repository, so nothing more was run in it. Throw the change away and start it again.")
+        }
+        return try await Git.run(arguments, in: url(change.worktree), timeout: timeout, usesAgent: usesAgent)
+    }
+
     func commitCount(_ change: CodeChange) async -> Int? {
         guard let count = try? await Git.run(["rev-list", "--count", "\(change.baseCommit)..\(change.branch)"], in: url(change.folder)),
               count.succeeded else { return nil }
@@ -11,46 +24,45 @@ extension ChangeFlow {
     }
     func holdsWork(_ change: CodeChange) async -> Bool {
         if (await commitCount(change) ?? 0) > 0 { return true }
-        return (try? await Git.run(["status", "--porcelain"], in: url(change.worktree)))?.output.isEmpty == false
+        return (try? await gitInCopy(["status", "--porcelain"], change))?.output.isEmpty == false
     }
 
     /// One commit for each change, made again after a fix unless the branch was already pushed.
     func commit(_ change: CodeChange, mustHoldSomething: Bool) async throws {
-        let folder = url(change.worktree)
-        let added = try await Git.run(["add", "-A"], in: folder)
+        let added = try await gitInCopy(["add", "-A"], change)
         guard added.succeeded else { throw AssistantError("Git couldn't save the change. \(added.errors.suffix(300))") }
         // 0: nothing to save. 1: something.
-        let staged = try await Git.run(["diff", "--cached", "--quiet"], in: folder)
+        let staged = try await gitInCopy(["diff", "--cached", "--quiet"], change)
         let commits = await commitCount(change) ?? 0
         if staged.succeeded {
             if commits > 0 || !mustHoldSomething { return }
             throw AssistantError("The run finished without changing any file.")
         }
-        let isPushed = try await Git.run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(change.branch)"], in: folder).succeeded
+        let isPushed = try await gitInCopy(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(change.branch)"], change).succeeded
         let title = change.summary?.pullRequestTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // Signing could ask for a passphrase, and nobody is there to type it.
         var arguments = ["commit", "--no-gpg-sign", "-m", title.isEmpty ? "Change from Person Assistant" : title,
                          "-m", change.summary?.summary ?? ""]
         if commits == 1 && !isPushed { arguments.append("--amend") }
-        let made = try await Git.run(arguments, in: folder)
+        let made = try await gitInCopy(arguments, change)
         guard made.succeeded else { throw AssistantError("Git couldn't save the change. \((made.errors + made.output).suffix(300))") }
     }
 
     /// Puts the working copy back to what was saved, without the files the checks left. Ignored ones, such as
     /// installed packages, stay.
     func tidy(_ change: CodeChange) async throws {
-        _ = try await Git.run(["reset", "--hard", "--quiet"], in: url(change.worktree))
-        _ = try await Git.run(["clean", "-fdq"], in: url(change.worktree))
+        _ = try await gitInCopy(["reset", "--hard", "--quiet"], change)
+        _ = try await gitInCopy(["clean", "-fdq"], change)
     }
 
     func diff(_ change: CodeChange) async throws -> [FileDiff] {
         guard change.state != .dropped else { throw AssistantError("This change was thrown away.") }
         // Once it's saved, the branch is what counts. It's also still there when the working copy is gone.
         let isSaved = change.state == .ready || change.state == .pushed || change.state == .merged
-        let result = try await Git.run(
-            ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames",
-             "--src-prefix=a/", "--dst-prefix=b/", change.baseCommit] + (isSaved ? [change.branch, "--"] : ["--"]),
-            in: url(isSaved ? change.folder : change.worktree))
+        let arguments = [
+            "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames",
+            "--src-prefix=a/", "--dst-prefix=b/", change.baseCommit] + (isSaved ? [change.branch, "--"] : ["--"])
+        let result = try await isSaved ? Git.run(arguments, in: url(change.folder)) : gitInCopy(arguments, change)
         guard result.succeeded else { throw AssistantError("The changes couldn't be read. \(result.errors.suffix(300))") }
         return FileDiff.parse(result.output)
     }
@@ -59,10 +71,9 @@ extension ChangeFlow {
     func openPullRequest(_ id: RowID) async throws -> URL {
         var change = try latest(id).0
         guard change.state == .ready || change.state == .pushed else { throw AssistantError("The change isn't ready yet.") }
-        let folder = url(change.worktree)
-        let remote = try await Git.run(["remote", "get-url", "origin"], in: folder)
+        let remote = try await gitInCopy(["remote", "get-url", "origin"], change)
         guard remote.succeeded else { throw AssistantError("This repository has no remote named origin, so there's nowhere to push the branch.") }
-        let pushed = try await Git.run(["push", "--set-upstream", "origin", change.branch], in: folder, timeout: 300, usesAgent: true)
+        let pushed = try await gitInCopy(["push", "--set-upstream", "origin", change.branch], change, timeout: 300, usesAgent: true)
         guard pushed.succeeded else { throw AssistantError("Git couldn't push the branch. \(pushed.errors.suffix(400))") }
         change.state = .pushed
         try store.save(change)
@@ -72,7 +83,7 @@ extension ChangeFlow {
             let made = try? await Command.run(
                 gh.path, ["pr", "create", "--head", change.branch, "--title", change.summary?.pullRequestTitle ?? change.branch,
                           "--body", change.summary?.pullRequestBody ?? ""],
-                folder: folder, environment: RunEnvironment.base(program: gh), timeout: 120)
+                folder: url(change.worktree), environment: RunEnvironment.base(program: gh), timeout: 120)
             // Its error for a pull request that's already open names it too.
             link = made.flatMap { Self.pullRequestLink(in: $0.output + "\n" + $0.errors) }
         }

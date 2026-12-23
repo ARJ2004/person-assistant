@@ -17,6 +17,11 @@ final class CSVTests: XCTestCase {
         XCTAssertEqual(CSV.parse(""), [])
         XCTAssertEqual(CSV.parse("क,ख\n"), [["क", "ख"]])
     }
+    func testALargeFileIsReadQuickly() {
+        let began = Date()
+        XCTAssertEqual(CSV.parse(String(repeating: "1042,\"Supplier, one\",2027-01-15,open\r\n", count: 300_000)).count, 300_000)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 8)
+    }
     func testWritingGivesTheSameBack() {
         let rows = [["plain", "with, comma", "with \"quotes\"", "two\nlines", "", " spaces "], ["=1+1", "हिन्दी", "'", ";", "\t", "0012"]]
         XCTAssertEqual(CSV.parse(CSV.write(rows)), rows)

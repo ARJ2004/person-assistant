@@ -96,6 +96,7 @@ final class PromptTests: AppTestCase {
         try app.play(Answers.steps(first: [.init(when: "CHATTING", answer: "Hello")]))
         let first = app.sent.count
         let id = try await app.reachReport("Please move the delivery date again", in: portal)
+        XCTAssertThrowsError(try app.assistant.newChat(in: hr.id, about: id))
         let chat = try app.assistant.newChat(in: portal.id, about: id)
         try await app.assistant.send("CHATTING about the delivery date", in: chat)
         try await app.wait("the answer") { try app.store.messages(of: chat).count == 2 }

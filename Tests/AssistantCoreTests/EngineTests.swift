@@ -109,6 +109,9 @@ final class ClaudeStreamTests: XCTestCase {
         XCTAssertEqual(value("--tools", list(.editCopy, .resume("id2"))), "Read,Grep,Glob,Edit,Write")
         XCTAssertEqual(value("--resume", list(.editCopy, .resume("id2"))), "id2")
         XCTAssertFalse(list(.readProject, .oneOff, schema: nil).contains("--json-schema"))
+        let edit = RunSpec(access: .editCopy, conversation: .oneOff, workingFolder: "/p", prompt: "", rules: "", schema: nil, maxTurns: 1, timeout: 1, blockedFiles: ["*.pem"])
+        let settings = (try? ClaudeCodeEngine.settings(for: edit)).map { String(decoding: $0, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/") } ?? ""
+        for rule in ["Read(//**/*.pem)", "Edit(//**/*.pem)", "Edit(//**/.git)", "Edit(//**/.git/**)"] { XCTAssertTrue(settings.contains("\"\(rule)\""), rule) }
         for access in [Access.nothing, .readProject, .editCopy] {
             let all = list(access, .oneOff)
             XCTAssertFalse(all.joined(separator: " ").contains("SECRET WORDS"))
@@ -258,6 +261,14 @@ final class ProcessTests: XCTestCase {
         let result = try await Command.run("/bin/sh", ["-c", "sleep 60.\(mark) & sleep 61.\(mark)"], timeout: 0.3)
         XCTAssertEqual(result.exitCode, 124)
         XCTAssertLessThan(Date().timeIntervalSince(began), 3)
+        try await assertGone(mark)
+    }
+
+    func testWhatACommandLeavesRunningCanGoToo() async throws {
+        let mark = Self.mark()
+        let result = try await Command.run("/bin/sh", ["-c", "sleep 60.\(mark) & echo done"], joinsErrors: true, endsLeftovers: true)
+        XCTAssertEqual(result.output, "done\n")
+        XCTAssertEqual(result.exitCode, 0)
         try await assertGone(mark)
     }
 

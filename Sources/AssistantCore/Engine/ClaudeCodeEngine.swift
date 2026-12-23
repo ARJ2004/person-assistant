@@ -119,9 +119,11 @@ public struct ClaudeCodeEngine: Engine {
     }
 
     static func settings(for spec: RunSpec) throws -> Data {
-        let blocked = spec.blockedFiles.flatMap { pattern in
+        var blocked = spec.blockedFiles.flatMap { pattern in
             (spec.access == .editCopy ? ["Read", "Edit"] : ["Read"]).map { "\($0)(//**/\(pattern))" }
         }
+        // Whatever the project's list says: a changed link to the repository could make Git run a program.
+        if spec.access == .editCopy { blocked += ["Edit(//**/.git)", "Edit(//**/.git/**)"] }
         return try JSONSerialization.data(withJSONObject: [
             "disableAllHooks": true,
             // Without this, our run could apply the 30-day clean-up to the user's own conversations.

@@ -164,6 +164,8 @@ struct ChangeFlow: Sendable {
                   request.state == .changing, let project = try request.projectID.flatMap({ try store.project($0) }) else {
                 return try leaveChecking(id)
             }
+            // Stops here when the copy isn't what it was, before any command runs in it.
+            _ = try await gitInCopy(["rev-parse", "HEAD"], change)
             let asked = (change.summary?.commandsNeeded ?? []).map(\.command)
             let refused = try asked.filter { try store.isAllowed($0, in: id) == false }
             for command in try asked.filter({ try store.isAllowed($0, in: id) == true }) { try await run(command, for: &change) }
@@ -209,7 +211,7 @@ struct ChangeFlow: Sendable {
         // A login shell, because projects need the user's own node, python and so on. Keys in the app's environment
         // never reach it. The command is passed exactly as it was approved.
         let result = try await Command.run("/bin/zsh", ["-lc", command], folder: URL(fileURLWithPath: change.worktree),
-                                           timeout: 1800, joinsErrors: true)
+                                           timeout: 1800, joinsErrors: true, endsLeftovers: true)
         try Task.checkCancellation()
         change.checks.append(CheckResult(command: command, exitCode: result.exitCode, output: String(result.output.suffix(60_000)),
                                          seconds: result.seconds))

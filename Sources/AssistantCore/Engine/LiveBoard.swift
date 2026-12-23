@@ -27,8 +27,8 @@ public final class LiveBoard: @unchecked Sendable {
     public func snapshot() -> [RowID: LiveRun] { lock.withLock { runs } }
     public func planUsage(of engine: EngineID) -> PlanUsage? { lock.withLock { usage[engine] } }
 
-    func begin(_ run: RowID) {
-        change { $0.runs[run] = LiveRun(activity: "Getting started", text: "", startedAt: Date()) }
+    func begin(_ run: RowID, at start: Date = Date()) {
+        change { $0.runs[run] = LiveRun(activity: "Getting started", text: "", startedAt: start) }
     }
     func end(_ run: RowID) { change { $0.runs[run] = nil } }
     func activity(_ text: String, of run: RowID) { change { $0.runs[run]?.activity = text } }
