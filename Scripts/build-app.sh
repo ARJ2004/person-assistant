@@ -13,7 +13,9 @@ rm -rf "dist/Person Assistant.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$products/PersonAssistant" "$app/Contents/MacOS/"
 cp Resources/Info.plist "$app/Contents/"
-if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$app/Contents/Resources/"; fi
+# Drawn from code the first time, then kept.
+[ -f Resources/AppIcon.icns ] || swift Scripts/make-icon.swift Resources/AppIcon.icns
+cp Resources/AppIcon.icns "$app/Contents/Resources/"
 # Packages with resources put them in bundles beside the program.
 find "$products" -maxdepth 1 -name "*.bundle" -exec cp -R {} "$app/Contents/Resources/" \;
 codesign --force --options runtime --entitlements Resources/PersonAssistant.entitlements \
