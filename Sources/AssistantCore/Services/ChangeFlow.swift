@@ -273,7 +273,8 @@ struct ChangeFlow: Sendable {
             guard try store.openRun(of: id) == nil else { throw AssistantError("The last step is still stopping. Try again in a moment.") }
             try flow.move(id, to: .changing, note: "try again")
             try store.closeItems(of: id, as: "resolved")
-            let isDone = change.summary != nil && (try store.runs(of: id).last { $0.stage == .change })?.state == .succeeded
+            let lastRun = try store.runs(of: id).last { $0.stage == .change }
+            let isDone = change.summary != nil && lastRun?.state == .succeeded
             guard hasWork, isDone else {
                 return try queueAgain(change, request, project, note: "Carry on from where you stopped and finish the approved change.")
             }
