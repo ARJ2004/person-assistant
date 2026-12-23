@@ -227,7 +227,7 @@ public enum DemoData {
         func request(_ id: RowID, _ title: String, _ state: RequestState, _ words: String) throws {
             try store.insert(Request(id: id, projectID: ids.portal, title: title, type: .newFeature, state: state, sender: "Client, finance team",
                                      channel: "WhatsApp", receivedAt: ago(30), createdAt: ago(30), updatedAt: ago(30)))
-            try store.insert(Source(id: newID(), kind: .text, text: words, sha256: sha256(Data(words.utf8)), createdAt: ago(30)), for: id)
+            try store.insert(Source(id: newID(), kind: .text, text: words, sha256: sha256(Data(words.utf8)), detail: "Pasted text", createdAt: ago(30)), for: id)
         }
         try store.write {
             try request(rare.draft, "", .draft, "Order export mein GST column bhi chahiye.\nPlease check.")
