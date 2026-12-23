@@ -74,9 +74,13 @@ if arguments.contains("--resume"), !FileManager.default.fileExists(atPath: trans
     FileHandle.standardError.write(Data("No conversation found with session ID: \(session)\n".utf8))
     exit(1)
 }
+var earlier: [String] = []
 if !arguments.contains("--no-session-persistence") {
     try? FileManager.default.createDirectory(at: transcripts, withIntermediateDirectories: true)
     let old = (try? String(contentsOf: transcript, encoding: .utf8)) ?? ""
+    earlier = old.split(separator: "\n").compactMap {
+        ((try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: String])?["prompt"]
+    }
     let line = (try? JSONSerialization.data(withJSONObject: ["prompt": prompt])).map { String(decoding: $0, as: UTF8.self) } ?? ""
     try? (old + line + "\n").write(to: transcript, atomically: true, encoding: .utf8)
 }
@@ -93,7 +97,10 @@ if let log = environment["FAKE_LOG"] {
 }
 
 func isUsed(_ index: Int) -> Bool { FileManager.default.fileExists(atPath: scriptURL.path + ".used-\(index)") }
-let match = script.steps.enumerated().first { prompt.contains($0.element.when) && !($0.element.once == true && isUsed($0.offset)) }
+/// "Carry on" says nothing by itself, so what was asked earlier in the conversation counts too, newest first.
+let match = ([prompt] + earlier.reversed()).lazy.compactMap { text in
+    script.steps.enumerated().first { (text.contains($0.element.when) || $0.element.when.isEmpty) && !($0.element.once == true && isUsed($0.offset)) }
+}.first
 if let match, match.element.once == true { FileManager.default.createFile(atPath: scriptURL.path + ".used-\(match.offset)", contents: nil) }
 let step = match?.element
 

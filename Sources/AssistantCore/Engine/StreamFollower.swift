@@ -15,7 +15,7 @@ struct StreamFollower: Sendable {
     let kill: @Sendable () -> Void
 
     /// How long a process may stay after it has given its result.
-    private static let goodbye = 10.0
+    var goodbye = 10.0
 
     /// `makeReader` gives something that handles one line at a time. It returns the outcome once the engine has
     /// said how the run ended. The last event comes only after the process has ended, so its slot is free.
@@ -74,7 +74,7 @@ struct StreamFollower: Sendable {
                         hasTimedOut = true
                         stop()
                     }
-                    if result != nil, !isLeaving, lastSign.duration(to: now) > .seconds(Self.goodbye) {
+                    if result != nil, !isLeaving, lastSign.duration(to: now) > .seconds(goodbye) {
                         isLeaving = true
                         stop()
                     }

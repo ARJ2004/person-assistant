@@ -114,7 +114,8 @@ extension ChangeFlow {
     /// Only ever takes away a folder the app made itself.
     func removeWorktree(_ change: CodeChange, deletingBranch: Bool) async {
         let folder = url(change.folder)
-        guard change.worktree.hasPrefix(paths.worktrees.path + "/") else { return }
+        let own = paths.worktrees.resolvingSymlinksInPath().path + "/"
+        guard url(change.worktree).resolvingSymlinksInPath().path.hasPrefix(own) else { return }
         _ = try? await Git.run(["worktree", "remove", "--force", change.worktree], in: folder)
         try? FileManager.default.removeItem(at: url(change.worktree))
         _ = try? await Git.run(["worktree", "prune"], in: folder)

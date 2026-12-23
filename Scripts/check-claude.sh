@@ -60,3 +60,7 @@ for marker in ["HOOK_RAN", "SERVER_RAN", "HELPER_RAN", "GUIDE_RAN"]:
 check("do-not-read" not in "".join(p.read_text(errors="replace") for p in (work / "data/runs").rglob("*") if p.is_file()), "the planted secret is nowhere")
 sys.exit(1 if problems else 0)
 PYTHON
+
+# The same project without the app's flags. If its hook doesn't run here either, the checks above prove nothing.
+HOME="$work/home" CLAUDE_CONFIG_DIR="$work/settings" "$claude" -p "Say hello." < /dev/null > /dev/null 2>&1 || true
+if [ -e "$work/HOOK_RAN" ]; then echo "ok   without the flags, the project's hook does run"; else echo "FAIL the trap doesn't work"; exit 1; fi
