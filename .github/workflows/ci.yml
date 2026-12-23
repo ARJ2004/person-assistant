@@ -61,10 +61,16 @@ jobs:
           for _ in $(seq 90); do kill -0 $app 2>/dev/null || break; sleep 1; done
           kill $app 2>/dev/null && echo "The app didn't finish" && exit 1
           ls -la pictures
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pictures
-          path: pictures
+      # Made-up data only. Printed as text so the pictures can be read wherever the log can.
+      - name: Pictures as text
+        run: |
+          cd pictures
+          for f in *.png; do
+            sips -s format jpeg -s formatOptions 65 --resampleWidth 1400 "$f" --out "${f%.png}.jpg" >/dev/null
+            echo "PICTURE ${f%.png}.jpg"
+            base64 -b 4000 -i "${f%.png}.jpg"
+            echo "PICTURE END"
+          done
   speech:
     name: Speech on real models
     # Takes about ten minutes, so other branches don't wait for it.
