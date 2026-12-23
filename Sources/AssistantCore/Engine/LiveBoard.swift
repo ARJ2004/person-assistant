@@ -6,6 +6,9 @@ public struct LiveRun: Sendable, Hashable {
     /// The chat answer so far.
     public var text: String
     public var startedAt: Date
+    public init(activity: String, text: String, startedAt: Date) {
+        self.activity = activity; self.text = text; self.startedAt = startedAt
+    }
 }
 
 public enum EnginePause: Sendable, Hashable {
