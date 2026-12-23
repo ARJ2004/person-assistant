@@ -57,7 +57,7 @@ private struct WithSetup: View {
     var body: some View {
         ProjectSettingsView(projectID: project).frame(width: 900, height: 700).onAppear {
             let questions = #"[{"text":"Who has to approve a change to payroll?","depends":"Whether a report tells you to ask first.","choices":["The HR lead","Nobody"],"suggestion":"The HR lead"}]"#
-            let text = #"{"guide":"# HR App\n\n- Leave is counted in days, never hours.\n- payslips are made by a nightly job.","questions":\#(isFinal ? "[]" : questions),"answers":[],"commands":[{"command":"npm run test","why":"Runs the unit tests"}],"words":["leave","payslip"],"isFinal":\#(isFinal)}"#
+            let text = ##"{"guide":"# HR App\n\n- Leave is counted in days, never hours.\n- payslips are made by a nightly job.","questions":\##(isFinal ? "[]" : questions),"answers":[],"commands":[{"command":"npm run test","why":"Runs the unit tests"}],"words":["leave","payslip"],"isFinal":\##(isFinal)}"##
             guard let draft = try? JSON.decode(SetupDraft.self, from: text) else { return }
             try? model.store.saveSetting("setup:\(project)", draft)
         }
