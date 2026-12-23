@@ -131,6 +131,7 @@ final class EvidenceTests: XCTestCase {
             ("redis://:s3cretpass@cache", "a password in a web address"), ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJlMTIz", "a sign-in token"),
             ("DB_PASSWORD=hunter2hunter2", "a password or key"), ("export AWS_SECRET_ACCESS_KEY=\"abcd1234/efgh\"", "a password or key"),
             ("\"clientSecret\": \"9f8e7d6c5b4a\"", "a password or key"), ("Password: Winter2026!", "a password or key"), ("api-key = 12345678abc", "a password or key"),
+            ("use password: correct-horse-battery", "a password or key"),
             ("the pwd is pwd:Qwerty@12345 ok", "a password or key"), ("STRIPE_TOKEN: tok_live_12345678", "a password or key")] {
             XCTAssertEqual(SecretFinder.find(in: text), name, text)
         }
@@ -140,7 +141,7 @@ final class EvidenceTests: XCTestCase {
         for text in [
             "Please reset my password, I forgot it.", "The password: required field is empty", "Password must be at least 8 characters",
             "Kya aap mera password reset kar denge? Login nahi ho raha.", "The token: expired yesterday", "Secret: nobody told the client yet",
-            "api_key = os.environ[\"API_KEY\"]", "const token = process.env.TOKEN2", "password = getPassword(user1)", "PASSWORD=${DB_PASSWORD_1}", "password=<your-password-1>",
+            "api_key = os.environ[\"API_KEY\"]", "const token = process.env.TOKEN2", "password = getPassword(user1)", "PASSWORD=${DB_PASSWORD_1}", "API_KEY=your-api-key-here", "password: change-me-now", "the token: half-open state", "password=<your-password-1>",
             "Order PO-1042 for 15 January 2027, 12 rows at 4,500.00", "Meet at https://example.com:8080/orders?id=12", "Mail me at someone@example.com",
             "git@github.com:someone/project.git", "a risk-assessment-of-the-whole-order-process", "The secretary: Room number twelve", "sk-learn-is-a-library-for-python",
             "commit 1f2e3d4c5b6a79880123456789abcdef01234567", "डिलीवरी की तारीख 15 जनवरी कर दें", "tokens: 1200 in, 300 out", ""] {

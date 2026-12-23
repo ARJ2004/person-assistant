@@ -23,11 +23,14 @@ public enum SecretFinder {
         return nil
     }
 
-    /// Letters mixed with digits or signs, and not a place where the real value is looked up.
+    /// Letters mixed with digits or signs, or several words joined as in a passphrase, and not a place where the real value is looked up.
     private static func looksLive(_ value: Substring) -> Bool {
         if let first = value.first, "$<{[(%".contains(first) { return false }
         if value.contains("(") || value.contains("${") || value.contains("process.env") || value.contains("environ") { return false }
         let core = value.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?*"))
-        return core.count >= 8 && core.contains(where: \.isLetter) && core.contains { $0.isNumber || "!@#%^&*+=".contains($0) }
+        guard core.count >= 8, core.contains(where: \.isLetter) else { return false }
+        if core.contains(where: { $0.isNumber || "!@#%^&*+=".contains($0) }) { return true }
+        let isStandIn = ["your", "example", "change", "placeholder"].contains { core.lowercased().contains($0) }
+        return !isStandIn && core.split(whereSeparator: { "-_.".contains($0) }).count >= 3
     }
 }
