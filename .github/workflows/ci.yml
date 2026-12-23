@@ -1,17 +1,34 @@
 name: CI
+
 on:
   push:
-    branches: [main]
+    branches: [main, "work/**"]
   pull_request:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  probe:
+  test:
+    name: Build and test
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sw_vers; uname -m; ls /Applications | grep -i xcode; swift --version; which claude codex xcodegen gh git unzip swiftlint swiftformat || true
-          system_profiler SPDisplaysDataType | head -20
-          screencapture -x /tmp/a.png && ls -la /tmp/a.png || echo no-screen
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: build-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            build-${{ github.ref_name }}-
+            build-main-
+      - name: Build
+        run: swift build --build-tests 2>&1 | Scripts/ci-filter.sh
+      - name: Test
+        run: swift test --skip-build --parallel 2>&1 | tail -150
