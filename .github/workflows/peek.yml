@@ -1,0 +1,25 @@
+name: Peek
+on:
+  push:
+    branches: ["work/r-meet"]
+jobs:
+  peek:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - name: Headers
+        run: |
+          H=$(xcrun --show-sdk-path)/System/Library/Frameworks/CoreAudio.framework/Headers
+          cat $H/AudioHardwareTapping.h $H/CATapDescription.h
+          grep -n -i -B14 "kAudioAggregateDeviceTap\|kAudioSubTap\|kAudioAggregateDeviceIsPrivateKey\|kAudioTapProperty\|kAudioProcessProperty.*=\|kAudioSubDeviceInputChannelsKey\|StreamUsage  *=" $H/AudioHardware.h
+          sw_vers
+      - name: Experiments
+        run: |
+          swiftc -o /tmp/peek tmp-peek/main.swift 2>&1 | grep error: ; /tmp/peek
+          system_profiler SPAudioDataType
+          ls /System/Library/Sounds /System/Library/Input\ Methods
+          for a in "/System/Library/Input Methods"/*.app /System/Library/CoreServices/*.app /System/Applications/*.app; do echo "$a $(defaults read "$a/Contents/Info" CFBundleIdentifier 2>/dev/null)"; done | grep -i "dictat\|siri\|quicktime\|photo booth\|screen\|voice\|music\|shazam\|phone\|facetime\|notes\|control"
+          tccutil 2>&1 | head
