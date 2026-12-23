@@ -39,11 +39,7 @@ let package = Package(
         // A stand-in for Claude Code used only by the tests.
         .executableTarget(name: "fake-claude"),
         .testTarget(name: "AssistantCoreTests", dependencies: ["AssistantCore", "fake-claude"]),
-        .testTarget(
-            name: "PersonAssistantTests",
-            dependencies: ["PersonAssistant", "AssistantCore", "MeetingKit"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
+        .testTarget(name: "PersonAssistantTests", dependencies: ["PersonAssistant", "AssistantCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(
             name: "MeetingKitTests",
             dependencies: ["MeetingKit", "MeetingKitRealtime"],
