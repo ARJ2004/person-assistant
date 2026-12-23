@@ -149,7 +149,7 @@ struct EngineFix: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let command = problem.action {
-                CommandLine(command: command)
+                TerminalCommand(command: command)
             }
             HStack(spacing: 8) {
                 Button(isTrying ? "Trying…" : "Try again", action: tryAgain)

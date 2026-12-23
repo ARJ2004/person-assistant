@@ -195,7 +195,7 @@ struct IconButton: View {
 }
 
 /// A command for Terminal, with a button that copies it.
-struct CommandLine: View {
+struct TerminalCommand: View {
     let command: String
     var body: some View {
         HStack(alignment: .center, spacing: 8) {

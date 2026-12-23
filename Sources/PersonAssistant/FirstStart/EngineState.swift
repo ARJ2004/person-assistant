@@ -96,7 +96,7 @@ struct EngineChecks: View {
     private func fix(_ failure: RunFailure) -> some View {
         let words = Wording.engineProblem(failure, engine: engine)
         return CheckLine(kind: .needsYou, title: words.need, detail: words.why) {
-            if let command = words.action { CommandLine(command: command) }
+            if let command = words.action { TerminalCommand(command: command) }
             HStack(spacing: 8) {
                 Button(isChecking ? "Checking…" : "Try again") { Task { await check() } }.buttonStyle(.normal).disabled(isChecking)
                 if words.action != nil { Button("Open Terminal", action: openTerminal).buttonStyle(.normal) }
