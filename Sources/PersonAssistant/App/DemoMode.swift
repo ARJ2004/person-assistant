@@ -32,7 +32,8 @@ final class DemoMode {
         let screens: [(String, Screen)] = [
             ("home", .home), ("project", .project(ids.hr)), ("questions", .request(ids.questions)), ("brief", .request(ids.brief)),
             ("report", .request(ids.report)), ("stuck", .request(ids.stuck)), ("working", .request(ids.working)),
-            ("change", .request(ids.change)), ("chat", .chat(ids.chat)), ("chat-new", .chat(nil)), ("meetings", .meetings),
+            ("change", .request(ids.change)), ("draft", .request(ids.draft)), ("approved", .request(ids.approved)), ("permission", .request(ids.permission)),
+            ("meeting-ready", .meeting(ids.ready)), ("chat-problem", .chat(ids.problem)), ("request-preparing", .request(ids.preparing)), ("chat", .chat(ids.chat)), ("chat-new", .chat(nil)), ("meetings", .meetings),
             ("meeting", .meeting(ids.meeting)), ("history", .history), ("project-settings", .projectSettings(ids.portal)), ("settings", .settings)
         ]
         Task {
@@ -52,6 +53,12 @@ final class DemoMode {
             try? await Task.sleep(for: .milliseconds(700))
             if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
             quickPaste.hide()
+            for (kind, title) in ["offer", "recording", "recording-silent", "recording-ended"].enumerated() {
+                model.recorder.pretend(kind)
+                model.screen = .meetings
+                try? await Task.sleep(for: .milliseconds(500))
+                Self.capture(window, to: pictures.appendingPathComponent("\(title)-light.png"))
+            }
             for (title, view) in extraViews(model) {
                 let extra = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 880, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 extra.isReleasedWhenClosed = false

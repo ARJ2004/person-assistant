@@ -8,6 +8,7 @@ public enum DemoData {
         public var questions = newID(), stuck = newID(), brief = newID(), report = newID(), change = newID()
         public var working = newID(), preparing = newID()
         public var chat = newID(), meeting = newID()
+        public var draft = newID(), approved = newID(), permission = newID(), ready = newID(), problem = newID()
     }
 
     @discardableResult
@@ -18,6 +19,17 @@ public enum DemoData {
 
         let code = assistant.paths.root.appendingPathComponent("sample-code", isDirectory: true)
         try writeSampleCode(to: code)
+        let api = code.appendingPathComponent("orders-portal-api")
+        func sh(_ line: String) throws -> String {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh"); process.arguments = ["-c", line]; process.currentDirectoryURL = api
+            process.standardOutput = pipe
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let base = try sh("git init -q . && git add -A && git -c user.name=a -c user.email=a@b.c commit -qm first && git rev-parse HEAD")
+        _ = try sh("mkdir -p db/scripts && for i in 1 2 3 4 5 6 7 8 9; do echo \"UPDATE orders SET delivery_date = DATE '2027-01-15' WHERE order_no = 'OP-2041$i' AND invoice_id IS NULL;\" >> db/scripts/change.sql; done; sed -i '' 's/> 7/>= 7/' src/approvals/rules.ts; git add -A; git -c user.name=a -c user.email=a@b.c commit -qm second")
         try store.write {
             var settings = AppSettings()
             settings.finishedFirstStart = true
@@ -118,7 +130,7 @@ public enum DemoData {
                     try store.save(CodeChange(
                         id: newID(), requestID: id, folder: code.appendingPathComponent("orders-portal-api").path,
                         branch: "assistant/delivery-date-9-orders", worktree: code.appendingPathComponent("orders-portal-api").path,
-                        baseCommit: "", state: .ready,
+                        baseCommit: base, state: .ready,
                         summary: ChangeOutput(
                             summary: "Adds count, change and undo scripts for the 9 orders, and a test that runs them on made-up rows.",
                             notes: ["Get the purchasing manager's approval for the 5 orders that move by 10 days."], commandsNeeded: [],
@@ -136,6 +148,29 @@ public enum DemoData {
                         "Order export mein GST column bhi chahiye.", minutes: 11)
             try request(ids.preparing, ids.hr, "Let managers edit shift notes", .newFeature, .preparing, "Client, HR lead",
                         "Managers should be able to edit the note on a shift.", minutes: 2)
+
+            try request(ids.draft, ids.portal, "", .newFeature, .draft, "Client, finance team", "Order export mein GST column bhi chahiye.\nPlease check.", minutes: 3)
+            for (id, state) in [(ids.approved, RequestState.approved), (ids.permission, .changing)] {
+                try request(id, ids.portal, "Show the GST number on the order", .newFeature, state, "Client", "GST number bhi dikhao.", minutes: 30)
+                try store.addBrief(BriefBody(goal: "Show it.", background: [], limits: [], finishedWhen: []), byUser: false, accepted: true, to: id)
+                var body = try JSON.decode(ReportBody.self, from: reportJSON); body.dataChange = nil
+                let report = Report(id: newID(), requestID: id, briefID: try store.briefs(of: id)[0].id, version: 1, body: body, sha256: "x", createdAt: ago(20))
+                try store.insert(report, claims: [])
+                try store.markChecked(report.id)
+                try store.insert(Decision(id: newID(), requestID: id, reportID: report.id, kind: .approve, option: 1, note: "", createdAt: ago(10)), shown: "x")
+            }
+            let change = CodeChange(id: newID(), requestID: ids.permission, folder: api.path, branch: "assistant/gst-number-1234", worktree: "/Users/you/Library/Application Support/Person Assistant/worktrees/1234", baseCommit: base, state: .editing, checks: [], createdAt: ago(5), updatedAt: ago(5))
+            try store.save(change)
+            try store.open(AttentionItem(id: newID(), requestID: ids.permission, projectID: ids.portal, kind: .permission, need: "Run", why: "The new column needs a migration file made by the framework.", blocksWork: true,
+                payload: try JSON.encode(CommandRequest(changeID: change.id, command: "npm run migration:create -- --name add-gst-number", why: "", folder: change.worktree)), dedupeKey: "command:1", createdAt: ago(2)))
+            try store.save(ChatThread(id: ids.problem, projectID: ids.hr, title: "How is leave counted?", createdAt: ago(300), updatedAt: ago(200)))
+            for (author, text) in [(ChatMessage.Author.user, "How is leave counted?"), (.assistant, "## In short\n\nLeave is counted in **half days**.\n\n1. Take the start and end\n2. Leave out weekends\n\n```ts\nexport function leaveDays(from: Date, to: Date): number {\n  return workDays(from, to) * 2 / 2;\n}\n```\n\n| Kind | Days |\n|---|---|\n| Casual | 12 |\n| Sick | 6 |\n\n> Carried over once a year."), (.user, "And for night shifts?"), (.problem, "The AI service was too busy. Nothing is lost. Try again in a few minutes.")] {
+                try store.insert(ChatMessage(id: newID(), chatID: ids.problem, author: author, text: text, createdAt: ago(200)))
+            }
+            try store.save(Meeting(id: ids.ready, title: "Call in Google Chrome", appName: "Google Chrome", state: .ready, projectIDs: [ids.portal, ids.hr], audioFolder: "meetings/demo2", duration: 940, startedAt: ago(1500), endedAt: ago(1480)))
+            for index in 0..<24 {
+                try store.save(Segment(id: newID(), meetingID: ids.ready, start: Double(index) * 38, end: Double(index) * 38 + 20, speaker: index % 3 == 0 ? "You" : "Caller \(index % 3)", text: index % 4 == 0 ? "Invoice OP-20431 ka amount 2 lakh 40 hazaar hai, Friday tak bhej dena." : "Haan theek hai, main check karke batata hoon, uske baad hum dekhte hain ki kya karna hai.", projectID: index < 9 ? ids.portal : nil, confirmed: index == 4))
+            }
 
             // Finished ones.
             for (title, project, type, state, days) in [
