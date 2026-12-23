@@ -106,7 +106,6 @@ if let log = environment["FAKE_LOG"] {
     close(file)
 }
 
-
 let isUnsafe = step?.act?.hasPrefix("badTools") == true
 if step?.act != "noTools" {
     emit(["type": "system", "subtype": "init", "session_id": session, "claude_code_version": "2.1.357", "mcp_servers": [],
