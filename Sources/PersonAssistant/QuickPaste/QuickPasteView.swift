@@ -15,7 +15,7 @@ struct QuickPasteView: View {
             Rule()
             footer
         }
-        .background(Theme.window).foregroundStyle(Theme.ink).tint(Theme.link)
+        .background(Theme.window).foregroundStyle(Theme.ink)
     }
 
     private var header: some View {

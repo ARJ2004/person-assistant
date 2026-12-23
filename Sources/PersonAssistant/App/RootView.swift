@@ -16,7 +16,6 @@ struct RootView: View {
         }
         .background(Theme.window)
         .foregroundStyle(Theme.ink)
-        .tint(Theme.link)
         .background(WindowLook())
         .onAppear { MainWindowOpener.open = { openWindow(id: "main") } }
         .sheet(isPresented: $model.isAddingProject) { AddProjectView().frame(width: 720, height: 600) }

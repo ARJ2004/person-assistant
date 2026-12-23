@@ -43,7 +43,7 @@ enum ShellPictures {
             ("split", AnyView(QuickPasteView(editor: draft, close: {}).frame(width: 760, height: 560))),
             ("home-empty", AnyView(ScreenScroll { EmptyHome(editor: DraftEditor(model: model), projectID: nil) }.frame(width: 1000, height: 760))),
             ("dark-quick-paste", AnyView(QuickPasteView(editor: typed, close: {}).frame(width: 760, height: 560).preferredColorScheme(.dark))),
-            ("dark-settings", AnyView(SettingsView().frame(width: 1000, height: 780).preferredColorScheme(.dark))),
+            ("dark-project-settings", AnyView(ProjectSettingsView(projectID: id).frame(width: 1000, height: 780).preferredColorScheme(.dark))),
             ("home-narrow", AnyView(HomeView(projectID: nil).frame(width: 640, height: 760))),
             ("engine-fix", AnyView(problem.map { EngineFix(problem: $0, isMain: true).padding(30).background(Theme.markerSoft) })),
             ("menu", AnyView(MenuBarContent(delegate: AppDelegate()).padding(20).background(Theme.sidebar))),
