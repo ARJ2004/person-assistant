@@ -9,7 +9,7 @@ struct PersonAssistantApp: App {
     var body: some Scene {
         Window("Person Assistant", id: "main") {
             Group {
-                if let model = delegate.model { RootView().environment(model) } else { StartProblem(text: delegate.startProblem) }
+                if let model = delegate.model { RootView().environment(model).environment(delegate) } else { StartProblem(text: delegate.startProblem) }
             }
             .frame(minWidth: 900, minHeight: 600)
         }
@@ -21,11 +21,12 @@ struct PersonAssistantApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { delegate.model?.screen = .settings; delegate.showMainWindow() }.keyboardShortcut(",")
             }
+            GoCommands(delegate: delegate)
         }
 
         MenuBarExtra {
             if let model = delegate.model { MenuBarContent(delegate: delegate).environment(model) }
-        } label: { MenuBarLabel(count: delegate.model?.attention.count ?? 0) }
+        } label: { MenuBarLabel(count: delegate.model?.attention.count ?? 0, isRecording: delegate.model?.recorder.isBusy ?? false) }
             .menuBarExtraStyle(.window)
     }
 }

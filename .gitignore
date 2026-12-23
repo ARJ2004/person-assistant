@@ -3,6 +3,7 @@
 *.xcodeproj
 DerivedData/
 dist/
+Resources/AppIcon.icns
 .DS_Store
 *.xcuserstate
 .speech-models/
