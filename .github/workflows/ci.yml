@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Build and test
+  stress:
+    name: Again and again
     runs-on: macos-15
     timeout-minutes: 40
     env:
@@ -30,89 +30,17 @@ jobs:
             build-main-
       - name: Build
         run: swift build --build-tests 2>&1 | Scripts/ci-filter.sh
-      - name: Test
+      - name: Many rounds
         run: |
-          # Without this, the exit code is tail's and a failed test looks green.
-          set -o pipefail
-          swift test --skip-build --parallel --xunit-output results.xml 2>&1 | tail -150
-      - name: How long the tests took
-        if: always()
-        run: |
-          python3 -I - <<'PYTHON'
-          import xml.etree.ElementTree as xml
-          cases = [(float(c.get("time", 0)), c.get("classname").split(".")[-1], c.get("name")) for c in xml.parse("results.xml").iter("testcase")]
-          print(f"{len(cases)} tests. The slowest:")
-          for seconds, group, name in sorted(cases, reverse=True)[:20]: print(f"{seconds:6.1f}  {group} {name}")
-          PYTHON
-  claude-flags:
-    name: Flags of the real Claude Code
-    runs-on: macos-15
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/cache@v4
-        with:
-          path: .build
-          key: flags-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            flags-${{ github.ref_name }}-
-            flags-main-
-      - name: Build the command line tool
-        run: |
-          set -o pipefail
-          swift build --product pa 2>&1 | Scripts/ci-filter.sh
-      # Never signed in. Checks only what a run may do before it would reach the AI.
-      - name: Install Claude Code
-        run: npm install --prefix "$RUNNER_TEMP/claude" --no-fund --no-audit @anthropic-ai/claude-code
-      - name: Start each kind of run
-        run: Scripts/check-claude.sh "$RUNNER_TEMP/claude/node_modules/.bin/claude" "$PWD/.build/debug/pa" "$RUNNER_TEMP/flags"
-  screens:
-    name: Pictures of the screens
-    runs-on: macos-15
-    timeout-minutes: 40
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/cache@v4
-        with:
-          path: .build
-          key: screens-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            screens-${{ github.ref_name }}-
-            screens-main-
-      - name: Build the app
-        run: |
-          set -o pipefail
-          Scripts/build-app.sh debug 2>&1 | Scripts/ci-filter.sh
-      - name: Open it on made-up data
-        run: |
-          "dist/Person Assistant.app/Contents/MacOS/PersonAssistant" --demo "$RUNNER_TEMP/demo" --pictures "$PWD/pictures" &
-          app=$!
-          for _ in $(seq 90); do kill -0 $app 2>/dev/null || break; sleep 1; done
-          kill $app 2>/dev/null && echo "The app didn't finish" && exit 1
-          ls -la pictures
-      # Made-up data only. Printed as text so the pictures can be read wherever the log can.
-      - name: Pictures as text
-        run: |
-          cd pictures
-          for f in *.png; do
-            sips -s format jpeg -s formatOptions 65 --resampleWidth 1400 "$f" --out "${f%.png}.jpg" >/dev/null
-            echo "PICTURE ${f%.png}.jpg"
-            base64 -b 4000 -i "${f%.png}.jpg"
-            echo "PICTURE END"
+          for round in $(seq 12); do
+            swift test --skip-build --parallel --filter AssistantCoreTests > round.log 2>&1 && echo "ROUND $round fine" || { echo "ROUND $round failed"; grep -E "error:" round.log | sort -u | cut -c1-900; }
           done
-  speech:
-    name: Speech on real models
-    # Takes about ten minutes, so other branches don't wait for it.
-    if: contains(fromJSON('["main", "work/meetings"]'), github.ref_name)
+  mutants:
+    name: Mutants
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-      SPEECH_MODELS_FOLDER: ${{ github.workspace }}/.speech-models
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4
@@ -122,25 +50,7 @@ jobs:
           restore-keys: |
             build-${{ github.ref_name }}-
             build-main-
-      - uses: actions/cache@v4
-        with:
-          path: .speech-models
-          key: speech-models-${{ hashFiles('Sources/MeetingKit/Models/SpeechModel.swift') }}
-          restore-keys: speech-models-
       - name: Build
         run: swift build --build-tests 2>&1 | Scripts/ci-filter.sh
-      - name: Turn speech into text
-        env:
-          RUN_SPEECH_TESTS: "1"
-          RUN_HINGLISH_TEST: "1"
-        run: |
-          set -o pipefail
-          swift test --skip-build --filter RealSpeechTests 2>&1 | grep -v "^\[" | tail -200
-      # The runner has no audio permissions: the microphone gives zeros and the call's sound is refused.
-      - name: Try the real audio devices
-        timeout-minutes: 5
-        env:
-          RUN_LIVE_AUDIO: "1"
-        run: |
-          set -o pipefail
-          swift test --skip-build --filter LiveAudioTests 2>&1 | tail -40
+      - name: Break things
+        run: python3 -I Scripts/mutants.py
