@@ -5,3 +5,4 @@ A local Mac app that turns client messages and meetings into checked change repo
 **Status:** planning. There's no code yet.
 
 - [Product requirements](docs/PRD.md)
+- [Architecture](docs/ARCHITECTURE.md): the stack, diagrams, how each part works and the build order

@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Draft 1, for review |
+| Status | Draft 2, for review. Updated after the architecture and design work |
 | Date | December 24, 2026 |
 | Platform | macOS 14.4 or later, Apple silicon |
 | Working name | Person Assistant (from the repo name, can change) |
@@ -50,7 +50,7 @@ The app runs the Claude Code or Codex that you've already signed in to on your M
 
 1. **Read first, change later.** Investigating can't change anything.
 2. **Evidence or "not found".** Each claim about the code names a file and line.
-3. **Ask little, ask well.** At most three questions for a request, together, and only when an answer would change the result.
+3. **Ask little, ask well.** At most three questions for a request in total, asked together where possible, and only when an answer would change the result.
 4. **No answer means no.** A request waits. It never goes ahead by itself.
 5. **The client's words stay intact.** The original message is kept next to anything written from it.
 6. **Local by default.** Recordings, transcripts and history stay on the Mac. Text goes only to the AI the user picked.
@@ -72,7 +72,11 @@ The app runs the Claude Code or Codex that you've already signed in to on your M
 
 `Draft → Preparing → Needs answers → Investigating → Report ready → Approved → Changing → Change ready → Done`
 
-A request can also be **Declined**, **Stuck** or **Cancelled**. "Needs answers" can happen more than once.
+A request can also be **Declined**, **Stuck** or **Cancelled**.
+
+- "Needs answers" can happen more than once, but a request asks three questions at most in total.
+- A brief waiting to be checked is still "Preparing". The second run that checks the claims is still "Investigating".
+- "Changing" and "Change ready" belong to R2. In R1, the user marks an approved request as done, or takes the approval back.
 
 ## 7. User journeys
 
@@ -81,7 +85,7 @@ A request can also be **Declined**, **Stuck** or **Cancelled**. "Needs answers" 
 1. The app asks one question: **Claude or ChatGPT?**
 2. It checks that Claude Code or Codex is installed and signed in, and helps with whichever is missing. The sign-in itself happens in that program, never in the app.
 3. The user adds a project by choosing its folder.
-4. The app offers to run project setup, which can be skipped.
+4. From R2, the app offers to run project setup, which can be skipped.
 
 ### 7.2 From a pasted message to a report
 
@@ -93,7 +97,7 @@ A request can also be **Declined**, **Stuck** or **Cancelled**. "Needs answers" 
 6. The investigation runs. Other requests can run at the same time.
 7. A second short run checks the claims in the report.
 8. The report appears in **Needs your attention**. The user approves, changes, asks more or declines.
-9. The user copies the drafted client reply.
+9. The user copies the drafted client reply, does the work or hands it on, and marks the request as done.
 
 ### 7.3 After a meeting (second release)
 
@@ -124,7 +128,7 @@ Priority: **R1** is the first release, **R2** the second, **Later** is after tha
 | ENG-5 | Remove API key variables from the environment of each run, so usage stays on the subscription | R1 |
 | ENG-6 | Run sessions in the background, with no terminal window | R1 |
 | ENG-7 | Stop a run on request, and continue a conversation after the app or Mac restarts | R1 |
-| ENG-8 | Support Codex with the same request steps | R2 |
+| ENG-8 | Support Codex with the same request steps, once a test shows it can be held to the safety rules in section 9. If it can't, say so plainly in the app or leave it out | R2 |
 | ENG-9 | Warn before a long run when the plan is nearly used up, where the engine reports it | R2 |
 
 **Accepted when:** a signed-in user completes a request with no API key on the Mac, and a signed-out user gets one clear item saying what to do.
@@ -135,16 +139,16 @@ Priority: **R1** is the first release, **R2** the second, **Later** is after tha
 | --- | --- | --- |
 | PRJ-1 | Add, rename, archive and remove a project. Removing it never touches the folder | R1 |
 | PRJ-2 | Give a project one or more folders | R1 |
-| PRJ-3 | Every request, meeting and run belongs to a project. Nothing reads code without one | R1 |
+| PRJ-3 | Every request, meeting and run belongs to a project. The app may suggest one by matching words on the Mac, and the user confirms it. Nothing reads code or calls the AI before that | R1 |
 | PRJ-4 | Keep history separate, so text from one project never reaches a run for another | R1 |
-| PRJ-5 | Tag one meeting to two projects, with a separate run for each | R2 |
+| PRJ-5 | Tag one meeting to two projects. The user marks which part belongs to which, so neither run gets the other's text | R2 |
 
 ### 8.3 Getting requests in
 
 | ID | Requirement | Priority |
 | --- | --- | --- |
 | INP-1 | Open a small paste window from anywhere with a keyboard shortcut | R1 |
-| INP-2 | Accept text, screenshots and Excel or CSV files | R1 |
+| INP-2 | Accept text, screenshots, and `.xlsx` or CSV files. Turn older `.xls` files away with a clear message | R1 |
 | INP-3 | Record who sent it, when and through which channel | R1 |
 | INP-4 | Save the original outside the code folder, so it can't be committed | R1 |
 | INP-5 | Split one message that holds several requests, after the user confirms | R2 |
@@ -157,7 +161,7 @@ Priority: **R1** is the first release, **R2** the second, **Later** is after tha
 | BRF-1 | Sort it as a data change, new feature, bug or question | R1 |
 | BRF-2 | Find likely files and tables, and similar past requests, with a read-only run | R1 |
 | BRF-3 | Add matching meeting quotes with date and speaker | R2 |
-| BRF-4 | Ask up to three questions, each with choices, a suggestion and what depends on it | R1 |
+| BRF-4 | Ask up to three questions in total, each with choices, a suggestion and what depends on it | R1 |
 | BRF-5 | Write a brief with goal, background, limits and what a finished answer must include | R1 |
 | BRF-6 | Mark guesses as guesses, and keep the client's words unchanged in the brief | R1 |
 | BRF-7 | Show the brief for editing before the main run. The user can turn this off for simple questions | R1 |
@@ -181,6 +185,7 @@ A report contains, in this order:
 | RPT-4 | Offer approve, change, ask more and decline | R1 |
 | RPT-5 | Draft the client reply in English or Hinglish, with a copy button | R1 |
 | RPT-6 | For a data change: a count query, what depends on the rows, a script that saves old values and stops on an unexpected row count, and an undo script | R1 as text only |
+| RPT-8 | Let the user mark an approved request as done, or take the approval back | R1 |
 | RPT-7 | Show affected rows before and after, from a staging copy with a read-only user | Later |
 
 ### 8.6 Needs your attention
@@ -195,7 +200,9 @@ A report contains, in this order:
 | ATT-6 | Keep unanswered items waiting for as long as it takes | R1 |
 | ATT-7 | Group one request's questions in one item. Show each risky approval by itself | R1 |
 | ATT-8 | Show the exact command or change in an approval, and ask again if it changes | R2 |
-| ATT-9 | Send a Mac notification only for something that blocks work. Show the rest as a number in the menu bar | R1 |
+| ATT-9 | Send a Mac notification only for something that blocks work: a question, a brief to check or something stuck. A finished report only adds to the count | R1 |
+| ATT-10 | Every number beside Home, a project or the menu bar icon counts items waiting on the user, and nothing else | R1 |
+| ATT-11 | Put what blocks work first, then what has waited longest | R1 |
 
 Each item shows the project, the request, one sentence on what's needed, why it matters, and how long it has waited.
 
@@ -248,6 +255,13 @@ Apple's own speech tools have no on-device Hindi, as far as we could find. The s
 | HIS-2 | Search past requests by words, project, type and state | R1 |
 | HIS-3 | Export one request as Markdown | R1 |
 | HIS-4 | Delete a request and everything saved with it | R1 |
+
+### 8.11 App settings
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| APP-1 | One settings screen for the default engine, the shortcut, the code editor, how many runs work at once, notifications, and how long run files are kept | R1 |
+| APP-2 | Quitting while runs are active says so, stops them safely and continues them at the next launch. The user can also choose to quit when they finish | R1 |
 
 ### Later
 
@@ -314,10 +328,9 @@ Before building, collect five to ten past requests with known answers, and run t
 ## 14. Open questions
 
 1. Which product name and icon? It can't use Claude's or OpenAI's names or logos.
-2. Which editor should code links open?
-3. How long are recordings kept by default?
-4. Is a staging database available for data-change previews?
-5. Who else will use the app, and when?
+2. How long are recordings kept by default?
+3. Is a staging database available for data-change previews?
+4. Who else will use the app, and when?
 
 ## 15. Sources
 
