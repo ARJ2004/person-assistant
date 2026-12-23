@@ -35,6 +35,36 @@ jobs:
           # Without this, the exit code is tail's and a failed test looks green.
           set -o pipefail
           swift test --skip-build --parallel 2>&1 | tail -150
+  screens:
+    name: Pictures of the screens
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: screens-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            screens-${{ github.ref_name }}-
+            screens-main-
+      - name: Build the app
+        run: |
+          set -o pipefail
+          Scripts/build-app.sh debug 2>&1 | Scripts/ci-filter.sh
+      - name: Open it on made-up data
+        run: |
+          "dist/Person Assistant.app/Contents/MacOS/PersonAssistant" --demo "$RUNNER_TEMP/demo" --pictures "$PWD/pictures" &
+          app=$!
+          for _ in $(seq 90); do kill -0 $app 2>/dev/null || break; sleep 1; done
+          kill $app 2>/dev/null && echo "The app didn't finish" && exit 1
+          ls -la pictures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: pictures
   speech:
     name: Speech on real models
     # Takes about ten minutes, so other branches don't wait for it.

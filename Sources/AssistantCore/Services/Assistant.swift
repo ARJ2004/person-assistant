@@ -341,7 +341,7 @@ public final class Assistant: Sendable {
 
 /// Sends each result to the part of the app that asked for it.
 private struct ResultRouter: RunResultHandler {
-    unowned let assistant: Assistant
+    let assistant: Assistant
 
     func problem(with answer: String, of run: Run) -> String? {
         switch run.stage {

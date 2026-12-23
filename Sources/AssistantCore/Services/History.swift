@@ -112,7 +112,7 @@ struct History: Sendable {
             try store.removeUnusedSources()
         }
         // Deleted text would otherwise stay readable in the write-ahead file.
-        try? store.database.run("PRAGMA wal_checkpoint(TRUNCATE)")
+        _ = try? store.database.run("PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     func finishDeletes() async {
@@ -132,7 +132,7 @@ struct History: Sendable {
         removeRunFolders(of: id)
         try? FileManager.default.removeItem(at: paths.meeting(id))
         try store.deleteMeetingRow(id)
-        try? store.database.run("PRAGMA wal_checkpoint(TRUNCATE)")
+        _ = try? store.database.run("PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     /// The project's own folder isn't touched (PRJ-1).

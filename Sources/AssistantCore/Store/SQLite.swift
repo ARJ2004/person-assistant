@@ -137,7 +137,7 @@ public final class Database: @unchecked Sendable {
             return result
         } catch {
             depth = 0
-            if sqlite3_get_autocommit(handle) == 0 { try? run("ROLLBACK") }
+            if sqlite3_get_autocommit(handle) == 0 { _ = try? run("ROLLBACK") }
             lock.unlock()
             throw error
         }

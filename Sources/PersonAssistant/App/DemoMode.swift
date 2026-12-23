@@ -1,0 +1,81 @@
+import AppKit
+import AssistantCore
+import SwiftUI
+
+/// `--demo <folder>` opens the app on made-up data. With `--pictures <folder>` it also takes a picture of
+/// each screen in light and dark, which is how the screens are checked on a machine nobody is looking at.
+@MainActor
+final class DemoMode {
+    let dataFolder: URL
+    private let pictures: URL?
+    private var ids: DemoData.Ids?
+
+    static func fromArguments() -> DemoMode? {
+        func value(_ flag: String) -> String? {
+            let list = CommandLine.arguments
+            return list.firstIndex(of: flag).flatMap { list.indices.contains($0 + 1) ? list[$0 + 1] : nil }
+        }
+        guard let folder = value("--demo") else { return nil }
+        return DemoMode(dataFolder: URL(fileURLWithPath: folder, isDirectory: true),
+                        pictures: value("--pictures").map { URL(fileURLWithPath: $0, isDirectory: true) })
+    }
+    private init(dataFolder: URL, pictures: URL?) { self.dataFolder = dataFolder; self.pictures = pictures }
+
+    func fill(_ assistant: Assistant) {
+        guard (try? assistant.store.projects().isEmpty) == true else { return }
+        do { ids = try DemoData.fill(assistant) } catch { print("demo: \(error)") }
+    }
+
+    func begin(_ model: AppModel, quickPaste: QuickPasteController) {
+        guard let pictures, let ids else { return }
+        try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        let screens: [(String, Screen)] = [
+            ("home", .home), ("project", .project(ids.hr)), ("questions", .request(ids.questions)), ("brief", .request(ids.brief)),
+            ("report", .request(ids.report)), ("stuck", .request(ids.stuck)), ("working", .request(ids.working)),
+            ("change", .request(ids.change)), ("chat", .chat(ids.chat)), ("chat-new", .chat(nil)), ("meetings", .meetings),
+            ("meeting", .meeting(ids.meeting)), ("history", .history), ("project-settings", .projectSettings(ids.portal)), ("settings", .settings)
+        ]
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let window = NSApp.windows.first(where: { $0.title == "Person Assistant" }) else { print("demo: no window"); exit(1) }
+            window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 860), display: true)
+            for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                NSApp.appearance = NSAppearance(named: name)
+                for (title, screen) in screens where look == "light" || ["home", "report", "chat", "meeting"].contains(title) {
+                    model.screen = screen
+                    try? await Task.sleep(for: .milliseconds(700))
+                    Self.capture(window, to: pictures.appendingPathComponent("\(title)-\(look).png"))
+                }
+            }
+            NSApp.appearance = NSAppearance(named: .aqua)
+            quickPaste.show()
+            try? await Task.sleep(for: .milliseconds(700))
+            if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
+            quickPaste.hide()
+            for (title, view) in extraViews(model) {
+                let extra = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 880, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+                extra.isReleasedWhenClosed = false
+                extra.contentViewController = NSHostingController(rootView: view.environment(model))
+                extra.makeKeyAndOrderFront(nil)
+                try? await Task.sleep(for: .milliseconds(600))
+                Self.capture(extra, to: pictures.appendingPathComponent("\(title)-light.png"))
+                extra.close()
+            }
+            exit(0)
+        }
+    }
+
+    private func extraViews(_ model: AppModel) -> [(String, AnyView)] {
+        [("first-start", AnyView(FirstStartView().frame(width: 880, height: 620))),
+         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))]
+    }
+
+    /// Asks the window server, so the picture is what a person would see.
+    private static func capture(_ window: NSWindow, to file: URL) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", file.path]
+        try? process.run()
+        process.waitUntilExit()
+    }
+}
