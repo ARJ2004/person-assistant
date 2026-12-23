@@ -143,6 +143,31 @@ final class ClaudeStreamTests: XCTestCase {
     }
 }
 
+final class SignatureTests: XCTestCase {
+    func testAProgramFromSomeoneElseIsntRun() async throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("signature-\(newID())/claude")
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+        try FileManager.default.copyItem(at: TestApp.fakeClaude, to: copy)
+        for program in [copy, URL(fileURLWithPath: "/bin/ls")] {
+            let probe = await ClaudeCodeEngine { .init(program: program) }.probe()
+            XCTAssertNil(probe.version, "It wasn't even asked for its version")
+            guard case .cantConfirmSignIn(let reason)? = RunCenter.problem(with: probe) else { return XCTFail("\(probe)") }
+            XCTAssertEqual(reason, "The Claude Code at \(program.path) isn't signed by its maker, so it wasn't run. Install Claude Code again.")
+        }
+        // The one that's allowed changes, and is looked at again.
+        try Data("#!/bin/sh\necho 2.1.357\n".utf8).write(to: copy)
+        let script = await ClaudeCodeEngine { .init(program: copy) }.probe()
+        XCTAssertEqual(script.version, "2.1.357", "A script has no signature to look at")
+        try FileManager.default.removeItem(at: copy)
+        try FileManager.default.copyItem(at: TestApp.fakeClaude, to: copy)
+        let again = await ClaudeCodeEngine { .init(program: copy) }.probe()
+        XCTAssertNil(again.version)
+        let gone = await ClaudeCodeEngine { .init(program: URL(fileURLWithPath: "/no/such/claude")) }.probe()
+        XCTAssertEqual(gone, .missing)
+    }
+}
+
 /// Following a file that another program writes.
 final class FollowerTests: XCTestCase {
     private struct Words: StreamReader {
