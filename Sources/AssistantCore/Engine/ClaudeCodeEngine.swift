@@ -1,0 +1,226 @@
+import Foundation
+import Security
+
+/// Runs the user's own Claude Code, with the sign-in they made in it. The flags, environment names and
+/// event formats live only here and in `ClaudeStream`.
+public struct ClaudeCodeEngine: Engine {
+    public struct Options: Sendable {
+        /// Chosen by the user, or a stand-in for tests.
+        public var program: URL?
+        public var configFolder: String?
+        /// Turned off only by tests, which run a program Anthropic didn't sign.
+        public var checksSignature = true
+        public var extraEnvironment: [String: String] = [:]
+        public init(program: URL? = nil, configFolder: String? = nil) {
+            self.program = program; self.configFolder = configFolder
+        }
+    }
+
+    public let id = EngineID.claudeCode
+    private let options: @Sendable () -> Options
+
+    static let oldest = [2, 1, 248]
+    static let newestTested = [2, 1, 357]
+
+    public init(options: @escaping @Sendable () -> Options) { self.options = options }
+
+    // MARK: Finding it and checking the sign-in
+
+    public func probe() async -> EngineProbe {
+        guard let program = await find() else { return .missing }
+        let version = try? await Command.run(program.path, ["--version"], environment: environment(program))
+        guard let version, version.succeeded,
+              let number = version.output.firstMatch(of: /(\d+)\.(\d+)\.(\d+)/) else {
+            return EngineProbe(program: program, version: nil, fit: .tested,
+                               signIn: .unknown("Claude Code didn't say which version it is."))
+        }
+        let parts = [number.1, number.2, number.3].compactMap { Int($0) }
+        let fit: EngineProbe.Fit = parts.lexicographicallyPrecedes(Self.oldest) ? .tooOld
+            : Self.newestTested.lexicographicallyPrecedes(parts) ? .newer : .tested
+        return EngineProbe(program: program, version: String(number.0), fit: fit, signIn: await signIn(program))
+    }
+
+    private func signIn(_ program: URL) async -> EngineProbe.SignIn {
+        guard let result = try? await Command.run(program.path, ["auth", "status"], environment: environment(program)),
+              let start = result.output.firstIndex(of: "{"),
+              let status = try? JSONSerialization.jsonObject(with: Data(result.output[start...].utf8)) as? [String: Any]
+        else { return .unknown("Claude Code didn't answer when asked who is signed in.") }
+        return Self.signIn(from: status)
+    }
+
+    static func signIn(from status: [String: Any]) -> EngineProbe.SignIn {
+        let method = status["authMethod"] as? String ?? "none"
+        if status["loggedIn"] as? Bool != true || method == "none" { return .signedOut }
+        let otherWays: Set<String> = ["api_key", "api_key_helper", "oauth_token", "third_party"]
+        if otherWays.contains(method) || (status["apiProvider"] as? String ?? "firstParty") != "firstParty" {
+            return .notSubscription(method)
+        }
+        return .subscription(expires: ClaudeStream.date(status["loginExpiresAt"])
+            ?? (status["loginExpiresAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) })
+    }
+
+    /// An app opened from Finder doesn't get the shell's PATH, so the usual places are tried first.
+    private func find() async -> URL? {
+        let options = options()
+        if let chosen = options.program {
+            return FileManager.default.isExecutableFile(atPath: chosen.path) ? chosen : nil
+        }
+        let home = NSHomeDirectory()
+        for path in ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude",
+                     "\(home)/.claude/local/claude"] where FileManager.default.isExecutableFile(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        return await ShellPath.find("claude")
+    }
+
+    // MARK: Running a step
+
+    static func tools(for access: Access) -> [String] {
+        switch access {
+        case .nothing: []
+        case .readProject: ["Read", "Grep", "Glob"]
+        case .editCopy: ["Read", "Grep", "Glob", "Edit", "Write"]
+        }
+    }
+
+    static func arguments(for spec: RunSpec, folder: URL) -> [String] {
+        var list = ["-p", "--output-format", "stream-json", "--verbose",
+                    // No commands, no web, and no settings, hooks or helpers from the repository or the user.
+                    "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome",
+                    "--tools", tools(for: spec.access).joined(separator: ","),
+                    "--disallowedTools", "mcp__*",
+                    "--permission-mode", spec.access == .editCopy ? "acceptEdits" : "dontAsk",
+                    "--permission-prompts", "none",
+                    "--settings", folder.appendingPathComponent("settings.json").path,
+                    "--append-system-prompt-file", folder.appendingPathComponent("rules.md").path,
+                    "--max-turns", String(spec.maxTurns)]
+        if let schema = spec.schema { list += ["--json-schema", schema] } else { list += ["--include-partial-messages"] }
+        if let model = spec.model { list += ["--model", model] }
+        switch spec.conversation {
+        case .new(let id): list += ["--session-id", id]
+        case .resume(let id): list += ["--resume", id]
+        case .oneOff: list += ["--no-session-persistence"]
+        }
+        if !spec.extraFolders.isEmpty { list += ["--add-dir"] + spec.extraFolders }
+        return list
+    }
+
+    static func settings(for spec: RunSpec) throws -> Data {
+        let blocked = spec.blockedFiles.flatMap { pattern in
+            (spec.access == .editCopy ? ["Read", "Edit"] : ["Read"]).map { "\($0)(//**/\(pattern))" }
+        }
+        return try JSONSerialization.data(withJSONObject: [
+            "disableAllHooks": true,
+            // Without this, our run could apply the 30-day clean-up to the user's own conversations.
+            "cleanupPeriodDays": 3650,
+            "permissions": ["blockReadsOutsideWorkingDirectories": true, "deny": blocked]
+        ] as [String: Any], options: [.prettyPrinted, .sortedKeys])
+    }
+
+    private func environment(_ program: URL) -> [String: String] {
+        let options = options()
+        var result = RunEnvironment.base(program: program)
+        result["CLAUDE_CONFIG_DIR"] = options.configFolder
+        result["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+        result["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+        result["CLAUDE_CODE_DISABLE_ARTIFACT"] = "1"
+        result["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+        result["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        result.merge(options.extraEnvironment) { _, new in new }
+        return result
+    }
+
+    public func launch(_ spec: RunSpec, folder: URL, probe: EngineProbe) async throws -> RunHandle {
+        guard let program = probe.program else { throw RunFailure.notInstalled }
+        if options().checksSignature { try CodeSignature.check(program, team: "Q6L2SF6YDW", name: "Claude Code") }
+        try AppPaths.writePrivate(Data(spec.prompt.utf8), to: folder.appendingPathComponent("prompt.md"))
+        try AppPaths.writePrivate(Data(spec.rules.utf8), to: folder.appendingPathComponent("rules.md"))
+        try AppPaths.writePrivate(Self.settings(for: spec), to: folder.appendingPathComponent("settings.json"))
+        let child = try ChildProcess.start(
+            program, arguments: Self.arguments(for: spec, folder: folder), environment: environment(program),
+            folder: URL(fileURLWithPath: spec.workingFolder, isDirectory: true),
+            // Client text goes in here and not in an argument, so it never shows in the Mac's process list.
+            input: folder.appendingPathComponent("prompt.md"),
+            output: folder.appendingPathComponent("stream.jsonl"), errors: folder.appendingPathComponent("stderr.log"))
+        return follow(spec, folder: folder, mark: child.mark,
+                      isRunning: { child.exitCode == nil }, exitCode: { child.exitCode })
+    }
+
+    public func reattach(_ spec: RunSpec, folder: URL, process: ProcessMark?) async -> RunHandle? {
+        let output = folder.appendingPathComponent("stream.jsonl")
+        let alive = process.map(ChildProcess.isRunning) ?? false
+        let text = (try? String(contentsOf: output, encoding: .utf8)) ?? ""
+        guard alive || text.contains("\"type\":\"result\"") else { return nil }
+        return follow(spec, folder: folder, mark: process,
+                      isRunning: { process.map(ChildProcess.isRunning) ?? false }, exitCode: { nil })
+    }
+
+    private func follow(_ spec: RunSpec, folder: URL, mark: ProcessMark?, isRunning: @escaping @Sendable () -> Bool,
+                        exitCode: @escaping @Sendable () -> Int32?) -> RunHandle {
+        let stopped = Flag()
+        let end: @Sendable () -> Void = { if let mark { ChildProcess.stop(mark) } }
+        let follower = StreamFollower(
+            output: folder.appendingPathComponent("stream.jsonl"), errors: folder.appendingPathComponent("stderr.log"),
+            mark: mark, timeout: spec.timeout, quietTimeout: spec.quietTimeout,
+            isRunning: isRunning, exitCode: exitCode, wasStopped: { stopped.isSet })
+        let events = follower.follow(stop: end) {
+            ClaudeStream(allowedTools: Set(Self.tools(for: spec.access)), wantsJSON: spec.schema != nil,
+                         projectFolder: spec.workingFolder)
+        }
+        return RunHandle(process: mark, events: events, stop: { stopped.set(); end() })
+    }
+
+    // MARK: Conversations
+
+    private var projectsFolder: URL {
+        let config = options().configFolder ?? NSHomeDirectory() + "/.claude"
+        return URL(fileURLWithPath: config, isDirectory: true).appendingPathComponent("projects", isDirectory: true)
+    }
+
+    /// Checks only that the file is there. Its format is Claude Code's own business.
+    private func transcripts(of conversation: String) -> [URL] {
+        guard UUID(uuidString: conversation) != nil else { return [] }
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: projectsFolder, includingPropertiesForKeys: nil)) ?? []
+        return folders.map { $0.appendingPathComponent("\(conversation).jsonl") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+    public func canResume(_ conversation: String) async -> Bool { !transcripts(of: conversation).isEmpty }
+    public func forget(_ conversation: String) async {
+        for file in transcripts(of: conversation) {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: file.deletingPathExtension())
+        }
+    }
+}
+
+enum ShellPath {
+    /// Asks the user's login shell once where a program is.
+    static func find(_ name: String) async -> URL? {
+        guard let result = try? await Command.run("/bin/zsh", ["-lic", "command -v \(name)"], timeout: 8) else { return nil }
+        return result.output.split(whereSeparator: \.isNewline).map(String.init).last {
+            $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0)
+        }.map { URL(fileURLWithPath: $0) }
+    }
+}
+
+enum CodeSignature {
+    /// Refuses a program with the right name from someone else. A script, as npm installs, has no
+    /// signature to check, so only programs that carry one are compared.
+    static func check(_ program: URL, team: String, name: String) throws {
+        let real = program.resolvingSymlinksInPath()
+        guard let handle = try? FileHandle(forReadingFrom: real), let start = try? handle.read(upToCount: 2) else { return }
+        try? handle.close()
+        if start == Data("#!".utf8) { return }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(real as CFURL, [], &code) == errSecSuccess, let code else { return }
+        var requirement: SecRequirement?
+        let rule = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+        guard SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSDoNotValidateResources), requirement) == errSecSuccess
+        else {
+            throw RunFailure.notAllowed(
+                "The \(name) at \(program.path) isn't signed by its maker, so it wasn't run. Install \(name) again.")
+        }
+    }
+}
