@@ -117,7 +117,7 @@ public enum DemoData {
                     try store.insert(Decision(id: newID(), requestID: id, reportID: report.id, kind: .approve, option: 0, note: "",
                                               createdAt: ago(200)), shown: report.sha256)
                     try store.save(CodeChange(
-                        id: newID(), requestID: id, folder: code.appendingPathComponent("orders-portal-api").path,
+                        id: newID(), requestID: id, folder: change?.folder ?? "",
                         branch: "assistant/delivery-date-9-orders", worktree: change?.folder ?? "",
                         baseCommit: change?.base ?? "", state: .ready,
                         summary: ChangeOutput(
