@@ -301,15 +301,3 @@ final class RecorderModel {
     }
     private func updatePanel() { tools.showPanel(self, !isPanelHidden && (offered != nil || isBusy)) }
 }
-
-extension RecorderModel {
-    func pretend(_ kind: Int) {
-        offered = nil; recordingID = nil; hasCallEnded = false
-        let waves: [Float] = [0.2, 0.4, 0.7, 0.45, 0.25, 0.6, 0.9, 0.55, 0.3, 0.45, 0.75, 0.4, 0.2, 0.35, 0.6, 0.3]
-        levels = [.microphone: waves, .call: kind == 2 ? waves.map { _ in 0 } : waves.reversed()]
-        status = RecorderStatus(phase: .recording, elapsed: 724, microphone: .init(state: .recording, level: 0.4, hasHeardSound: true),
-                                call: .init(state: .recording, level: 0, hasHeardSound: kind != 2), silentTracks: kind == 2 ? [.call] : [])
-        if kind == 0 { offered = MicApp(name: "Google Chrome", bundleID: "x", pid: 1) } else { recordingID = model?.meetings.first?.id }
-        if kind == 3 { hasCallEnded = true }
-    }
-}

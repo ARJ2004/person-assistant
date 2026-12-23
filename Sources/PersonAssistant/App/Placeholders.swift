@@ -4,21 +4,7 @@ import AssistantCore
 import SwiftUI
 
 // --- Owned by the "shell" part ---
-struct RootView: View {
-    @Environment(AppModel.self) var model
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack { RecordingStrip(); Spacer() }.padding(12).frame(width: 232).background(Theme.sidebar)
-            switch model.screen {
-            case .request(let id): RequestView(requestID: id)
-            case .chat(let id): ChatView(chatID: id)
-            case .meetings: MeetingsView()
-            case .meeting(let id): MeetingView(meetingID: id)
-            default: Text("Root").frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-}
+struct RootView: View { @Environment(AppModel.self) var model; var body: some View { Text("Root") } }
 struct MenuBarContent: View { let delegate: AppDelegate; var body: some View { Text("Menu") } }
 struct MenuBarLabel: View { let count: Int; var body: some View { Text("\(count)") } }
 struct FirstStartView: View { var body: some View { Text("First start") } }

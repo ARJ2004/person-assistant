@@ -32,8 +32,7 @@ final class DemoMode {
         let screens: [(String, Screen)] = [
             ("home", .home), ("project", .project(ids.hr)), ("questions", .request(ids.questions)), ("brief", .request(ids.brief)),
             ("report", .request(ids.report)), ("stuck", .request(ids.stuck)), ("working", .request(ids.working)),
-            ("change", .request(ids.change)), ("draft", .request(ids.draft)), ("approved", .request(ids.approved)), ("permission", .request(ids.permission)),
-            ("meeting-ready", .meeting(ids.ready)), ("chat-problem", .chat(ids.problem)), ("request-preparing", .request(ids.preparing)), ("chat", .chat(ids.chat)), ("chat-new", .chat(nil)), ("meetings", .meetings),
+            ("change", .request(ids.change)), ("chat", .chat(ids.chat)), ("chat-new", .chat(nil)), ("meetings", .meetings),
             ("meeting", .meeting(ids.meeting)), ("history", .history), ("project-settings", .projectSettings(ids.portal)), ("settings", .settings)
         ]
         Task {
@@ -53,41 +52,6 @@ final class DemoMode {
             try? await Task.sleep(for: .milliseconds(700))
             if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
             quickPaste.hide()
-            model.screen = .request(ids.change)
-            try? await Task.sleep(for: .seconds(4))
-            Self.capture(window, to: pictures.appendingPathComponent("change-light.png"))
-            WorkDrafts.shared.request(ids.brief).isEditingBrief = true
-            WorkDrafts.shared.chats[ids.chat] = "First line\nSecond line of a message that is still being written, long enough to need more than one line in the box, so that it has to grow a little."
-            for (name, view, height) in [("tall-report", AnyView(RequestView(requestID: ids.report)), 3900.0), ("tall-brief-edit", AnyView(RequestView(requestID: ids.brief)), 1300),
-                                         ("tall-chat", AnyView(ChatView(chatID: ids.chat)), 700), ("tall-chat-live", AnyView(ChatView(chatID: ids.live)), 700), ("tall-meeting", AnyView(MeetingView(meetingID: ids.meeting)), 1300),
-                                         ("narrow-report", AnyView(RequestView(requestID: ids.report).frame(width: 668)), 2400), ("narrow-questions", AnyView(RequestView(requestID: ids.questions).frame(width: 668)), 900)] {
-                let width = name.hasPrefix("narrow") ? 668.0 : 1048
-                let extra = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
-                extra.isReleasedWhenClosed = false
-                extra.contentView = NSHostingView(rootView: view.frame(width: width, height: height).environment(model))
-                extra.setFrame(NSRect(x: 0, y: 0, width: width, height: height), display: true)
-                extra.orderFrontRegardless()
-                try? await Task.sleep(for: .milliseconds(900))
-                Self.capture(extra, to: pictures.appendingPathComponent("\(name).png"))
-                extra.close()
-            }
-            for kind in 0..<4 {
-                model.recorder.pretend(kind)
-                let extra = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
-                extra.isReleasedWhenClosed = false
-                model.screen = .home
-                extra.contentView = NSHostingView(rootView: HStack(alignment: .top, spacing: 30) { RecordingPanelView(); RecordingStrip().frame(width: 208) }.padding(30).frame(width: 700, height: 420, alignment: .top).background(Theme.sidebar).environment(model))
-                extra.orderFrontRegardless()
-                try? await Task.sleep(for: .milliseconds(500))
-                Self.capture(extra, to: pictures.appendingPathComponent("panel-\(kind).png"))
-                extra.close()
-            }
-            for (kind, title) in ["offer", "recording", "recording-silent", "recording-ended"].enumerated() {
-                model.recorder.pretend(kind)
-                model.screen = .meetings
-                try? await Task.sleep(for: .milliseconds(500))
-                Self.capture(window, to: pictures.appendingPathComponent("\(title)-light.png"))
-            }
             for (title, view) in extraViews(model) {
                 let extra = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 880, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 extra.isReleasedWhenClosed = false
