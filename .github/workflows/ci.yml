@@ -35,6 +35,30 @@ jobs:
           # Without this, the exit code is tail's and a failed test looks green.
           set -o pipefail
           swift test --skip-build --parallel 2>&1 | tail -150
+  claude-flags:
+    name: Flags of the real Claude Code
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: flags-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            flags-${{ github.ref_name }}-
+            flags-main-
+      - name: Build the command line tool
+        run: |
+          set -o pipefail
+          swift build --product pa 2>&1 | Scripts/ci-filter.sh
+      # Never signed in. Checks only what a run may do before it would reach the AI.
+      - name: Install Claude Code
+        run: npm install --prefix "$RUNNER_TEMP/claude" --no-fund --no-audit @anthropic-ai/claude-code
+      - name: Start each kind of run
+        run: Scripts/check-claude.sh "$RUNNER_TEMP/claude/node_modules/.bin/claude" "$PWD/.build/debug/pa" "$RUNNER_TEMP/flags"
   screens:
     name: Pictures of the screens
     runs-on: macos-15

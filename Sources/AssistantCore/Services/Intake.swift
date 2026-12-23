@@ -35,13 +35,16 @@ struct Intake: Sendable {
         let kind: SourceKind, copy: URL, copyData: Data, detail: String
         switch ending {
         case "csv", "tsv", "txt":
-            guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-                throw AssistantError("\(name) isn't text the app can read.")
+            guard let text = Self.text(from: data) else { throw AssistantError("\(name) isn't text the app can read.") }
+            kind = .table
+            if ending == "txt" {
+                (copyData, detail) = (Data(text.utf8), "Text file")
+            } else {
+                let rows = CSV.parse(text, separator: ending == "tsv" ? "\t" : ",")
+                (copyData, detail) = (Data((ending == "tsv" ? CSV.write(rows) : text).utf8), CSV.describe(rows))
             }
-            (kind, copyData) = (.table, Data(text.utf8))
             copy = material.appendingPathComponent("\(id.prefix(8)).\(ending == "txt" ? "txt" : "csv")")
-            detail = ending == "txt" ? "Text file" : CSV.describe(CSV.parse(text, separator: ending == "tsv" ? "\t" : ","))
-        case "xlsx":
+        case "xlsx", "xlsm":
             let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("pa-\(id).xlsx")
             try AppPaths.writePrivate(data, to: scratch)
             defer { try? FileManager.default.removeItem(at: scratch) }
@@ -69,6 +72,14 @@ struct Intake: Sendable {
             sha256: sha256(data), detail: detail, createdAt: Date()), for: request)
     }
 
+    /// Excel saves "Unicode text" as UTF-16, and puts a mark in front of UTF-8 that would end up in the first heading.
+    private static func text(from data: Data) -> String? {
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) { return String(data: data, encoding: .utf16) }
+        guard !data.prefix(4096).contains(0) else { return nil }
+        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+        return text.map { $0.unicodeScalars.first == "\u{FEFF}" ? String($0.unicodeScalars.dropFirst()) : $0 }
+    }
+
     /// Words from a voice note, with the audio kept beside them.
     func addVoiceNote(_ audio: URL, text: String, to request: RowID) throws {
         let id = newID()
@@ -80,6 +91,20 @@ struct Intake: Sendable {
         try store.insert(Source(
             id: id, kind: .audio, originalName: audio.lastPathComponent, text: text, relativePath: paths.relative(original),
             sha256: sha256(data), detail: "Voice note, turned into text on this Mac", createdAt: Date()), for: request)
+    }
+
+    private func copyFile(_ source: Source, to request: RowID) throws {
+        var copy = source
+        copy.id = newID()
+        func place(_ path: String, in folder: URL) throws -> String {
+            let from = paths.absolute(path)
+            let to = folder.appendingPathComponent("\(copy.id.prefix(8)).\(from.pathExtension)")
+            try AppPaths.writePrivate(try Data(contentsOf: from), to: to)
+            return paths.relative(to)
+        }
+        copy.relativePath = try source.relativePath.map { try place($0, in: paths.originals(of: request)) }
+        copy.readablePath = try source.readablePath.map { try place($0, in: paths.material(of: request)) }
+        try store.insert(copy, for: request)
     }
 
     /// At most 2,400 points a side, which is plenty to read and keeps runs small.
@@ -134,9 +159,8 @@ struct Intake: Sendable {
                     var copy = request
                     copy.id = target; copy.createdAt = Date(); copy.updatedAt = Date()
                     try store.insert(copy)
-                    for source in shared {
-                        try store.link(source: source.id, to: target)
-                    }
+                    // Copies, because each request can only be read, changed and deleted on its own.
+                    for source in shared { try copyFile(source, to: target) }
                 }
                 try addText(part, to: target)
                 try store.log("draft", "split from one message", for: target)

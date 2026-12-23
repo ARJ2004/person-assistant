@@ -166,7 +166,7 @@ public struct Store: Sendable {
     func link(source: RowID, to request: RowID) throws {
         try database.run("""
             INSERT INTO request_source (request_id, source_id, position)
-            VALUES (?, ?, (SELECT COUNT(*) FROM request_source WHERE request_id = ?))
+            VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM request_source WHERE request_id = ?))
             """, [.text(request), .text(source), .text(request)])
     }
     func removeSource(_ source: RowID, from request: RowID) throws {
@@ -304,12 +304,16 @@ public struct Store: Sendable {
         try database.query("SELECT * FROM attention_item WHERE id = ? AND state = 'open'", [.text(id)])
             .first.map(Self.item)
     }
-    /// Opens an item, or refreshes the words of one that is already open for the same thing.
+    /// Opens an item, or refreshes the words of one that is already open for the same thing. When it's now a
+    /// different kind of item, such as a guide that's ready after a failed try, it takes the old one's place.
     @discardableResult
     func open(_ item: AttentionItem) throws -> RowID {
         try write {
-            if let row = try database.query("SELECT id FROM attention_item WHERE dedupe_key = ? AND state = 'open'",
-                                            [.text(item.dedupeKey)]).first {
+            let row = try database.query("SELECT id, kind FROM attention_item WHERE dedupe_key = ? AND state = 'open'",
+                                         [.text(item.dedupeKey)]).first
+            if let row, row.string("kind") != item.kind.rawValue {
+                try close(try row.text("id"))
+            } else if let row {
                 let id = try row.text("id")
                 try database.run("UPDATE attention_item SET need = ?, why = ?, payload_json = ? WHERE id = ?",
                                  [.text(item.need), .text(item.why), .text(item.payload), .text(id)])
@@ -562,20 +566,24 @@ public struct Store: Sendable {
             ([$0.body.oneLine] + $0.body.claims.map(\.text) + $0.body.options.map(\.title)).joined(separator: "\n")
         } ?? ""
         let brief = try briefs(of: request).last.map { $0.body.goal } ?? ""
+        func plain(_ text: String) -> DBValue { .text(Self.searchable(text)) }
         try write {
             try database.run("DELETE FROM request_search WHERE request_id = ?", [.text(request)])
             try database.run("""
                 INSERT INTO request_search (request_id, project_id, title, words, answers, report) VALUES (?,?,?,?,?,?)
-                """, [.text(request), .text(project), .text(found.title), .text(words), .text(answers),
-                      .text(report + "\n" + brief)])
+                """, [.text(request), .text(project), plain(found.title), plain(words), plain(answers),
+                      plain(report + "\n" + brief)])
         }
     }
 
+    /// One spelling for letters that can be written in two ways, such as Hindi ones with a dot below.
+    static func searchable(_ text: String) -> String { text.precomposedStringWithCanonicalMapping }
+
     /// Quotes each word, so nothing the user types can be read as search syntax.
     static func matchExpression(_ text: String, joinedBy: String) -> String? {
-        let words = text.lowercased()
+        let words = searchable(text).lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.union(.nonBaseCharacters).inverted)
-            .filter { $0.count > 1 }
+            .filter { $0.unicodeScalars.count > 1 }
         guard !words.isEmpty else { return nil }
         return words.prefix(40).map { "\"\($0)\"*" }.joined(separator: joinedBy)
     }
@@ -587,11 +595,10 @@ public struct Store: Sendable {
         }
         return try database.query("""
             SELECT r.* FROM request_search s JOIN request r ON r.id = s.request_id
-            WHERE request_search MATCH ? AND r.deleting_at IS NULL ORDER BY r.updated_at DESC LIMIT 500
-            """, [.text(match)]).map(Self.request).filter {
-            (project == nil || $0.projectID == project) && (type == nil || $0.type == type)
-                && (state == nil || $0.state == state)
-        }
+            WHERE request_search MATCH ?1 AND r.deleting_at IS NULL AND (?2 IS NULL OR r.project_id = ?2)
+              AND (?3 IS NULL OR r.type = ?3) AND (?4 IS NULL OR r.state = ?4)
+            ORDER BY r.updated_at DESC LIMIT 500
+            """, [.text(match), DBValue(project), DBValue(type?.rawValue), DBValue(state?.rawValue)]).map(Self.request)
     }
 
     /// Past requests that read like this one. Always limited to one project (PRJ-4).

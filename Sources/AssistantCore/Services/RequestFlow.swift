@@ -100,9 +100,10 @@ struct RequestFlow: Sendable {
         }
     }
 
-    /// Continues the newest conversation for a purpose, if it was with the same engine.
-    private func continuing(_ purpose: String, of request: RowID, engine: EngineID) throws -> ConversationMode? {
-        guard let session = try store.session(of: request, purpose: purpose), session.engine == engine else { return nil }
+    /// Continues the newest conversation for a purpose, if it was with the same engine and in the same folder.
+    private func continuing(_ purpose: String, of request: RowID, _ project: Project) throws -> ConversationMode? {
+        guard let session = try store.session(of: request, purpose: purpose), session.engine == engine(for: project),
+              try workingFolders(project).first == session.workingFolder else { return nil }
         return .resume(session.externalID)
     }
 
@@ -130,7 +131,7 @@ struct RequestFlow: Sendable {
     }
 
     private func queueBrief(_ request: Request, _ project: Project, priority: Int = 0) throws {
-        let conversation = try continuing("prepare", of: request.id, engine: engine(for: project))
+        let conversation = try continuing("prepare", of: request.id, project)
         let whole = try prompts.brief(request, project, continuing: false)
         try enqueue(.brief, for: request, project, conversation: conversation,
                     prompt: conversation == nil ? whole : prompts.brief(request, project, continuing: true),
@@ -155,7 +156,7 @@ struct RequestFlow: Sendable {
                                        priority: Int) throws {
         let brief = try acceptedBrief(request.id)
         let whole = try prompts.rebuilt(request, project, brief: brief, instruction: instruction)
-        let conversation = try continuing("investigate", of: request.id, engine: engine(for: project))
+        let conversation = try continuing("investigate", of: request.id, project)
         try enqueue(.investigate, for: request, project, conversation: conversation,
                     prompt: conversation == nil ? whole : instruction, rebuild: whole,
                     schema: Schemas.investigate(questionsLeft: questionsLeft(request.id), mayAnswer: mayAnswer),
@@ -166,7 +167,7 @@ struct RequestFlow: Sendable {
 
     func answer(_ item: RowID, with replies: [RowID: (AnswerKind, String)]) throws {
         try store.write {
-            guard let open = try store.item(item), let id = open.requestID else {
+            guard let open = try store.item(item), open.kind == .question, let id = open.requestID else {
                 throw AssistantError("These questions were already answered.")
             }
             let (request, project) = try load(id)
@@ -174,7 +175,7 @@ struct RequestFlow: Sendable {
                 guard let (kind, text) = replies[question.id] else { throw AssistantError("Answer every question first.") }
                 let words = kind == .youDecide ? question.suggestion : text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !words.isEmpty else { throw AssistantError("Answer every question first.") }
-                if kind == .typed, let secret = SecretFinder.find(in: words) {
+                if kind != .youDecide, let secret = SecretFinder.find(in: words) {
                     throw AssistantError("An answer looks like it holds \(secret). Take it out first.")
                 }
                 try store.answer(question.id, kind: kind, text: words)
@@ -196,6 +197,7 @@ struct RequestFlow: Sendable {
         try store.write {
             let (request, project) = try load(id)
             guard let latest = try store.briefs(of: id).last else { throw AssistantError("There's no brief yet.") }
+            guard try store.openRun(of: id) == nil else { throw AssistantError("This request is still being worked on.") }
             if let body, body != latest.body {
                 try store.addBrief(body, byUser: true, accepted: true, to: id)
             } else {
@@ -259,11 +261,12 @@ struct RequestFlow: Sendable {
     }
 
     /// Stops the current step. The request waits until the user tries again.
-    func pause(_ id: RowID) throws -> RowID? {
+    func pause(_ id: RowID, hasChecks: Bool) throws -> RowID? {
         try store.write {
-            guard let request = try store.request(id), let open = try store.openRun(of: id) else { return nil }
+            let open = try store.openRun(of: id)
+            guard let request = try store.request(id), request.state.isWorking, open != nil || hasChecks else { return nil }
             try stick(request, "You stopped it. Everything found so far is saved.", failure: nil, blocks: false)
-            return open.id
+            return open?.id
         }
     }
 
@@ -273,7 +276,7 @@ struct RequestFlow: Sendable {
             let (request, project) = try load(id)
             guard request.state == .stuck else { throw AssistantError("This request isn't stuck.") }
             _ = try workingFolders(project)
-            if let open = try store.openRun(of: id), open.state != .queued {
+            guard try store.openRun(of: id) == nil else {
                 throw AssistantError("The last step is still stopping. Try again in a moment.")
             }
             let back = request.resumeState ?? .preparing
@@ -292,18 +295,39 @@ struct RequestFlow: Sendable {
             case .check:
                 if let report = try store.reports(of: id).last { try queueCheck(request, project, report) }
             default:
-                if try store.reports(of: id).isEmpty {
-                    try queueInvestigation(request, project, brief: acceptedBrief(id))
-                } else {
-                    let whole = last.spec.rebuildPrompt ?? last.spec.prompt
-                    try enqueue(.investigate, for: request, project, prompt: whole,
-                                schema: last.spec.schema ?? Schemas.investigate(questionsLeft: 0, mayAnswer: true))
-                }
+                let left = try questionsLeft(id), isFirst = try store.reports(of: id).isEmpty
+                let whole = isFirst ? try prompts.investigate(request, project, brief: acceptedBrief(id), questionsLeft: left)
+                    : last.spec.rebuildPrompt ?? last.spec.prompt
+                let conversation = Self.isWorthContinuing(after: last.failure) ? try continuing("investigate", of: id, project) : nil
+                try enqueue(.investigate, for: request, project, conversation: conversation,
+                            prompt: conversation == nil ? whole : last.spec.promptToCarryOn, rebuild: whole,
+                            schema: isFirst ? Schemas.investigate(questionsLeft: left, mayAnswer: false)
+                                : last.spec.schema ?? Schemas.investigate(questionsLeft: 0, mayAnswer: true))
             }
         }
     }
 
-    /// Starts again from the message, for when the project or the words were wrong.
+    /// After a stop or a crash, what was read so far is worth keeping. After a bad answer, a fresh start does better.
+    private static func isWorthContinuing(after failure: RunFailure?) -> Bool {
+        switch failure {
+        case nil, .crashed, .timedOut, .serviceBusy, .turnLimit, .other: true
+        default: false
+        }
+    }
+
+    /// A request that should be working, with nothing running and nothing waiting on the user, can't go on by
+    /// itself. That should never happen, so the user gets a button instead of a request that waits for ever.
+    func settleStrays() throws {
+        for id in try store.requests(states: [.preparing, .investigating, .changing], limit: 10_000).map(\.id) {
+            try store.write {
+                guard let request = try store.request(id), request.state.isWorking, try store.openRun(of: id) == nil,
+                      try !store.attention().contains(where: { $0.requestID == id }),
+                      try !store.changes(of: id).contains(where: { $0.state == .checking }) else { return }
+                try stick(request, "The app was closed before the next step could start.", failure: nil)
+            }
+        }
+    }
+
     func setType(_ type: RequestType, of id: RowID) throws {
         try store.write {
             guard var request = try store.request(id) else { return }
@@ -316,29 +340,35 @@ struct RequestFlow: Sendable {
 
     func finish(_ run: Run, _ outcome: RunOutcome) throws {
         guard let id = run.requestID else { return }
+        // Files are compared before the transaction, so a slow disk never holds up the rest of the app.
+        let checker = try compareFiles(of: run, outcome)
         try store.write {
             var ended = run
             ended.endedAt = Date()
-            guard let request = try store.request(id) else { return }
             switch outcome {
-            case .stopped:
-                ended.state = .cancelled
-                try store.update(ended)
-            case .failed(let failure):
-                ended.state = .failed
-                ended.failure = failure
-                try store.update(ended)
-                if request.state.isWorking {
-                    try stick(request, Wording.runProblem(failure), failure: failure)
-                }
-            case .answer(let text):
-                ended.state = .succeeded
-                ended.result = text
-                try store.update(ended)
-                // The user may have stopped or cancelled it while it was finishing.
-                guard request.state.isWorking else { return }
-                try apply(run, text, to: request)
+            case .stopped: ended.state = .cancelled
+            case .failed(let failure): ended.state = .failed; ended.failure = failure
+            case .answer(let text): ended.state = .succeeded; ended.result = text
             }
+            try store.update(ended)
+            // The user may have stopped, cancelled or deleted it while it was finishing.
+            guard let request = try store.request(id), request.state.isWorking else { return }
+            switch outcome {
+            case .stopped: break
+            case .failed(let failure): try stick(request, Wording.runProblem(failure), failure: failure)
+            case .answer(let text): try apply(run, text, to: request, checker)
+            }
+        }
+    }
+
+    private func compareFiles(of run: Run, _ outcome: RunOutcome) throws -> EvidenceChecker {
+        let checker = EvidenceChecker(folders: try run.projectID.map { try store.folders(of: $0).map(\.url) } ?? [])
+        guard case .answer(let text) = outcome else { return checker }
+        switch run.stage {
+        case .investigate:
+            return checker.comparing(try JSON.decode(InvestigateOutput.self, from: text).report?.claims.flatMap(\.evidence) ?? [])
+        case .check: return checker.comparing(try JSON.decode(CheckOutput.self, from: text).verdicts.flatMap(\.evidence))
+        default: return checker
         }
     }
 
@@ -358,7 +388,11 @@ struct RequestFlow: Sendable {
                     let questions = output.questions ?? []
                     if questions.isEmpty { return "The outcome is questions, but there are none." }
                     return Self.problem(with: questions, left: try questionsLeft(run.requestID ?? ""))
-                case .answer: if (output.answer ?? "").isEmpty { return "The outcome is answer, but it's empty." }
+                case .answer:
+                    if (output.answer ?? "").isEmpty { return "The outcome is answer, but it's empty." }
+                    if try !store.followUps(of: run.requestID ?? "").contains(where: { $0.answer == nil }) {
+                        return "Nothing was asked, so the outcome has to be report."
+                    }
                 case .report:
                     guard let report = output.report else { return "The outcome is report, but there's no report." }
                     return Self.problem(with: report)
@@ -373,6 +407,9 @@ struct RequestFlow: Sendable {
     private static func problem(with questions: [QuestionDraft], left: Int) -> String? {
         if questions.count > left { return "It asks \(questions.count) questions, but only \(left) are left." }
         if questions.contains(where: { $0.choices.count < 2 }) { return "Each question needs at least two choices." }
+        if questions.contains(where: { $0.suggestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            return "Each question needs a suggestion."
+        }
         return nil
     }
 
@@ -388,7 +425,7 @@ struct RequestFlow: Sendable {
         return nil
     }
 
-    private func apply(_ run: Run, _ text: String, to original: Request) throws {
+    private func apply(_ run: Run, _ text: String, to original: Request, _ checker: EvidenceChecker) throws {
         var request = original
         guard let project = try request.projectID.flatMap({ try store.project($0) }) else { return }
         switch run.stage {
@@ -439,13 +476,12 @@ struct RequestFlow: Sendable {
             case .report:
                 guard let body = output.report else { return }
                 if let answer = output.answer, !answer.isEmpty { try store.answerFollowUps(answer, of: request.id) }
-                try save(body, for: request, project, run: run)
+                try save(body, for: request, project, run: run, checker)
             }
 
         case .check:
             let output = try JSON.decode(CheckOutput.self, from: text)
             guard let report = try store.reports(of: request.id).last else { return }
-            let checker = EvidenceChecker(folders: try store.folders(of: project.id).map(\.url))
             for claim in try store.claims(of: report.id) {
                 try store.update(checker.judge(claim, with: output.verdicts.first { $0.claimID == claim.key }))
             }
@@ -457,8 +493,7 @@ struct RequestFlow: Sendable {
         }
     }
 
-    private func save(_ body: ReportBody, for request: Request, _ project: Project, run: Run) throws {
-        let checker = EvidenceChecker(folders: try store.folders(of: project.id).map(\.url))
+    private func save(_ body: ReportBody, for request: Request, _ project: Project, run: Run, _ checker: EvidenceChecker) throws {
         let report = Report(
             id: newID(), requestID: request.id, briefID: try acceptedBrief(request.id).id,
             version: (try store.reports(of: request.id).last?.version ?? 0) + 1, body: body,

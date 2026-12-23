@@ -86,8 +86,8 @@ public final class Database: @unchecked Sendable {
     public init(url: URL?) throws {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(url?.path ?? ":memory:", &handle, flags, nil) == SQLITE_OK else {
+            // The handle is closed by deinit, which also runs when this throws.
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "can't open the file"
-            sqlite3_close_v2(handle)
             throw DatabaseError(message: message)
         }
         sqlite3_busy_timeout(handle, 5000)
@@ -115,15 +115,14 @@ public final class Database: @unchecked Sendable {
     }
     public func stopObserving(_ id: UUID) { lock.withLock { _ = observers.removeValue(forKey: id) } }
 
-    /// Everything inside is saved together or not at all. Nested calls join the outer one.
+    /// Everything inside is saved together or not at all. A nested call joins the outer one, and undoes only
+    /// its own part when it throws, so an outer call that carries on never saves half of it.
     @discardableResult
     func write<T>(_ body: () throws -> T) throws -> T {
         lock.lock()
         if depth > 0 {
             defer { lock.unlock() }
-            depth += 1
-            defer { depth -= 1 }
-            return try body()
+            return try nested(body)
         }
         do {
             try run("BEGIN IMMEDIATE")
@@ -139,6 +138,22 @@ public final class Database: @unchecked Sendable {
             depth = 0
             if sqlite3_get_autocommit(handle) == 0 { _ = try? run("ROLLBACK") }
             lock.unlock()
+            throw error
+        }
+    }
+
+    private func nested<T>(_ body: () throws -> T) throws -> T {
+        let name = "nested_\(depth)"
+        try run("SAVEPOINT \(name)")
+        depth += 1
+        defer { depth -= 1 }
+        do {
+            let result = try body()
+            try run("RELEASE \(name)")
+            return result
+        } catch {
+            _ = try? run("ROLLBACK TO \(name)")
+            _ = try? run("RELEASE \(name)")
             throw error
         }
     }

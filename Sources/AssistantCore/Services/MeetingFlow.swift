@@ -14,26 +14,24 @@ struct MeetingFlow: Sendable {
             let segments = try store.segments(of: id)
             guard !segments.isEmpty else { throw AssistantError("There's no text to look through yet.") }
             let isShared = meeting.projectIDs.count > 1
-            if isShared, !segments.contains(where: { $0.projectID != nil }) {
-                throw AssistantError("Mark which part of the meeting belongs to which project first.")
-            }
             guard try !store.runs(of: id).contains(where: { $0.state.isOpen }) else {
                 throw AssistantError("The app is already looking for requests in this meeting.")
             }
+            // Text that's marked for a project this meeting no longer belongs to goes to nobody.
+            let parts = try meeting.projectIDs.compactMap { try store.project($0) }
+                .map { ($0, Self.part(of: segments, for: $0.id, isShared: isShared)) }.filter { !$0.1.isEmpty }
+            guard !parts.isEmpty else { throw AssistantError("Mark which part of the meeting belongs to which project first.") }
             // Looking again replaces what nobody has decided on.
             for heard in try store.heardRequests(of: id) where heard.state == .open {
                 var dropped = heard
                 dropped.state = .dropped
                 try store.save(dropped)
             }
-            for projectID in meeting.projectIDs {
-                guard let project = try store.project(projectID) else { continue }
-                let part = isShared ? segments.filter { $0.projectID == projectID } : segments
-                guard !part.isEmpty else { continue }
+            for (project, part) in parts {
                 let prompt = Prompts(store: store, paths: paths)
                     .findRequests(part, meeting: meeting, project: project, onlyPart: isShared)
                 try store.insert(Run(
-                    id: newID(), meetingID: id, projectID: projectID, engine: flow.engine(for: project), stage: .findRequests,
+                    id: newID(), meetingID: id, projectID: project.id, engine: flow.engine(for: project), stage: .findRequests,
                     attempt: 1, state: .queued, priority: 1,
                     spec: RunSpec(access: .nothing, conversation: .oneOff, workingFolder: paths.empty.path, prompt: prompt,
                                   rules: Prompts.rules, schema: Schemas.findRequests, maxTurns: 6, timeout: 900),
@@ -45,18 +43,26 @@ struct MeetingFlow: Sendable {
         }
     }
 
+    /// What one project's run may see (PRJ-4).
+    static func part(of segments: [Segment], for project: RowID, isShared: Bool) -> [Segment] {
+        segments.filter { $0.projectID == project || ($0.projectID == nil && !isShared) }
+    }
+
     func finish(_ run: Run, _ outcome: RunOutcome) throws {
         guard let id = run.meetingID, let projectID = run.projectID else { return }
         try store.write {
             var ended = run
             ended.endedAt = Date()
+            switch outcome {
+            case .answer(let text): ended.state = .succeeded; ended.result = text
+            case .failed(let failure): ended.state = .failed; ended.failure = failure
+            case .stopped: ended.state = .cancelled
+            }
+            try store.update(ended)
             guard var meeting = try store.meeting(id) else { return }
             switch outcome {
             case .answer(let text):
-                ended.state = .succeeded
-                ended.result = text
-                let all = try store.segments(of: id)
-                let part = meeting.projectIDs.count > 1 ? all.filter { $0.projectID == projectID } : all
+                let part = Self.part(of: try store.segments(of: id), for: projectID, isShared: meeting.projectIDs.count > 1)
                 for item in try JSON.decode(FoundRequests.self, from: text).requests {
                     // A quote that isn't really in the transcript is dropped.
                     guard let segment = Self.segment(for: item, in: part) else { continue }
@@ -64,15 +70,9 @@ struct MeetingFlow: Sendable {
                         id: newID(), meetingID: id, projectID: projectID, title: String(item.title.prefix(100)),
                         summary: item.summary, quote: item.quote, speaker: segment.speaker, start: segment.start, state: .open))
                 }
-            case .failed(let failure):
-                ended.state = .failed
-                ended.failure = failure
-                meeting.problem = Wording.runProblem(failure)
-            case .stopped:
-                ended.state = .cancelled
-                meeting.problem = "You stopped it."
+            case .failed(let failure): meeting.problem = Wording.runProblem(failure)
+            case .stopped: meeting.problem = "You stopped it."
             }
-            try store.update(ended)
             if try !store.runs(of: id).contains(where: { $0.state.isOpen }) {
                 meeting.state = meeting.problem == nil ? .sorted : .ready
                 try openItem(for: meeting)
@@ -88,7 +88,8 @@ struct MeetingFlow: Sendable {
         }
         let wanted = plain(item.quote)
         guard wanted.count >= 4 else { return nil }
-        if segments.indices.contains(item.line - 1), plain(segments[item.line - 1].text).contains(wanted) {
+        // The line number comes from the AI, so it can be anything.
+        if item.line >= 1, item.line <= segments.count, plain(segments[item.line - 1].text).contains(wanted) {
             return segments[item.line - 1]
         }
         return segments.first { plain($0.text).contains(wanted) }

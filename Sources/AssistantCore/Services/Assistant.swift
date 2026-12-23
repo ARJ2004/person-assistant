@@ -42,14 +42,14 @@ public final class Assistant: Sendable {
         setupFlow = SetupFlow(store: store, paths: paths, flow: flow)
         scoring = Scoring(store: store, paths: paths, flow: flow)
         intake = Intake(store: store, paths: paths)
-        history = History(store: store, paths: paths, center: center)
+        history = History(store: store, paths: paths, center: center, changes: changeFlow)
     }
 
     // MARK: Starting and quitting
 
     /// Puts everything right after the last time, then starts the queue. Call it once, at launch.
     public func open() async {
-        await center.setHandler(ResultRouter(assistant: self))
+        await center.setHandler(ResultRouter(self))
         await history.finishDeletes()
         history.cleanUp(olderThan: store.appSettings().keepsRunFilesDays)
         for change in (try? store.changes(in: .checking)) ?? [] {
@@ -68,13 +68,23 @@ public final class Assistant: Sendable {
             try? store.save(meeting)
         }
         await center.recover()
+        changeFlow.resumeAtLaunch()
+        try? flow.settleStrays()
     }
 
-    public var activeRuns: Int { get async { await center.activeCount } }
+    /// Runs, and checks of changes, that are going on now.
+    public var activeRuns: Int { get async { await center.activeCount + changeFlow.checks.count } }
     /// Stops what's running. It carries on at the next launch.
-    public func prepareToQuit() async { await center.prepareToQuit() }
+    public func prepareToQuit() async {
+        async let checks: Void = changeFlow.checks.close(stopping: true)
+        await center.prepareToQuit()
+        await checks
+    }
     /// Lets what's running end, and starts nothing new.
-    public func finishThenStop() async { await center.finishThenStop() }
+    public func finishThenStop() async {
+        await center.finishThenStop()
+        await changeFlow.checks.close(stopping: false)
+    }
 
     // MARK: Engines and settings
 
@@ -115,8 +125,11 @@ public final class Assistant: Sendable {
         let list = folders.map { $0.resolvingSymlinksInPath().standardizedFileURL.path }.filter { seen.insert($0).inserted }
         guard !list.isEmpty else { throw AssistantError("A project needs at least one folder.") }
         let data = paths.root.resolvingSymlinksInPath().path
-        for path in list where path == "/" || path == NSHomeDirectory() || path.hasPrefix(data) || data.hasPrefix(path + "/") {
-            throw AssistantError("Choose the project's own folder. \(path) holds much more than one project.")
+        for path in list {
+            if path == data || path.hasPrefix(data + "/") { throw AssistantError("That folder belongs to Person Assistant. Choose the project's own folder.") }
+            if path == "/" || path == NSHomeDirectory() || data.hasPrefix(path + "/") {
+                throw AssistantError("Choose the project's own folder. \(path) holds much more than one project.")
+            }
         }
         try store.setFolders(list, of: project)
     }
@@ -173,7 +186,9 @@ public final class Assistant: Sendable {
     public func saveDraft(_ id: RowID?, text: String, project: RowID?, sender: String, channel: String, receivedAt: Date?) throws -> RowID {
         try store.write {
             var request: Request
-            if let id, let found = try store.request(id), found.state == .draft {
+            if let id, let found = try store.request(id) {
+                // A save that was on its way when the request was started changes nothing any more.
+                guard found.state == .draft else { return id }
                 request = found
             } else {
                 request = Request(id: id ?? newID(), projectID: project, title: "", state: .draft, sender: "", channel: "",
@@ -195,6 +210,7 @@ public final class Assistant: Sendable {
     public func addImage(_ data: Data, to request: RowID) throws { try intake.addData(data, name: "Pasted picture.png", to: request) }
     public func addVoiceNote(_ audio: URL, text: String, to request: RowID) throws { try intake.addVoiceNote(audio, text: text, to: request) }
     public func removeSource(_ source: Source, from request: RowID) throws {
+        guard try store.sources(of: request).contains(where: { $0.id == source.id }) else { return }
         try store.removeSource(source.id, from: request)
         for path in [source.relativePath, source.readablePath].compactMap({ $0 }) where path.contains(request) {
             try? FileManager.default.removeItem(at: paths.absolute(path))
@@ -233,12 +249,19 @@ public final class Assistant: Sendable {
         try flow.decide(kind, on: request, option: option, note: note, shown: shown)
         await center.kick()
     }
-    public func markDone(_ request: RowID) throws { try flow.markDone(request) }
+    public func markDone(_ request: RowID) throws {
+        try flow.markDone(request)
+        guard try !store.changes(of: request).isEmpty else { return }
+        Task { [changeFlow] in await changeFlow.clearAway(request, dropping: false) }
+    }
     public func cancel(_ request: RowID) async throws {
         if let run = try flow.cancel(request) { await center.stop(run) }
-        for change in try store.changes(of: request) where change.state != .merged { await ChangeFlow.removeWorktree(change) }
+        if try !store.changes(of: request).isEmpty { await changeFlow.clearAway(request, dropping: true) }
     }
-    public func stop(_ request: RowID) async throws { if let run = try flow.pause(request) { await center.stop(run) } }
+    public func stop(_ request: RowID) async throws {
+        if let run = try flow.pause(request, hasChecks: changeFlow.isChecking(request)) { await center.stop(run) }
+        await changeFlow.stopChecks(of: request)
+    }
     public func retry(_ request: RowID) async throws {
         if try store.request(request)?.resumeState == .changing { try await changeFlow.retry(request) } else { try flow.retry(request) }
         await center.kick()
@@ -265,7 +288,7 @@ public final class Assistant: Sendable {
 
     public func startChange(_ request: RowID) async throws { try await changeFlow.start(request) }
     public func decideCommand(_ item: RowID, allow: Bool) async throws {
-        try await changeFlow.decide(item, allow: allow)
+        try changeFlow.decide(item, allow: allow)
         await center.kick()
     }
     public func diff(of change: CodeChange) async throws -> [FileDiff] { try await changeFlow.diff(change) }
@@ -339,40 +362,47 @@ public final class Assistant: Sendable {
     public func deleteRequest(_ id: RowID) async throws { try await history.deleteRequest(id) }
 }
 
-/// Sends each result to the part of the app that asked for it.
-private struct ResultRouter: RunResultHandler {
-    let assistant: Assistant
+/// Sends each result to the part of the app that asked for it. Holds the app weakly, because the app holds it.
+private final class ResultRouter: RunResultHandler, @unchecked Sendable {
+    private weak var assistant: Assistant?
+    init(_ assistant: Assistant) { self.assistant = assistant }
 
     func problem(with answer: String, of run: Run) -> String? {
-        switch run.stage {
-        case .change: (try? JSON.decode(ChangeOutput.self, from: answer)) == nil ? "It didn't fit the required form." : nil
-        case .setup: (try? JSON.decode(SetupOutput.self, from: answer)) == nil ? "It didn't fit the required form." : nil
-        case .findRequests: (try? JSON.decode(FoundRequests.self, from: answer)) == nil ? "It didn't fit the required form." : nil
-        case .chat, .score, .versionCheck: nil
-        default: assistant.flow.problem(with: answer, of: run)
+        func fits<T: Decodable>(_ type: T.Type) -> String? {
+            (try? JSON.decode(type, from: answer)) == nil ? "It didn't fit the required form." : nil
+        }
+        return switch run.stage {
+        case .change: fits(ChangeOutput.self)
+        case .setup: fits(SetupOutput.self)
+        case .findRequests: fits(FoundRequests.self)
+        case .score: fits(InvestigateOutput.self)
+        case .chat, .versionCheck: nil
+        default: assistant?.flow.problem(with: answer, of: run)
         }
     }
 
     func finish(_ run: Run, _ outcome: RunOutcome) async {
-        do {
-            switch run.stage {
-            case .chat: try assistant.chatFlow.finish(run, outcome, soFar: assistant.live.snapshot()[run.id]?.text)
-            case .findRequests: try assistant.meetingFlow.finish(run, outcome)
-            case .setup: try assistant.setupFlow.finish(run, outcome)
-            case .score: try assistant.scoring.finish(run, outcome)
-            case .change: try await assistant.changeFlow.finish(run, outcome)
-            default: try assistant.flow.finish(run, outcome)
+        guard let assistant else { return }
+        do { try deliver(run, outcome, to: assistant) } catch {
+            // The result couldn't be used or saved. Its owner is told, never left hanging.
+            do { try deliver(run, .failed(.other(error.localizedDescription)), to: assistant) } catch {
+                var ended = run
+                ended.state = .failed
+                ended.failure = .other(error.localizedDescription)
+                ended.endedAt = Date()
+                try? assistant.store.update(ended)
             }
-        } catch {
-            // The result couldn't be used or saved. The run is closed and its owner is told, never left hanging.
-            var ended = run
-            ended.state = .failed
-            ended.failure = .other(error.localizedDescription)
-            ended.endedAt = Date()
-            try? assistant.store.update(ended)
-            if let id = run.requestID, let request = try? assistant.store.request(id), request.state.isWorking {
-                try? assistant.store.write { try assistant.flow.stick(request, error.localizedDescription, failure: nil) }
-            }
+        }
+    }
+
+    private func deliver(_ run: Run, _ outcome: RunOutcome, to assistant: Assistant) throws {
+        switch run.stage {
+        case .chat: try assistant.chatFlow.finish(run, outcome, soFar: assistant.live.snapshot()[run.id]?.text)
+        case .findRequests: try assistant.meetingFlow.finish(run, outcome)
+        case .setup: try assistant.setupFlow.finish(run, outcome)
+        case .score: try assistant.scoring.finish(run, outcome)
+        case .change: try assistant.changeFlow.finish(run, outcome)
+        default: try assistant.flow.finish(run, outcome)
         }
     }
 }

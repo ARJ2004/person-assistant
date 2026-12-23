@@ -50,6 +50,17 @@ public struct RunSpec: Codable, Sendable, Hashable {
     }
 }
 
+extension RunSpec {
+    static let carryOn = "The last turn was cut off. Carry on and give the complete answer."
+
+    /// What to say to this run's conversation after it was cut off. One that was going on before may not
+    /// have saved its last question, so that's asked again.
+    var promptToCarryOn: String {
+        guard case .resume = conversation else { return Self.carryOn }
+        return prompt.hasPrefix(Self.carryOn) ? prompt : Self.carryOn + "\n\n" + prompt
+    }
+}
+
 public struct EngineProbe: Sendable, Equatable {
     public enum SignIn: Sendable, Equatable {
         case subscription(expires: Date?)
@@ -101,6 +112,10 @@ public enum RunFailure: Codable, Sendable, Hashable, Error {
         default: false
         }
     }
+}
+
+extension RunFailure: LocalizedError {
+    public var errorDescription: String? { Wording.runProblem(self) }
 }
 
 public enum RunOutcome: Sendable, Equatable {

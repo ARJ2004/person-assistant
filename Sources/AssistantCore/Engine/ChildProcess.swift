@@ -7,8 +7,9 @@ struct ChildProcess: Sendable {
     let mark: ProcessMark
     private let exit: ExitBox
 
+    /// `note` is a file that gets the process's mark at once, for an app that ends before it saves its own record.
     static func start(_ program: URL, arguments: [String], environment: [String: String], folder: URL,
-                      input: URL?, output: URL, errors: URL) throws -> ChildProcess {
+                      input: URL?, output: URL, errors: URL, note: URL? = nil) throws -> ChildProcess {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -25,8 +26,18 @@ struct ChildProcess: Sendable {
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         posix_spawnattr_setpgroup(&attributes, 0)
+        // macOS blocks most signals on the threads Swift's tasks run on, and a child starts with its parent's
+        // choice. Without this, a run would never hear that it was asked to stop.
+        var none = sigset_t(), all = sigset_t()
+        sigemptyset(&none)
+        sigfillset(&all)
+        sigdelset(&all, SIGKILL)
+        sigdelset(&all, SIGSTOP)
+        posix_spawnattr_setsigmask(&attributes, &none)
+        posix_spawnattr_setsigdefault(&attributes, &all)
         // Nothing the app has open, such as its database, reaches the child.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+        posix_spawnattr_setflags(&attributes, Int16(flags))
 
         var argv: [UnsafeMutablePointer<CChar>?] = ([program.path] + arguments).map { strdup($0) } + [nil]
         var envp: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -37,35 +48,48 @@ struct ChildProcess: Sendable {
         guard code == 0 else {
             throw RunFailure.crashed("\(program.lastPathComponent) couldn't be started: \(String(cString: strerror(code)))")
         }
+        let mark = ProcessMark(pid: pid, startedAt: startTime(of: pid) ?? 0)
+        if let note { try? Data("\(mark.pid) \(mark.startedAt)".utf8).write(to: note) }
         let box = ExitBox()
-        let child = pid
         Thread.detachNewThread {
             var status: Int32 = 0
-            while waitpid(child, &status, 0) == -1 && errno == EINTR {}
+            while waitpid(mark.pid, &status, 0) == -1 && errno == EINTR {}
             box.finish((status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f))
         }
-        return ChildProcess(mark: ProcessMark(pid: pid, startedAt: startTime(of: pid) ?? 0), exit: box)
+        return ChildProcess(mark: mark, exit: box)
     }
 
     /// The exit code once it has ended.
     var exitCode: Int32? { exit.code }
+    func waitForExit() async -> Int32 { await exit.wait() }
 
-    /// Asks it to stop, then insists.
-    static func stop(_ mark: ProcessMark) {
-        guard isRunning(mark) else { return }
-        kill(-mark.pid, SIGINT)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
-            guard isRunning(mark) else { return }
-            kill(-mark.pid, SIGTERM)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
-                if isRunning(mark) { kill(-mark.pid, SIGKILL) }
-            }
+    static func mark(from note: URL) -> ProcessMark? {
+        guard let parts = (try? String(contentsOf: note, encoding: .utf8))?.split(separator: " "), parts.count == 2,
+              let pid = Int32(parts[0]), let started = Int64(parts[1]) else { return nil }
+        return ProcessMark(pid: pid, startedAt: started)
+    }
+
+    /// Asks it to stop, then insists. `patience` is the wait before each harder try.
+    static func stop(_ mark: ProcessMark, patience: Double = 5) {
+        guard signal(mark, SIGINT) else { return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + patience) {
+            guard signal(mark, SIGTERM) else { return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + patience) { _ = signal(mark, SIGKILL) }
         }
     }
 
+    /// Ends it now, with no chance to do anything more.
+    static func kill(_ mark: ProcessMark) { _ = signal(mark, SIGKILL) }
+
+    /// Reaches the whole group, so programs it started go too. False when nothing is left to reach, or when
+    /// the number belongs to another program by now.
+    private static func signal(_ mark: ProcessMark, _ number: Int32) -> Bool {
+        if let started = startTime(of: mark.pid), started != mark.startedAt { return false }
+        return Darwin.kill(-mark.pid, number) == 0
+    }
+
     static func isRunning(_ mark: ProcessMark) -> Bool {
-        guard let started = startTime(of: mark.pid) else { return false }
-        return mark.startedAt == 0 || started == mark.startedAt
+        mark.startedAt != 0 && startTime(of: mark.pid) == mark.startedAt
     }
 
     private static func startTime(of pid: pid_t) -> Int64? {
@@ -80,8 +104,25 @@ struct ChildProcess: Sendable {
     private final class ExitBox: @unchecked Sendable {
         private let lock = NSLock()
         private var value: Int32?
+        private var waiting: [CheckedContinuation<Int32, Never>] = []
         var code: Int32? { lock.withLock { value } }
-        func finish(_ code: Int32) { lock.withLock { value = code } }
+        func finish(_ code: Int32) {
+            let list = lock.withLock {
+                value = code
+                defer { waiting = [] }
+                return waiting
+            }
+            for item in list { item.resume(returning: code) }
+        }
+        func wait() async -> Int32 {
+            await withCheckedContinuation { continuation in
+                let done: Int32? = lock.withLock {
+                    if value == nil { waiting.append(continuation) }
+                    return value
+                }
+                if let done { continuation.resume(returning: done) }
+            }
+        }
     }
 }
 
@@ -95,28 +136,28 @@ public struct CommandResult: Sendable {
 }
 
 public enum Command {
-    /// Runs a program to its end. Returns exit code 124 when it takes too long.
-    public static func run(_ program: String, _ arguments: [String], folder: URL? = nil,
-                           environment: [String: String]? = nil, timeout: Double = 20) async throws -> CommandResult {
+    /// Runs a program to its end. Returns exit code 124 when it takes too long or the task is cancelled, and by then
+    /// the program is gone. With `joinsErrors`, both kinds of output come back in `output`, in the order they came.
+    public static func run(_ program: String, _ arguments: [String], folder: URL? = nil, environment: [String: String]? = nil,
+                           timeout: Double = 20, joinsErrors: Bool = false) async throws -> CommandResult {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("pa-\(newID())", isDirectory: true)
         try AppPaths.makePrivateFolder(scratch)
         defer { try? FileManager.default.removeItem(at: scratch) }
-        let output = scratch.appendingPathComponent("out"), errors = scratch.appendingPathComponent("err")
+        let output = scratch.appendingPathComponent("out")
+        let errors = joinsErrors ? output : scratch.appendingPathComponent("err")
         let began = Date()
         let child = try ChildProcess.start(
             URL(fileURLWithPath: program), arguments: arguments, environment: environment ?? RunEnvironment.base(),
             folder: folder ?? scratch, input: nil, output: output, errors: errors)
-        var code = child.exitCode
-        while code == nil {
-            if Date().timeIntervalSince(began) > timeout || Task.isCancelled {
-                ChildProcess.stop(child.mark)
-                code = 124
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(20))
-            code = child.exitCode
+        let cutOff = Flag()
+        let end: @Sendable () -> Void = { cutOff.set(); ChildProcess.stop(child.mark, patience: 1) }
+        let timer = Task.detached {
+            try await Task.sleep(for: .seconds(timeout))
+            end()
         }
-        return CommandResult(exitCode: code ?? 124, output: read(output), errors: read(errors),
+        let code = await withTaskCancellationHandler { await child.waitForExit() } onCancel: { end() }
+        timer.cancel()
+        return CommandResult(exitCode: cutOff.isSet ? 124 : code, output: read(output), errors: joinsErrors ? "" : read(errors),
                              seconds: Date().timeIntervalSince(began))
     }
 

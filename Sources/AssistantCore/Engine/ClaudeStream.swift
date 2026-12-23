@@ -5,6 +5,11 @@ struct ClaudeStream: StreamReader {
     let allowedTools: Set<String>
     let wantsJSON: Bool
     let projectFolder: String
+    private var hasShownLimits = false
+
+    init(allowedTools: Set<String>, wantsJSON: Bool, projectFolder: String) {
+        self.allowedTools = allowedTools; self.wantsJSON = wantsJSON; self.projectFolder = projectFolder
+    }
 
     /// Claude Code adds these itself.
     private static let builtIn: Set<String> = ["StructuredOutput", "EndConversation"]
@@ -18,12 +23,18 @@ struct ClaudeStream: StreamReader {
         case "assistant": return assistant(object)
         case "stream_event": return partial(object)
         case "rate_limit_event": return usage(object)
-        case "result": return [.finished(outcome(object))]
+        case "result":
+            let end = outcome(object)
+            if case .answer = end, !hasShownLimits {
+                return [.finished(.failed(.notAllowed(
+                    "Claude Code didn't say which tools this run had, so its answer wasn't used. This can happen after an update.")))]
+            }
+            return [.finished(end)]
         default: return []
         }
     }
 
-    private func system(_ object: [String: Any]) -> [RunEvent] {
+    private mutating func system(_ object: [String: Any]) -> [RunEvent] {
         switch object["subtype"] as? String {
         case "init":
             // The limits are checked against what the run really has, not only what was asked for.
@@ -33,6 +44,7 @@ struct ClaudeStream: StreamReader {
             guard extra.isEmpty, servers.isEmpty else {
                 return [.finished(.failed(.unsafeTools((extra + servers).sorted())))]
             }
+            hasShownLimits = true
             guard let id = object["session_id"] as? String else { return [] }
             return [.started(conversation: id, version: object["claude_code_version"] as? String),
                     .activity("Getting started")]

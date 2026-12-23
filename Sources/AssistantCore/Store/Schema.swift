@@ -4,7 +4,7 @@ import Foundation
 enum Schema {
     static let steps: [String] = [first]
 
-    static func migrate(_ database: Database, backupFolder: URL?) throws {
+    static func migrate(_ database: Database, backupFolder: URL?, steps: [String] = Schema.steps) throws {
         let current = try database.query("PRAGMA user_version").first?.int("user_version") ?? 0
         guard current <= steps.count else {
             throw AssistantError("This data was saved by a newer version of Person Assistant. Update the app to open it.")
@@ -342,5 +342,8 @@ enum Schema {
       segment_id UNINDEXED, meeting_id UNINDEXED, text,
       tokenize = "unicode61 categories 'L* N* Co M*'"
     );
+    -- Without this, the words of a deleted request stay in the index until it's next rebuilt.
+    INSERT INTO request_search (request_search, rank) VALUES ('secure-delete', 1);
+    INSERT INTO segment_search (segment_search, rank) VALUES ('secure-delete', 1);
     """
 }

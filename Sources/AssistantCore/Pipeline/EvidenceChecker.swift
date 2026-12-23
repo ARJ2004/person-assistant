@@ -3,7 +3,12 @@ import Foundation
 /// Compares what the AI quoted with the real files. The final label on a claim comes from here, never
 /// from the AI's word alone (RPT-3).
 struct EvidenceChecker: Sendable {
+    typealias Quote = ReportBody.ClaimDraft.Quote
+
     let folders: [URL]
+    private var known: [Quote: Bool] = [:]
+
+    init(folders: [URL]) { self.folders = folders }
 
     /// The real file, only when it's inside one of the project's folders after links are followed.
     func resolve(_ path: String) -> URL? {
@@ -13,25 +18,50 @@ struct EvidenceChecker: Sendable {
                 : [folder.appendingPathComponent(path), folder.deletingLastPathComponent().appendingPathComponent(path)]
             for candidate in candidates {
                 let real = candidate.resolvingSymlinksInPath().standardizedFileURL
-                if real.path.hasPrefix(root + "/"), FileManager.default.isReadableFile(atPath: real.path) { return real }
+                var isFolder: ObjCBool = false
+                if real.path.hasPrefix(root + "/"), FileManager.default.fileExists(atPath: real.path, isDirectory: &isFolder),
+                   !isFolder.boolValue, FileManager.default.isReadableFile(atPath: real.path) { return real }
             }
         }
         return nil
     }
 
-    private static func squeezed(_ text: String) -> String { String(text.filter { !$0.isWhitespace }) }
+    /// Compares these quotes now, reading each file once, and remembers the answers.
+    func comparing(_ quotes: [Quote]) -> EvidenceChecker {
+        var result = self
+        for (file, group) in Dictionary(grouping: quotes, by: \.file) {
+            let content = lines(of: file)
+            for quote in group { result.known[quote] = content.map { Self.holds($0, quote) } ?? false }
+        }
+        return result
+    }
 
     /// True when the quote is in the file within three lines of the stated line, ignoring spacing.
     func matches(file: String, line: Int, quote: String) -> Bool {
-        let wanted = Self.squeezed(quote)
-        guard wanted.count >= 3, let url = resolve(file),
-              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 5_000_000,
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
-        let lines = text.components(separatedBy: .newlines)
-        let length = quote.components(separatedBy: .newlines).count
-        let first = max(0, line - 4), last = min(lines.count, line + 3 + length)
-        guard first < last else { return false }
-        return Self.squeezed(lines[first..<last].joined()).contains(wanted)
+        let wanted = Quote(file: file, line: line, quote: quote)
+        return known[wanted] ?? lines(of: file).map { Self.holds($0, wanted) } ?? false
+    }
+
+    private func lines(of file: String) -> [String]? {
+        guard let url = resolve(file), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 5_000_000,
+              let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
+        return Self.split(text)
+    }
+
+    /// Windows and Unix line ends count the same, as they do in an editor.
+    private static func split(_ text: String) -> [String] {
+        text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }.map(String.init)
+    }
+    private static func squeezed(_ text: String) -> String { String(text.filter { !$0.isWhitespace }) }
+
+    private static func holds(_ lines: [String], _ quote: Quote) -> Bool {
+        let wanted = squeezed(quote.quote)
+        // The line number comes from the AI, so it can be anything.
+        guard wanted.count >= 3, quote.line > -4, quote.line <= lines.count + 3 else { return false }
+        let length = split(quote.quote.trimmingCharacters(in: .newlines)).count
+        let first = max(0, quote.line - 4), last = min(lines.count, quote.line + 2 + length)
+        return first < last && squeezed(lines[first..<last].joined()).contains(wanted)
     }
 
     func checked(_ claim: Claim) -> Claim {
@@ -96,25 +126,5 @@ public enum DataChangeCheck {
             result.append("There's no undo script.")
         }
         return result
-    }
-}
-
-/// Finds text that looks like a live password or key. Used before anything is saved or copied.
-public enum SecretFinder {
-    nonisolated(unsafe) private static let patterns: [(String, Regex<Substring>)] = [
-        ("a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/),
-        ("an AWS key", /\bAKIA[0-9A-Z]{16}\b/),
-        ("a GitHub token", /\bgh[pousr]_[A-Za-z0-9]{30,}\b/),
-        ("a Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/),
-        ("an API key", /\bsk-[A-Za-z0-9_-]{20,}/),
-        ("a Google key", /\bAIza[0-9A-Za-z_-]{35}\b/),
-        ("a password in a web address", /[a-z][a-z0-9+.-]*:\/\/[^\s:\/@]+:[^\s@\/]{3,}@/)
-    ]
-    public static func find(in text: String) -> String? {
-        for (name, pattern) in patterns where text.firstMatch(of: pattern) != nil { return name }
-        if text.firstMatch(of: /(?i)\b(password|passwd|pwd|secret|api[_-]?key|token)\b\s*[:=]\s*["']?[^\s"']{8,}/) != nil {
-            return "a password or key"
-        }
-        return nil
     }
 }

@@ -4,6 +4,7 @@ struct History: Sendable {
     let store: Store
     let paths: AppPaths
     let center: RunCenter
+    let changes: ChangeFlow
 
     // MARK: Export
 
@@ -100,10 +101,9 @@ struct History: Sendable {
         try store.write {
             try store.database.run("UPDATE request SET deleting_at = ? WHERE id = ?", [DBValue(Date()), .text(id)])
         }
-        for run in try store.runs(of: id) where run.state.isOpen { await stopAndWait(run.id) }
         for chat in try store.chats() where chat.requestID == id { try await deleteChat(chat.id) }
+        await changes.clearAway(id, dropping: true)
         try await forgetConversations(of: id)
-        for change in try store.changes(of: id) { await ChangeFlow.removeWorktree(change) }
         removeRunFolders(of: id)
         try? FileManager.default.removeItem(at: paths.requests.appendingPathComponent(id))
         try store.write {
@@ -111,8 +111,7 @@ struct History: Sendable {
             try store.database.run("DELETE FROM request WHERE id = ?", [.text(id)])
             try store.removeUnusedSources()
         }
-        // Deleted text would otherwise stay readable in the write-ahead file.
-        _ = try? store.database.run("PRAGMA wal_checkpoint(TRUNCATE)")
+        emptyWriteAheadFile()
     }
 
     func finishDeletes() async {
@@ -121,18 +120,19 @@ struct History: Sendable {
     }
 
     func deleteChat(_ id: RowID) async throws {
-        for run in try store.runs(of: id) where run.state.isOpen { await stopAndWait(run.id) }
+        try await stopRuns(of: id)
         try await forgetConversations(of: id)
         removeRunFolders(of: id)
         try store.write { try store.database.run("DELETE FROM chat WHERE id = ?", [.text(id)]) }
+        emptyWriteAheadFile()
     }
 
     func deleteMeeting(_ id: RowID) async throws {
-        for run in try store.runs(of: id) where run.state.isOpen { await stopAndWait(run.id) }
+        try await stopRuns(of: id)
         removeRunFolders(of: id)
         try? FileManager.default.removeItem(at: paths.meeting(id))
         try store.deleteMeetingRow(id)
-        _ = try? store.database.run("PRAGMA wal_checkpoint(TRUNCATE)")
+        emptyWriteAheadFile()
     }
 
     /// The project's own folder isn't touched (PRJ-1).
@@ -140,21 +140,34 @@ struct History: Sendable {
         let ids = try store.database.query("SELECT id FROM request WHERE project_id = ?", [.text(id)]).compactMap { $0.string("id") }
         for request in ids { try await deleteRequest(request) }
         for chat in try store.chats(in: id) { try await deleteChat(chat.id) }
-        for run in try store.runs(of: id) where run.state.isOpen { await stopAndWait(run.id) }
+        for meeting in try store.meetings() where meeting.projectIDs.contains(id) {
+            if meeting.projectIDs == [id] {
+                try await deleteMeeting(meeting.id)
+            } else {
+                // Only this project's part goes. Left behind, it would count as the other project's.
+                for run in try store.runs(of: meeting.id) where run.projectID == id {
+                    if run.state.isOpen { await center.stopAndWait(run.id) }
+                    try? FileManager.default.removeItem(at: paths.run(run.id))
+                }
+                try store.deleteSegments(of: id, in: meeting.id)
+            }
+        }
+        try await stopRuns(of: id)
         try await forgetConversations(of: id)
         removeRunFolders(of: id)
         let knowledge = ProjectKnowledge(store: store, paths: paths)
         try? FileManager.default.removeItem(at: knowledge.localGuide(of: id))
         try? FileManager.default.removeItem(at: knowledge.codeMap(of: id))
-        try store.write { try store.database.run("DELETE FROM project WHERE id = ?", [.text(id)]) }
+        try store.write {
+            try store.database.run("DELETE FROM setting WHERE key = ?", [.text(SetupFlow.key(id))])
+            try store.database.run("DELETE FROM project WHERE id = ?", [.text(id)])
+        }
+        emptyWriteAheadFile()
     }
 
-    private func stopAndWait(_ run: RowID) async {
-        await center.stop(run)
-        for _ in 0..<240 {
-            guard let state = try? store.run(run)?.state, state.isOpen else { return }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
+    /// Waits for each process to end, because a run that's still going writes its conversation again.
+    private func stopRuns(of owner: RowID) async throws {
+        for run in try store.runs(of: owner) where run.state.isOpen { await center.stopAndWait(run.id) }
     }
     private func forgetConversations(of owner: RowID) async throws {
         for session in try store.sessions(of: owner) { await center.engine(session.engine)?.forget(session.externalID) }
@@ -163,20 +176,38 @@ struct History: Sendable {
     private func removeRunFolders(of owner: RowID) {
         for run in (try? store.runs(of: owner)) ?? [] { try? FileManager.default.removeItem(at: paths.run(run.id)) }
     }
+    /// Deleted text would otherwise stay readable in it.
+    private func emptyWriteAheadFile() { _ = try? store.database.run("PRAGMA wal_checkpoint(TRUNCATE)") }
+
+    // MARK: Clean-up
 
     /// Run files hold parts of the user's code, so they go a while after a request is closed.
     func cleanUp(olderThan days: Int) {
-        guard days > 0 else { return }
-        let limit = DBValue(Date().addingTimeInterval(-Double(days) * 86400))
-        let rows = (try? store.database.query("""
-            SELECT u.id FROM run u LEFT JOIN request r ON r.id = u.request_id
-            WHERE u.ended_at < ? AND (r.id IS NULL OR (r.state IN ('done','declined','cancelled') AND r.updated_at < ?))
-            """, [limit, limit])) ?? []
-        for id in rows.compactMap({ $0.string("id") }) { try? FileManager.default.removeItem(at: paths.run(id)) }
-        // Folders with no row are left from a crash.
-        let known = Set(((try? store.database.query("SELECT id FROM run")) ?? []).compactMap { $0.string("id") })
-        for folder in (try? FileManager.default.contentsOfDirectory(atPath: paths.runs.path)) ?? [] where !known.contains(folder) {
-            try? FileManager.default.removeItem(at: paths.runs.appendingPathComponent(folder))
+        if days > 0 {
+            let limit = DBValue(Date().addingTimeInterval(-Double(days) * 86400))
+            let rows = (try? store.database.query("""
+                SELECT u.id FROM run u LEFT JOIN request r ON r.id = u.request_id
+                WHERE u.ended_at < ? AND (r.id IS NULL OR (r.state IN ('done','declined','cancelled') AND r.updated_at < ?))
+                """, [limit, limit])) ?? []
+            for id in rows.compactMap({ $0.string("id") }) { try? FileManager.default.removeItem(at: paths.run(id)) }
         }
+        // Folders with no row are left from a crash. New ones may be from a save that's still going on.
+        removeStrays(in: paths.runs, table: "run")
+        removeStrays(in: paths.requests, table: "request")
+        let month = Date().addingTimeInterval(-30 * 86400)
+        for copy in contents(of: paths.backups) where copy.changed < month { try? FileManager.default.removeItem(at: copy.url) }
+    }
+
+    private func removeStrays(in folder: URL, table: String) {
+        // Without the list, everything would look like it has no row.
+        guard let rows = try? store.database.query("SELECT id FROM \(table)") else { return }
+        let known = Set(rows.compactMap { $0.string("id") }), day = Date().addingTimeInterval(-86400)
+        for item in contents(of: folder) where !known.contains(item.url.lastPathComponent) && item.changed < day {
+            try? FileManager.default.removeItem(at: item.url)
+        }
+    }
+    private func contents(of folder: URL) -> [(url: URL, changed: Date)] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()) }
     }
 }

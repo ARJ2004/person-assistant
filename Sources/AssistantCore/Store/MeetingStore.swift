@@ -27,6 +27,14 @@ extension Store {
             }
         }
     }
+    /// Takes one project's part out of a meeting it shared with another.
+    func deleteSegments(of project: RowID, in meeting: RowID) throws {
+        try write {
+            try database.run("DELETE FROM segment_search WHERE segment_id IN (SELECT id FROM segment WHERE meeting_id = ? AND project_id = ?)",
+                             [.text(meeting), .text(project)])
+            try database.run("DELETE FROM segment WHERE meeting_id = ? AND project_id = ?", [.text(meeting), .text(project)])
+        }
+    }
     func deleteMeetingRow(_ id: RowID) throws {
         try write {
             try database.run("DELETE FROM segment_search WHERE meeting_id = ?", [.text(id)])
@@ -69,7 +77,7 @@ extension Store {
             ])
             try database.run("DELETE FROM segment_search WHERE segment_id = ?", [.text(segment.id)])
             try database.run("INSERT INTO segment_search (segment_id, meeting_id, text) VALUES (?,?,?)",
-                             [.text(segment.id), .text(segment.meetingID), .text(segment.text)])
+                             [.text(segment.id), .text(segment.meetingID), .text(Self.searchable(segment.text))])
         }
     }
     func renameSpeaker(_ old: String, to new: String, in meeting: RowID) throws {

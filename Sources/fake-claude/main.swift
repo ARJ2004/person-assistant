@@ -1,5 +1,5 @@
 // A stand-in for Claude Code, for tests only. It checks its own flags, then plays the part that FAKE_SCRIPT
-// describes: a JSON file with one answer for each step, chosen by the first words of the task.
+// describes: a JSON file with one answer for each step, chosen by words in the prompt.
 import Foundation
 
 setvbuf(stdout, nil, _IONBF, 0)
@@ -19,9 +19,16 @@ struct Script: Codable {
         var when: String
         /// JSON for a structured answer, or plain text for a chat.
         var answer: String?
-        /// "crash", "hang", "signedOut", "limit", "badTools", "noAnswer" or "busy".
+        /// "crash", "hang", "stubborn", "signedOut", "limit", "badTools", "badToolsWithAnswer", "noTools", "noAnswer",
+        /// "busy", "gone", "halfLine" or "linger".
         var act: String?
         var delay: Double?
+        /// Waits until this file is there, so a test decides when the run goes on.
+        var waitFor: String?
+        /// Files to write in the working folder before answering: name, then content.
+        var edits: [String: String]?
+        /// The message for "limit".
+        var message: String?
         /// Used once, then the next step with the same words takes over.
         var once: Bool?
     }
@@ -50,7 +57,7 @@ func fail(_ text: String) -> Never {
     exit(2)
 }
 for flag in ["-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome", "--settings",
-             "--append-system-prompt-file"] where !arguments.contains(flag) { fail("\(flag) is missing") }
+             "--append-system-prompt-file", "--include-partial-messages"] where !arguments.contains(flag) { fail("\(flag) is missing") }
 for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"]
 where environment[name] != nil { fail("\(name) reached the run") }
 if value("--permission-prompts") != "none" { fail("prompts aren't refused") }
@@ -76,11 +83,13 @@ if !arguments.contains("--no-session-persistence") {
 // Each prompt is also kept in one log, so tests can read what was sent.
 if let log = environment["FAKE_LOG"] {
     let entry = (try? JSONSerialization.data(withJSONObject: [
-        "prompt": prompt, "arguments": arguments, "session": session, "folder": FileManager.default.currentDirectoryPath])) ?? Data()
-    if !FileManager.default.fileExists(atPath: log) { FileManager.default.createFile(atPath: log, contents: nil) }
-    if let handle = FileHandle(forWritingAtPath: log) {
-        handle.seekToEndOfFile(); handle.write(entry + Data("\n".utf8)); try? handle.close()
-    }
+        "prompt": prompt, "arguments": arguments, "session": session, "folder": FileManager.default.currentDirectoryPath,
+        "variables": environment.keys.sorted(), "pid": Int(getpid())])) ?? Data()
+    // Appended in one write, so runs that go on together don't mix their lines.
+    let file = open(log, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+    let line = [UInt8](entry + Data("\n".utf8))
+    _ = write(file, line, line.count)
+    close(file)
 }
 
 func isUsed(_ index: Int) -> Bool { FileManager.default.fileExists(atPath: scriptURL.path + ".used-\(index)") }
@@ -88,13 +97,24 @@ let match = script.steps.enumerated().first { prompt.contains($0.element.when) &
 if let match, match.element.once == true { FileManager.default.createFile(atPath: scriptURL.path + ".used-\(match.offset)", contents: nil) }
 let step = match?.element
 
-emit(["type": "system", "subtype": "init", "session_id": session, "claude_code_version": "2.1.357", "mcp_servers": [],
-      "tools": tools + (arguments.contains("--json-schema") ? ["StructuredOutput"] : []) + (step?.act == "badTools" ? ["Bash"] : [])])
+let isUnsafe = step?.act?.hasPrefix("badTools") == true
+if step?.act != "noTools" {
+    emit(["type": "system", "subtype": "init", "session_id": session, "claude_code_version": "2.1.357", "mcp_servers": [],
+          "tools": tools + (arguments.contains("--json-schema") ? ["StructuredOutput"] : []) + (isUnsafe ? ["Bash"] : [])])
+}
 emit(["type": "a_new_kind_of_event", "value": 1])
 if !tools.isEmpty {
     emit(["type": "assistant", "message": ["content": [["type": "tool_use", "name": "Grep", "input": ["pattern": "order_total"]]]]])
 }
-Thread.sleep(forTimeInterval: step?.delay ?? 0.05)
+if step?.act == "stubborn" { for number in [SIGINT, SIGTERM] { signal(number, SIG_IGN) } }
+Thread.sleep(forTimeInterval: step?.delay ?? 0.01)
+if let file = step?.waitFor { while !FileManager.default.fileExists(atPath: file) { usleep(10_000) } }
+for (name, content) in step?.edits ?? [:] {
+    if !tools.contains("Edit") { fail("a run that only reads was asked to edit \(name)") }
+    let file = URL(fileURLWithPath: name)
+    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    do { try Data(content.utf8).write(to: file) } catch { fail("can't write \(name)") }
+}
 
 func result(_ extra: [String: Any]) {
     emit(["type": "result", "subtype": "success", "is_error": false, "result": "", "session_id": session].merging(extra) { $1 })
@@ -103,10 +123,16 @@ switch step?.act {
 case "crash":
     FileHandle.standardError.write(Data("Something broke\n".utf8))
     exit(3)
-case "hang": while true { sleep(60) }
+case "halfLine":
+    print("{\"type\":\"assistant\",\"message\":{\"cont", terminator: "")
+    exit(143)
+case "gone":
+    FileHandle.standardError.write(Data("No conversation found with session ID: \(session)\n".utf8))
+    exit(1)
+case "hang", "stubborn": while true { sleep(60) }
 case "badTools": while true { sleep(60) }
 case "signedOut": result(["is_error": true, "result": "Not logged in · Please run /login", "api_error": "no_credential"]); exit(1)
-case "limit": result(["is_error": true, "result": "You've hit your limit · resets 3pm"]); exit(1)
+case "limit": result(["is_error": true, "result": "\(step?.message ?? "You've hit your limit · resets 3pm")"]); exit(1)
 case "busy": result(["is_error": true, "result": "API Error: Overloaded", "api_error_status": 529]); exit(1)
 case "noAnswer": result([:]); exit(0)
 default: break
@@ -115,6 +141,7 @@ guard let answer = step?.answer else { fail("no step in the script fits this pro
 if arguments.contains("--json-schema") {
     guard let object = try? JSONSerialization.jsonObject(with: Data(answer.utf8)) else { fail("the script's answer isn't JSON") }
     result(["structured_output": object])
+    if step?.act == "linger" { while true { sleep(60) } }
 } else {
     emit(["type": "stream_event", "event": ["type": "content_block_start", "content_block": ["type": "text"]]])
     for word in answer.split(separator: " ", omittingEmptySubsequences: false) {

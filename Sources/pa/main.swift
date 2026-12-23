@@ -9,6 +9,7 @@ pa add <name> <folder>                      Add a project
 pa request <file> --project <name>          Send the message in a file and wait for the report
 pa answer <request>                         Answer a request's open questions
 pa show <request>                           Print a request as Markdown
+pa flags <claude> <project> <settings>      Start each kind of run once and print what Claude Code says it may do
 
 Add --data <folder> to use another data folder. The app and this tool can't use the same one at the same time.
 """
@@ -65,6 +66,29 @@ func say(_ text: String) { print(text) }
     }
 }
 
+/// For checking a new Claude Code version against a project made to break the limits. `settings` is an empty folder
+/// that takes the place of the user's own, so nobody is signed in and no run reaches the AI.
+@MainActor func checkFlags(_ program: String, _ project: String, _ settings: String, _ paths: AppPaths) async throws {
+    let engine = ClaudeCodeEngine { .init(program: URL(fileURLWithPath: program), configFolder: settings) }
+    let probe = await engine.probe()
+    say("PROBE \(probe.version ?? "none") \(probe.signIn)")
+    let form = #"{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}"#
+    let id = newID()
+    let kinds: [(String, Access, ConversationMode, String?)] = [
+        ("read", .readProject, .new(id), form), ("resume", .readProject, .resume(id), form), ("nothing", .nothing, .oneOff, form),
+        ("edit", .editCopy, .new(newID()), form), ("chat", .readProject, .new(newID()), nil)]
+    for (name, access, conversation, schema) in kinds {
+        let folder = paths.run(name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let spec = RunSpec(access: access, conversation: conversation, workingFolder: project, extraFolders: [paths.guides.path],
+                           prompt: "Say hello.", rules: "Be brief.", schema: schema, maxTurns: 2, timeout: 60)
+        for await event in try await engine.launch(spec, folder: folder, probe: probe).events {
+            if case .finished(let outcome) = event { say("RUN \(name) \(outcome) \(folder.appendingPathComponent("stream.jsonl").path)") }
+        }
+        say("SAVED \(name) \(await engine.canResume(id))")
+    }
+}
+
 do {
     let paths = try value("--data").map { try AppPaths(root: URL(fileURLWithPath: $0, isDirectory: true)) } ?? AppPaths.standard()
     let assistant = try Assistant(paths: paths)
@@ -96,6 +120,7 @@ do {
     case "answer" where words.count >= 2:
         await assistant.open()
         try await handle(words[1], assistant)
+    case "flags" where words.count >= 4: try await checkFlags(words[1], words[2], words[3], paths)
     case "show" where words.count >= 2: say(try assistant.markdown(for: words[1]))
     default: say(usage)
     }

@@ -23,6 +23,8 @@ public struct CodexEngine: Engine {
 
     public init(options: @escaping @Sendable () -> Options) { self.options = options }
 
+    // MARK: Finding it and checking the sign-in
+
     public func probe() async -> EngineProbe {
         guard let program = await find() else { return .missing }
         let environment = environment(program)
@@ -62,14 +64,13 @@ public struct CodexEngine: Engine {
     }
 
     static func arguments(for spec: RunSpec, folder: URL) -> [String] {
-        let sandbox = spec.access == .editCopy ? "workspace-write" : "read-only"
         let shared = ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
                       "--web-search", "disabled"]
         var list: [String]
         if case .resume(let id) = spec.conversation {
-            list = ["exec", "resume", id] + shared + ["-c", "sandbox_mode=\"\(sandbox)\""]
+            list = ["exec", "resume", id] + shared + ["-c", "sandbox_mode=\"read-only\""]
         } else {
-            list = ["exec"] + shared + ["--sandbox", sandbox, "--no-subagents", "-C", spec.workingFolder]
+            list = ["exec"] + shared + ["--sandbox", "read-only", "--no-subagents", "-C", spec.workingFolder]
             if case .oneOff = spec.conversation { list.append("--ephemeral") }
         }
         if spec.schema != nil { list += ["--output-schema", folder.appendingPathComponent("schema.json").path] }
@@ -83,6 +84,9 @@ public struct CodexEngine: Engine {
         guard options().acceptedLimits else {
             throw RunFailure.notAllowed("Codex has weaker limits than Claude Code. Read and accept them in Settings first.")
         }
+        guard spec.access != .editCopy else {
+            throw RunFailure.notAllowed("Codex can't be kept from running commands, so it isn't used to change code.")
+        }
         let prompt = "\(spec.rules)\n\n\(spec.prompt)"
         try AppPaths.writePrivate(Data(prompt.utf8), to: folder.appendingPathComponent("prompt.md"))
         if let schema = spec.schema {
@@ -92,15 +96,15 @@ public struct CodexEngine: Engine {
             program, arguments: Self.arguments(for: spec, folder: folder), environment: environment(program),
             folder: URL(fileURLWithPath: spec.workingFolder, isDirectory: true),
             input: folder.appendingPathComponent("prompt.md"),
-            output: folder.appendingPathComponent("stream.jsonl"), errors: folder.appendingPathComponent("stderr.log"))
+            output: folder.appendingPathComponent("stream.jsonl"), errors: folder.appendingPathComponent("stderr.log"),
+            note: folder.appendingPathComponent(processNote))
         return follow(spec, folder: folder, mark: child.mark,
                       isRunning: { child.exitCode == nil }, exitCode: { child.exitCode })
     }
 
     public func reattach(_ spec: RunSpec, folder: URL, process: ProcessMark?) async -> RunHandle? {
-        let text = (try? String(contentsOf: folder.appendingPathComponent("stream.jsonl"), encoding: .utf8)) ?? ""
         let alive = process.map(ChildProcess.isRunning) ?? false
-        guard alive || text.contains("\"turn.completed\"") || text.contains("\"turn.failed\"") else { return nil }
+        guard alive || StreamFollower.hasLine(with: ["\"turn.completed\"", "\"turn.failed\""], in: folder) else { return nil }
         return follow(spec, folder: folder, mark: process,
                       isRunning: { process.map(ChildProcess.isRunning) ?? false }, exitCode: { nil })
     }
@@ -111,15 +115,16 @@ public struct CodexEngine: Engine {
         let end: @Sendable () -> Void = { if let mark { ChildProcess.stop(mark) } }
         let events = StreamFollower(
             output: folder.appendingPathComponent("stream.jsonl"), errors: folder.appendingPathComponent("stderr.log"),
-            mark: mark, timeout: spec.timeout, quietTimeout: spec.quietTimeout,
-            isRunning: isRunning, exitCode: exitCode, wasStopped: { stopped.isSet }
-        ).follow(stop: end) { CodexStream(wantsJSON: spec.schema != nil) }
+            timeout: spec.timeout, quietTimeout: spec.quietTimeout, isRunning: isRunning, exitCode: exitCode,
+            wasStopped: { stopped.isSet }, stop: end, kill: { if let mark { ChildProcess.kill(mark) } }
+        ).follow { CodexStream(wantsJSON: spec.schema != nil) }
         return RunHandle(process: mark, events: events, stop: { stopped.set(); end() })
     }
 
     private func transcripts(of conversation: String) -> [URL] {
         guard UUID(uuidString: conversation) != nil else { return [] }
-        let root = URL(fileURLWithPath: NSHomeDirectory() + "/.codex/sessions", isDirectory: true)
+        let home = options().extraEnvironment["CODEX_HOME"] ?? NSHomeDirectory() + "/.codex"
+        let root = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("sessions", isDirectory: true)
         guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return [] }
         return files.compactMap { $0 as? URL }.filter { $0.lastPathComponent.contains(conversation) }
     }

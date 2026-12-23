@@ -3,7 +3,8 @@ import Foundation
 enum CSV {
     static func parse(_ text: String, separator: Character = ",") -> [[String]] {
         var rows: [[String]] = [], row: [String] = [], field = "", isQuoted = false
-        var characters = Array(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
+        // Every kind of line end becomes one, also inside quotes.
+        var characters = text.map { $0 == "\r\n" || $0 == "\r" ? "\n" : $0 }
         if characters.last != "\n" { characters.append("\n") }
         var index = 0
         while index < characters.count {
@@ -23,12 +24,14 @@ enum CSV {
             } else { field.append(character) }
             index += 1
         }
+        // A quote that was never closed swallows the rest. What was read is still kept.
+        if isQuoted { rows.append(row + [field.trimmingCharacters(in: .newlines)]) }
         return rows
     }
 
     static func write(_ rows: [[String]]) -> String {
         rows.map { row in
-            row.map { $0.contains(where: { ",\"\n".contains($0) }) ? "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"" : $0 }
+            row.map { $0.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline }) ? "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"" : $0 }
                 .joined(separator: ",")
         }.joined(separator: "\n") + "\n"
     }
@@ -44,41 +47,54 @@ enum CSV {
 enum Workbook {
     struct Sheet { var name: String; var rows: [[String]] }
 
+    static let largestPart = 60_000_000
+    private static let unreadable = AssistantError("This Excel file couldn't be opened. Save it again as .xlsx, or use CSV.")
+
     static func read(_ file: URL) throws -> [Sheet] {
-        guard let book = part("xl/workbook.xml", of: file) else {
-            throw AssistantError("This Excel file couldn't be opened. Save it again as .xlsx, or use CSV.")
-        }
-        let sheets = XMLRows.parse(book).filter { $0.name == "sheet" }
-        let links = Dictionary((part("xl/_rels/workbook.xml.rels", of: file).map(XMLRows.parse) ?? []).compactMap { element in
+        guard let book = try part("xl/workbook.xml", of: file) else { throw unreadable }
+        let elements = XMLRows.parse(book)
+        // Files from old versions of Excel for Mac count days from 1904.
+        let startsIn1904 = elements.contains { $0.name == "workbookPr" && ["1", "true"].contains($0.attributes["date1904"] ?? "") }
+        let links = Dictionary((try part("xl/_rels/workbook.xml.rels", of: file).map(XMLRows.parse) ?? []).compactMap { element in
             element.attributes["Id"].flatMap { id in element.attributes["Target"].map { (id, $0) } }
         }, uniquingKeysWith: { first, _ in first })
-        let shared = part("xl/sharedStrings.xml", of: file).map { SheetReader.sharedStrings($0) } ?? []
-        let dateStyles = part("xl/styles.xml", of: file).map(SheetReader.dateStyles) ?? []
-        return try sheets.prefix(20).compactMap { sheet in
-            guard let id = sheet.attributes["r:id"], let target = links[id] else { return nil }
-            let path = target.hasPrefix("/") ? String(target.dropFirst()) : "xl/\(target)"
-            guard let data = part(path, of: file) else { return nil }
-            let rows = SheetReader.rows(data, shared: shared, dateStyles: dateStyles)
+        let shared = try part("xl/sharedStrings.xml", of: file).map { SheetReader.sharedStrings($0) } ?? []
+        let dateStyles = try part("xl/styles.xml", of: file).map(SheetReader.dateStyles) ?? []
+        return try elements.filter { $0.name == "sheet" }.prefix(20).compactMap { sheet in
+            guard let id = sheet.attributes.first(where: { $0.key.hasSuffix(":id") })?.value, let target = links[id] else { return nil }
+            guard let data = try part(target.hasPrefix("/") ? String(target.dropFirst()) : "xl/\(target)", of: file) else { return nil }
+            let rows = SheetReader.rows(data, shared: shared, dateStyles: dateStyles, startsIn1904: startsIn1904)
             guard rows.count <= 50_000 else { throw AssistantError("This sheet has over 50,000 rows. Send only the rows that matter.") }
             return rows.isEmpty ? nil : Sheet(name: sheet.attributes["name"] ?? "Sheet", rows: rows)
         }
     }
 
-    private static func part(_ name: String, of file: URL) -> Data? {
+    /// One file from the zip. Nil when there's none with that name.
+    private static func part(_ name: String, of file: URL) throws -> Data? {
+        // These mean something to unzip. Excel never uses them in a name.
+        guard !name.hasPrefix("-"), !name.contains(where: { "*?[]\\".contains($0) }) else { throw unreadable }
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        // Square brackets are patterns to unzip. No part we read has any.
         process.arguments = ["-p", file.path, name]
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        // Stops reading at 200 MB, so a file made to grow without end can't fill the memory.
-        let data = (try? pipe.fileHandleForReading.read(upToCount: 200_000_000)) ?? Data()
-        if process.isRunning && data.count >= 200_000_000 { process.terminate() }
+        guard (try? process.run()) != nil else { throw unreadable }
+        // A small zip can unpack to something enormous, so reading stops at a limit and so does unzip.
+        let data = (try? pipe.fileHandleForReading.read(upToCount: largestPart + 1)) ?? Data()
+        let isTooLarge = data.count > largestPart
+        if isTooLarge { process.terminate() }
+        try? pipe.fileHandleForReading.close()
         process.waitUntilExit()
+        if isTooLarge { throw AssistantError("This Excel file is too large once it's opened. Send only the rows that matter.") }
+        // Excel never writes one, and it can be used to blow up the text or to point at other files.
+        if data.prefix(4096).range(of: Data("<!DOCTYPE".utf8)) != nil { throw unreadable }
         return data.isEmpty ? nil : data
     }
 }
+
+/// The name without its prefix. Some programs write x:row where Excel writes row.
+private func plainName(_ name: String) -> String { name.split(separator: ":").last.map(String.init) ?? name }
 
 private final class XMLRows: NSObject, XMLParserDelegate {
     struct Element { var name: String; var attributes: [String: String] }
@@ -92,14 +108,14 @@ private final class XMLRows: NSObject, XMLParserDelegate {
     }
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
                 attributes: [String: String] = [:]) {
-        elements.append(Element(name: name, attributes: attributes))
+        elements.append(Element(name: plainName(name), attributes: attributes))
     }
 }
 
 private final class SheetReader: NSObject, XMLParserDelegate {
     private var strings: [String] = [], rows: [[String]] = [], row: [String] = []
     private var text = "", isReading = false, type = "", style = 0, column = 0
-    private var shared: [String] = [], dateStyles: Set<Int> = []
+    private var shared: [String] = [], dateStyles: Set<Int> = [], firstDay = 25569.0
     private var isSharedStrings = false, current = "", isPhonetic = false
 
     private static func run(_ data: Data, _ reader: SheetReader) {
@@ -114,9 +130,10 @@ private final class SheetReader: NSObject, XMLParserDelegate {
         run(data, reader)
         return reader.strings
     }
-    static func rows(_ data: Data, shared: [String], dateStyles: Set<Int>) -> [[String]] {
+    static func rows(_ data: Data, shared: [String], dateStyles: Set<Int>, startsIn1904: Bool) -> [[String]] {
         let reader = SheetReader()
         reader.shared = shared; reader.dateStyles = dateStyles
+        if startsIn1904 { reader.firstDay -= 1462 }
         run(data, reader)
         while reader.rows.last?.allSatisfy(\.isEmpty) == true { reader.rows.removeLast() }
         return reader.rows
@@ -126,7 +143,8 @@ private final class SheetReader: NSObject, XMLParserDelegate {
         var custom: Set<Int> = Set(14...17).union([22, 27, 30, 36, 50, 57]), result: Set<Int> = []
         let elements = XMLRows.parse(data)
         for element in elements where element.name == "numFmt" {
-            let code = (element.attributes["formatCode"] ?? "").lowercased()
+            // Words in quotes and colours in brackets aren't part of the date.
+            let code = (element.attributes["formatCode"] ?? "").lowercased().replacing(/"[^"]*"|\[[^\]]*\]/, with: "")
             if let id = element.attributes["numFmtId"].flatMap(Int.init), code.contains("yy") || code.contains("d/m") || code.contains("dd") {
                 custom.insert(id)
             }
@@ -144,7 +162,7 @@ private final class SheetReader: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
                 attributes: [String: String] = [:]) {
-        switch name {
+        switch plainName(name) {
         case "row":
             // Empty rows are left out of the file, so the gap is put back to keep the shape.
             if let number = attributes["r"].flatMap(Int.init), number - 1 > rows.count, number - rows.count < 1000 {
@@ -158,7 +176,8 @@ private final class SheetReader: NSObject, XMLParserDelegate {
             text = ""
         case "si": current = ""
         case "rPh": isPhonetic = true
-        case "v", "t": isReading = !isPhonetic; if name == "v" || type == "inlineStr" { text = "" }
+        // A cell with mixed styles has several pieces of text, which belong together.
+        case "v", "t": isReading = !isPhonetic
         default: break
         }
     }
@@ -167,7 +186,7 @@ private final class SheetReader: NSObject, XMLParserDelegate {
         if isSharedStrings { current += string } else { text += string }
     }
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
-        switch name {
+        switch plainName(name) {
         case "v", "t": isReading = false
         case "rPh": isPhonetic = false
         case "si": strings.append(current)
@@ -185,17 +204,32 @@ private final class SheetReader: NSObject, XMLParserDelegate {
         case "s": return Int(text).flatMap { shared.indices.contains($0) ? shared[$0] : nil } ?? ""
         case "b": return text == "1" ? "TRUE" : text.isEmpty ? "" : "FALSE"
         case "", "n":
-            guard dateStyles.contains(style), let days = Double(text), days > 0, days < 2_958_466 else { return text }
-            let date = Date(timeIntervalSince1970: (days - 25569) * 86400)
-            let hasTime = days.truncatingRemainder(dividingBy: 1) > 0.00001
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(identifier: "UTC")
-            formatter.dateFormat = hasTime ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd"
-            return formatter.string(from: date)
+            guard let number = Double(text) else { return text }
+            guard dateStyles.contains(style), number > 0, number < 2_958_466 else { return Self.plain(number, text) }
+            // Rounded, because 12:30 is saved as a fraction that comes out a hair before it.
+            let date = Date(timeIntervalSince1970: ((number - firstDay) * 86400).rounded())
+            let hasTime = number.truncatingRemainder(dividingBy: 1) > 0.00001
+            return (hasTime ? dayAndTime : day).string(from: date)
         default: return text
         }
     }
+
+    /// Excel saves 0.1 + 0.2 as 0.30000000000000004 and shows 0.3.
+    private static func plain(_ number: Double, _ text: String) -> String {
+        guard text.count > 15, abs(number) < 1e15 else { return text }
+        let short = String(format: "%.15g", number)
+        return short.contains("e") ? text : short
+    }
+    private lazy var day = Self.formatter("yyyy-MM-dd")
+    private lazy var dayAndTime = Self.formatter("yyyy-MM-dd HH:mm")
+    private static func formatter(_ format: String) -> DateFormatter {
+        let result = DateFormatter()
+        result.locale = Locale(identifier: "en_US_POSIX")
+        result.timeZone = TimeZone(identifier: "UTC")
+        result.dateFormat = format
+        return result
+    }
+
     /// "BC12" is column 54, counting from 0.
     private static func column(_ reference: String) -> Int {
         reference.uppercased().unicodeScalars.prefix { ("A"..."Z").contains($0) }

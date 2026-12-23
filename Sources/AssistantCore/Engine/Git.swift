@@ -2,8 +2,10 @@ import Foundation
 
 /// Git, with the repository's own hooks and helpers turned off.
 enum Git {
-    static func run(_ arguments: [String], in folder: URL, timeout: Double = 60) async throws -> CommandResult {
+    static func run(_ arguments: [String], in folder: URL, timeout: Double = 60, usesAgent: Bool = false) async throws -> CommandResult {
         var environment = RunEnvironment.base(program: URL(fileURLWithPath: "/usr/bin/git"))
+        // Lets a push use the keys the user has unlocked. Nothing else gets this.
+        if usesAgent { environment["SSH_AUTH_SOCK"] = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"] }
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["GIT_OPTIONAL_LOCKS"] = "0"
         return try await Command.run(

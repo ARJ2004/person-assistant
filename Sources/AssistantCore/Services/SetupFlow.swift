@@ -31,7 +31,12 @@ struct SetupFlow: Sendable {
     }
 
     func start(_ project: Project) throws {
-        let scan = try scan(project)
+        let found = try scan(project)
+        // Answers from an earlier setup don't belong to this one's questions.
+        if var old = draft(of: project.id) {
+            old.answers = []
+            try store.saveSetting(Self.key(project.id), old)
+        }
         try enqueue(project, prompt: Prompts.join([
             """
             # Task
@@ -47,8 +52,8 @@ struct SetupFlow: Sendable {
             a client might use for this project.
             """,
             Prompts.section("What the app found", Prompts.bullets([
-                "Languages: \(scan.languages.joined(separator: ", "))", "Files: \(scan.fileCount)",
-                "Commands that may work: \(scan.suggestedCommands.joined(separator: ", "))"])),
+                "Languages: \(found.languages.joined(separator: ", "))", "Files: \(found.fileCount)",
+                "Commands that may work: \(found.suggestedCommands.joined(separator: ", "))"])),
             try knowledge.guide(of: project).flatMap { Prompts.section("The guide so far", $0) },
             try knowledge.map(of: project)
         ]))
@@ -76,8 +81,9 @@ struct SetupFlow: Sendable {
 
     private func enqueue(_ project: Project, prompt: String) throws {
         try store.write {
-            guard try store.openRun(of: project.id) == nil else { throw AssistantError("Setup is already running for \(project.name).") }
+            guard try !store.runs(of: project.id).contains(where: { $0.stage == .setup && $0.state.isOpen }) else { throw AssistantError("Setup is already running for \(project.name).") }
             let folders = try flow.workingFolders(project)
+            try store.close(dedupeKey: "setup:\(project.id)")
             try store.insert(Run(
                 id: newID(), projectID: project.id, engine: flow.engine(for: project), stage: .setup, attempt: 1, state: .queued,
                 priority: 0, spec: RunSpec(access: .readProject, conversation: .oneOff, workingFolder: folders[0],
@@ -91,13 +97,19 @@ struct SetupFlow: Sendable {
     func draft(of project: RowID) -> SetupDraft? { store.setting(Self.key(project)) }
 
     func finish(_ run: Run, _ outcome: RunOutcome) throws {
-        guard let id = run.projectID, let project = try store.project(id) else { return }
+        guard let id = run.projectID else { return }
         try store.write {
             var ended = run
             ended.endedAt = Date()
             switch outcome {
+            case .answer: ended.state = .succeeded
+            case .failed(let failure): ended.state = .failed; ended.failure = failure
+            case .stopped: ended.state = .cancelled
+            }
+            try store.update(ended)
+            guard let project = try store.project(id) else { return }
+            switch outcome {
             case .answer(let text):
-                ended.state = .succeeded
                 let output = try JSON.decode(SetupOutput.self, from: text)
                 let isFinal = draft(of: id)?.answers.isEmpty == false || output.questions.isEmpty
                 try store.saveSetting(Self.key(id), SetupDraft(
@@ -109,14 +121,11 @@ struct SetupFlow: Sendable {
                     why: isFinal ? "Every later request in this project uses it." : "They cover what the code can't show.",
                     blocksWork: false, payload: "{}", dedupeKey: "setup:\(id)", createdAt: Date()))
             case .failed(let failure):
-                ended.state = .failed
-                ended.failure = failure
                 try store.open(AttentionItem(
                     id: newID(), projectID: id, kind: .stuck, need: "Setup of \(project.name) didn't finish.", why: Wording.runProblem(failure),
                     blocksWork: false, payload: "{}", dedupeKey: "setup:\(id)", createdAt: Date()))
-            case .stopped: ended.state = .cancelled
+            case .stopped: break
             }
-            try store.update(ended)
         }
     }
 
@@ -124,12 +133,13 @@ struct SetupFlow: Sendable {
     func save(_ guide: String, for project: Project, inRepository: Bool, commands: [String], words: [String]) throws {
         let text = guide.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
         if let secret = SecretFinder.find(in: text) { throw AssistantError("The guide looks like it holds \(secret). Take it out first.") }
-        var updated = project
+        // The screen's copy may be older than what's saved.
+        var updated = try store.project(project.id) ?? project
         if inRepository {
             guard let folder = try store.folders(of: project.id).first else { throw AssistantError("\(project.name) has no folder.") }
-            let current = try knowledge.guideFile(of: project)
-            let isInside = current.map { EvidenceChecker(folders: [folder.url]).resolve($0.path) != nil } ?? false
-            let file = isInside ? current ?? folder.url : folder.url.appendingPathComponent("AGENTS.md")
+            // The real file, because writing to a link would replace the link.
+            let current = try knowledge.guideFile(of: updated).flatMap { EvidenceChecker(folders: [folder.url]).resolve($0.path) }
+            let file = current ?? folder.url.appendingPathComponent("AGENTS.md")
             try Data(text.utf8).write(to: file, options: .atomic)
             updated.guidePath = file.path
             try? FileManager.default.removeItem(at: knowledge.localGuide(of: project.id))
@@ -147,11 +157,35 @@ struct SetupFlow: Sendable {
     }
 
     func addGuideLine(_ line: String, to project: Project) throws {
-        let file = try knowledge.guideFile(of: project) ?? knowledge.localGuide(of: project.id)
-        var text = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(project.name)\n"
-        if !text.contains("## Learned from requests") { text = text.trimmingCharacters(in: .newlines) + "\n\n## Learned from requests\n" }
-        text = text.trimmingCharacters(in: .newlines) + "\n- \(line.replacingOccurrences(of: "\n", with: " "))\n"
-        try Data(text.utf8).write(to: file, options: .atomic)
+        if let secret = SecretFinder.find(in: line) { throw AssistantError("That line looks like it holds \(secret), so it wasn't added.") }
+        let file = try knowledge.guideFile(of: project)?.resolvingSymlinksInPath()
+        let text: String
+        if let file {
+            // Never start afresh over a guide that's there but can't be read.
+            guard let found = try? String(contentsOf: file, encoding: .utf8) else {
+                throw AssistantError("\(file.lastPathComponent) couldn't be read, so the line wasn't added.")
+            }
+            text = found
+        } else { text = "# \(project.name)\n" }
+        let data = Data(Self.adding(line, to: text).utf8)
+        if let file { try data.write(to: file, options: .atomic) } else {
+            try AppPaths.writePrivate(data, to: knowledge.localGuide(of: project.id))
+        }
+    }
+
+    /// Puts a line at the end of its own section, wherever that is in the guide.
+    static func adding(_ line: String, to guide: String) -> String {
+        let heading = "## Learned from requests"
+        var lines = guide.components(separatedBy: "\n")
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+        if !lines.contains(heading) { lines += ["", heading, ""] }
+        let start = (lines.firstIndex(of: heading) ?? 0) + 1
+        var end = lines[start...].firstIndex { $0.hasPrefix("#") } ?? lines.count
+        while end > start + 1, lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty { end -= 1 }
+        let bullet = "- " + line.split(whereSeparator: \.isNewline).joined(separator: " ")
+        lines.insert(bullet, at: end)
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.joined(separator: "\n") + "\n"
     }
 
     static func starterSkills(for project: RowID) -> [ProjectSkill] {

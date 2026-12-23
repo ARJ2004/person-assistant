@@ -4,16 +4,22 @@ import Foundation
 struct StreamFollower: Sendable {
     let output: URL
     let errors: URL
-    let mark: ProcessMark?
     let timeout: Double
     let quietTimeout: Double
     let isRunning: @Sendable () -> Bool
     let exitCode: @Sendable () -> Int32?
     let wasStopped: @Sendable () -> Bool
+    /// Asks the process to stop.
+    let stop: @Sendable () -> Void
+    /// Ends the process at once, for a run that turns out to have more than it was given.
+    let kill: @Sendable () -> Void
 
-    /// `read` handles one line. It returns the outcome once the engine has said how the run ended.
-    func follow(stop: @escaping @Sendable () -> Void,
-                makeReader: @escaping @Sendable () -> any StreamReader) -> AsyncStream<RunEvent> {
+    /// How long a process may stay after it has given its result.
+    private static let goodbye = 10.0
+
+    /// `makeReader` gives something that handles one line at a time. It returns the outcome once the engine has
+    /// said how the run ended. The last event comes only after the process has ended, so its slot is free.
+    func follow(makeReader: @escaping @Sendable () -> any StreamReader) -> AsyncStream<RunEvent> {
         AsyncStream { continuation in
             let task = Task.detached(priority: .utility) {
                 var reader = makeReader()
@@ -24,53 +30,64 @@ struct StreamFollower: Sendable {
                 let began = clock.now
                 var lastSign = began
                 var result: RunOutcome?
-                var failure: RunFailure?
+                var hasTimedOut = false, isUnsafe = false, isLeaving = false
 
-                func drain() {
-                    guard let handle = try? FileHandle(forReadingFrom: output) else { return }
-                    defer { try? handle.close() }
-                    try? handle.seek(toOffset: offset)
-                    guard let data = try? handle.readToEnd(), !data.isEmpty else { return }
-                    offset += UInt64(data.count)
-                    pending.append(data)
-                    lastSign = clock.now
-                    while let end = pending.firstIndex(of: 0x0A) {
-                        let line = pending[pending.startIndex..<end]
-                        pending = Data(pending[pending.index(after: end)...])
-                        for event in reader.read(Data(line)) {
-                            if case .finished(let outcome) = event {
-                                result = outcome
-                                if case .failed(.unsafeTools) = outcome { failure = .unsafeTools([]); stop() }
-                            } else {
-                                continuation.yield(event)
-                            }
+                func handle(_ line: Data) {
+                    for event in reader.read(line) {
+                        guard case .finished(let outcome) = event else {
+                            continuation.yield(event)
+                            continue
+                        }
+                        // Nothing an unsafe run says afterwards can make it safe.
+                        if isUnsafe { continue }
+                        result = outcome
+                        if case .failed(.unsafeTools) = outcome {
+                            isUnsafe = true
+                            kill()
                         }
                     }
                 }
+                func drain() {
+                    guard let file = try? FileHandle(forReadingFrom: output) else { return }
+                    defer { try? file.close() }
+                    try? file.seek(toOffset: offset)
+                    guard let data = try? file.readToEnd(), !data.isEmpty else { return }
+                    offset += UInt64(data.count)
+                    pending.append(data)
+                    lastSign = clock.now
+                    var start = pending.startIndex
+                    while let end = pending[start...].firstIndex(of: 0x0A) {
+                        handle(Data(pending[start..<end]))
+                        start = pending.index(after: end)
+                    }
+                    pending = Data(pending[start...])
+                }
 
-                while true {
-                    let alive = isRunning()
+                while !Task.isCancelled {
+                    // Asked before the last read, so nothing it wrote is missed.
+                    let isAlive = isRunning()
                     drain()
-                    if !alive { drain(); break }
-                    if case .failed(.unsafeTools)? = result { break }
+                    guard isAlive else { break }
                     let now = clock.now
-                    if failure == nil, began.duration(to: now) > .seconds(timeout)
+                    if result == nil, !hasTimedOut, began.duration(to: now) > .seconds(timeout)
                         || lastSign.duration(to: now) > .seconds(quietTimeout) {
-                        failure = .timedOut
+                        hasTimedOut = true
+                        stop()
+                    }
+                    if result != nil, !isLeaving, lastSign.duration(to: now) > .seconds(Self.goodbye) {
+                        isLeaving = true
                         stop()
                     }
                     try? await Task.sleep(for: .milliseconds(result == nil ? 80 : 20))
                 }
-                if !pending.isEmpty {
-                    for case .finished(let outcome) in reader.read(pending) { result = outcome }
-                }
+                if !pending.isEmpty { handle(pending) }
 
                 let outcome: RunOutcome
                 if let result, case .answer = result {
                     outcome = result
                 } else if wasStopped() {
                     outcome = .stopped
-                } else if failure == .timedOut {
+                } else if hasTimedOut && !isUnsafe {
                     outcome = .failed(.timedOut)
                 } else if let result {
                     outcome = result
@@ -85,6 +102,17 @@ struct StreamFollower: Sendable {
         }
     }
 }
+
+extension StreamFollower {
+    /// True when the saved output already holds one of these, so a run that ended while nobody watched has a result.
+    static func hasLine(with marks: [String], in folder: URL) -> Bool {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("stream.jsonl"), options: .mappedIfSafe) else { return false }
+        return marks.contains { data.range(of: Data($0.utf8)) != nil }
+    }
+}
+
+/// The file in a run's folder that says which process belongs to it.
+let processNote = "process"
 
 /// Reads one engine's stream, a line at a time.
 protocol StreamReader: Sendable {

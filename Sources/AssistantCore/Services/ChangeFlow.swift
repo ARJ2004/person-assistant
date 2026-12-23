@@ -8,15 +8,6 @@ public struct CommandRequest: Codable, Sendable, Hashable {
     public var folder: String
 }
 
-/// Another open request that touches the same files, or an earlier "no" that reads like this one (CHG-5).
-public struct Clash: Sendable, Hashable, Identifiable {
-    public var requestID: RowID
-    public var title: String
-    public var files: [String]
-    public var wasDeclined: Bool
-    public var id: RowID { requestID }
-}
-
 /// Makes an approved change on its own branch, in its own working copy. The AI only edits files there. Every
 /// command is run by the app, and only the ones the user approved.
 struct ChangeFlow: Sendable {
@@ -25,6 +16,7 @@ struct ChangeFlow: Sendable {
     let flow: RequestFlow
     let center: RunCenter
     let live: LiveBoard
+    let checks = CheckRunner()
 
     // MARK: Starting
 
@@ -38,8 +30,10 @@ struct ChangeFlow: Sendable {
                                  + "Set this project to Claude to make the change here.")
         }
         guard let report = try store.reports(of: id).last,
-              let option = try store.decisions(of: id).last(where: { $0.kind == .approve })?.option,
-              report.body.options.indices.contains(option) else { throw AssistantError("Approve an option first.") }
+              let approval = try store.decisions(of: id).last(where: { $0.kind == .approve }), approval.reportID == report.id,
+              let option = approval.option, report.body.options.indices.contains(option) else {
+            throw AssistantError("Approve an option first.")
+        }
         let folder = try await repository(for: report, project)
         let changeID = newID()
         let branch = "assistant/\(Self.slug(request.title))-\(changeID.prefix(4))"
@@ -47,11 +41,13 @@ struct ChangeFlow: Sendable {
         let head = try await Git.run(["rev-parse", "HEAD"], in: folder)
         guard head.succeeded else { throw AssistantError("\(folder.lastPathComponent) has no commits yet, so there's nothing to branch from.") }
         let base = head.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        let made = try await Git.run(["worktree", "add", "-b", branch, worktree.path, base], in: folder, timeout: 180)
-        guard made.succeeded else { throw AssistantError("Git couldn't make a working copy. \(made.errors.suffix(300))") }
-
         let change = CodeChange(id: changeID, requestID: id, folder: folder.path, branch: branch, worktree: worktree.path,
                                 baseCommit: base, state: .editing, checks: [], createdAt: Date(), updatedAt: Date())
+        let made = try await Git.run(["worktree", "add", "-b", branch, worktree.path, base], in: folder, timeout: 180)
+        guard made.succeeded else {
+            await removeWorktree(change, deletingBranch: true)
+            throw AssistantError("Git couldn't make a working copy. \(made.errors.suffix(300))")
+        }
         do {
             try store.write {
                 try store.save(change)
@@ -61,7 +57,7 @@ struct ChangeFlow: Sendable {
                                  rules: Prompts.changeRules, schema: Schemas.change, access: .editCopy, folder: worktree.path)
             }
         } catch {
-            await Self.removeWorktree(change)
+            await removeWorktree(change, deletingBranch: true)
             throw error
         }
         await center.kick()
@@ -91,299 +87,253 @@ struct ChangeFlow: Sendable {
 
     // MARK: Results
 
-    func finish(_ run: Run, _ outcome: RunOutcome) async throws {
-        guard let id = run.requestID, let change = try store.changes(of: id).last, change.state == .editing else {
-            return try flow.finish(run, outcome)
-        }
-        guard case .answer(let text) = outcome else { return try flow.finish(run, outcome) }
+    func finish(_ run: Run, _ outcome: RunOutcome) throws {
+        guard case .answer(let text) = outcome, let id = run.requestID, let change = try store.changes(of: id).last,
+              change.state == .editing, change.worktree == run.spec.workingFolder else { return try flow.finish(run, outcome) }
         let output = try JSON.decode(ChangeOutput.self, from: text)
-        let waiting = try store.write { () -> Bool in
+        try store.write {
             var ended = run
             ended.state = .succeeded; ended.result = text; ended.endedAt = Date()
             try store.update(ended)
-            guard let request = try store.request(id), request.state == .changing else { return true }
             var updated = change
             updated.summary = output
             try store.save(updated)
-            let undecided = try output.commandsNeeded.filter { try store.isAllowed($0.command, in: change.id) == nil }
-            for command in undecided {
-                let payload = CommandRequest(changeID: change.id, command: command.command, why: command.why, folder: change.worktree)
-                try flow.open(.permission, request, run: run, need: "Run this command in the separate copy: \(command.command)",
-                              why: command.why, payload: try JSON.encode(payload),
-                              key: "command:\(change.id):\(sha256(Data(command.command.utf8)))")
-            }
-            return !undecided.isEmpty
+            guard let request = try store.request(id), request.state == .changing else { return }
+            try askAboutCommands(updated, request, run: run)
         }
-        if !waiting { await runCommands(change.id) }
+        try runChecksIfReady(change.id)
+    }
+
+    /// One item for each command nobody has decided on yet.
+    private func askAboutCommands(_ change: CodeChange, _ request: Request, run: Run?) throws {
+        for command in change.summary?.commandsNeeded ?? [] where try store.isAllowed(command.command, in: change.id) == nil {
+            let payload = CommandRequest(changeID: change.id, command: command.command, why: command.why, folder: change.worktree)
+            try flow.open(.permission, request, run: run, need: "Run this command in the separate copy: \(command.command)",
+                          why: command.why, payload: try JSON.encode(payload),
+                          key: "command:\(change.id):\(sha256(Data(command.command.utf8)))")
+        }
     }
 
     /// Records the answer for one exact command, then goes on once every command has one.
-    func decide(_ item: RowID, allow: Bool) async throws {
-        guard let open = try store.item(item), open.kind == .permission else { throw AssistantError("That was already decided.") }
-        let asked = try JSON.decode(CommandRequest.self, from: open.payload)
-        try store.write {
+    func decide(_ item: RowID, allow: Bool) throws {
+        let id = try store.write { () -> RowID in
+            guard let open = try store.item(item), open.kind == .permission else { throw AssistantError("That was already decided.") }
+            let asked = try JSON.decode(CommandRequest.self, from: open.payload)
             try store.allow(asked.command, allow, in: asked.changeID)
             try store.close(item)
+            return asked.changeID
         }
-        guard let change = try store.change(asked.changeID), change.state == .editing else { return }
-        let commands = change.summary?.commandsNeeded ?? []
-        if try commands.allSatisfy({ try store.isAllowed($0.command, in: change.id) != nil }) { await runCommands(change.id) }
+        try runChecksIfReady(id)
     }
 
-    /// Runs the approved commands, then the project's own checks. Tells the AI once when something failed.
-    private func runCommands(_ id: RowID) async {
-        do {
-            guard var change = try store.change(id), let request = try store.request(change.requestID),
-                  request.state == .changing, let project = try request.projectID.flatMap({ try store.project($0) }) else { return }
-            let commands = try (change.summary?.commandsNeeded ?? []).filter { try store.isAllowed($0.command, in: id) == true }.map(\.command)
-            let refused = try (change.summary?.commandsNeeded ?? []).filter { try store.isAllowed($0.command, in: id) == false }.map(\.command)
+    /// Goes on with what a clean quit left waiting.
+    func resumeAtLaunch() {
+        for change in (try? store.changes(in: .editing)) ?? [] { try? runChecksIfReady(change.id) }
+    }
+
+    /// Starts the commands and checks once every command has an answer. The move from editing to checking is
+    /// saved in the same step as the test for it, so two answers at once can't start them twice.
+    private func runChecksIfReady(_ id: RowID) throws {
+        let isReady = try store.write { () -> Bool in
+            guard checks.takesWork, var change = try store.change(id), change.state == .editing, let summary = change.summary,
+                  try store.request(change.requestID)?.state == .changing, try store.openRun(of: change.requestID) == nil,
+                  try summary.commandsNeeded.allSatisfy({ try store.isAllowed($0.command, in: id) != nil }) else { return false }
             change.state = .checking
             change.checks = []
             try store.save(change)
-            live.begin(id)
-            defer { live.end(id) }
-            for command in commands + project.checkCommands where !change.checks.contains(where: { $0.command == command }) {
-                live.activity("Running \(command)", of: id)
-                let result = try await Self.shell(command, in: change.worktree)
-                change.checks.append(result)
-                try store.save(change)
-                guard try store.request(request.id)?.state == .changing else { return }
+            return true
+        }
+        if isReady, !checks.start(id, { await runCommands(id) }) { try? leaveChecking(id) }
+    }
+
+    private func leaveChecking(_ id: RowID) throws {
+        try store.write {
+            guard var change = try store.change(id), change.state == .checking else { return }
+            change.state = .editing
+            try store.save(change)
+        }
+    }
+
+    /// Runs the approved commands, saves the change, then runs the project's own checks. Tells the AI once when
+    /// something failed.
+    private func runCommands(_ id: RowID) async {
+        live.begin(id)
+        defer { live.end(id) }
+        do {
+            guard var change = try store.change(id), let request = try store.request(change.requestID),
+                  request.state == .changing, let project = try request.projectID.flatMap({ try store.project($0) }) else {
+                return try leaveChecking(id)
             }
+            let asked = (change.summary?.commandsNeeded ?? []).map(\.command)
+            let refused = try asked.filter { try store.isAllowed($0, in: id) == false }
+            for command in try asked.filter({ try store.isAllowed($0, in: id) == true }) { try await run(command, for: &change) }
+            // Saved before the checks, so files that a test run leaves behind don't end up in the change.
+            try await commit(change, mustHoldSomething: refused.isEmpty && change.checks.allSatisfy(\.passed))
+            for command in project.checkCommands { try await run(command, for: &change) }
+            try await tidy(change)
+
             let failed = change.checks.filter { !$0.passed }
-            let fixes = try store.runs(of: request.id).filter { $0.stage == .change && $0.state == .succeeded }.count
-            if fixes < 2, !failed.isEmpty || !refused.isEmpty {
-                var note = failed.map { "`\($0.command)` failed with code \($0.exitCode):\n\n\(Prompts.marked("output", String($0.output.suffix(6000))))" }
-                note += refused.map { "The developer did not allow `\($0)`. Finish without it." }
-                return try await again(change, request, project, note: "The app ran the project's checks.\n\n" + note.joined(separator: "\n\n")
-                                       + "\n\nFix what your change caused. If a failure was there before, say so in notes and leave it.")
+            if !failed.isEmpty || !refused.isEmpty, try triesSinceAsked(request.id) < 2 {
+                let note = failed.map { "`\($0.command)` failed with code \($0.exitCode):\n\n\(Prompts.marked("output", String($0.output.suffix(6000))))" }
+                    + refused.map { "The developer did not allow `\($0)`. Finish without it." }
+                try queueAgain(change, request, project, note: "The app ran the project's checks.\n\n" + note.joined(separator: "\n\n")
+                               + "\n\nFix what your change caused. If a failure was there before, say so in notes and leave it.")
+                return await center.kick()
             }
-            try await commit(change)
+            guard await commitCount(change) != 0 else { throw AssistantError("The run finished without changing any file.") }
             try store.write {
+                try flow.move(request.id, to: .changeReady)
                 change.state = .ready
                 try store.save(change)
-                try flow.move(request.id, to: .changeReady)
                 try flow.open(.change, request, run: nil, need: "The change is ready on its own branch.",
                               why: change.checks.isEmpty ? "No checks are set up for this project, so nothing was tested."
                                   : failed.isEmpty ? "All \(change.checks.count) checks passed."
                                   : "\(failed.count) of \(change.checks.count) checks failed.")
             }
         } catch {
-            if let change = try? store.change(id), let request = try? store.request(change.requestID), request.state == .changing {
-                try? store.write { try flow.stick(request, error.localizedDescription, failure: nil) }
+            try? leaveChecking(id)
+            // Stopped by the user or by a quit. Whoever stopped it has said what happens next.
+            if Task.isCancelled || error is CancellationError { return }
+            try? store.write {
+                guard let change = try store.change(id), let request = try store.request(change.requestID),
+                      request.state == .changing else { return }
+                try flow.stick(request, error.localizedDescription, failure: nil)
             }
         }
     }
 
-    /// A login shell, because projects need the user's own node, python and so on. Keys in the app's
-    /// environment never reach it.
-    private static func shell(_ command: String, in folder: String) async throws -> CheckResult {
-        let result = try await Command.run("/bin/zsh", ["-lc", command + " 2>&1"], folder: URL(fileURLWithPath: folder), timeout: 1800)
-        return CheckResult(command: command, exitCode: result.exitCode,
-                           output: String((result.output + result.errors).suffix(60_000)), seconds: result.seconds)
+    private func run(_ command: String, for change: inout CodeChange) async throws {
+        if change.checks.contains(where: { $0.command == command }) { return }
+        try Task.checkCancellation()
+        live.activity("Running \(command)", of: change.id)
+        // A login shell, because projects need the user's own node, python and so on. Keys in the app's environment
+        // never reach it. The command is passed exactly as it was approved.
+        let result = try await Command.run("/bin/zsh", ["-lc", command], folder: URL(fileURLWithPath: change.worktree),
+                                           timeout: 1800, joinsErrors: true)
+        try Task.checkCancellation()
+        change.checks.append(CheckResult(command: command, exitCode: result.exitCode, output: String(result.output.suffix(60_000)),
+                                         seconds: result.seconds))
+        try store.save(change)
     }
 
-    private func again(_ change: CodeChange, _ request: Request, _ project: Project, note: String) async throws {
+    /// How many times the AI has finished since the user last asked for something.
+    private func triesSinceAsked(_ id: RowID) throws -> Int {
+        let asked = try store.timeline(of: id).last { $0.kind == RequestState.changing.rawValue }?.createdAt ?? .distantPast
+        return try store.runs(of: id).filter { $0.stage == .change && $0.state == .succeeded && $0.queuedAt >= asked }.count
+    }
+
+    private func queueAgain(_ change: CodeChange, _ request: Request, _ project: Project, note: String) throws {
         try store.write {
             var editing = change
             editing.state = .editing
             try store.save(editing)
-            guard let session = try store.session(of: request.id, purpose: "change"),
-                  let first = try store.runs(of: request.id).first(where: { $0.stage == .change && $0.spec.workingFolder == change.worktree }) else {
-                throw AssistantError("The conversation for this change is gone.")
-            }
-            let whole = (first.spec.rebuildPrompt ?? first.spec.prompt) + "\n\n# Already done in this working copy\n"
-                + (change.summary?.summary ?? "") + "\n\n# What's needed now\n" + note
-            try flow.enqueue(.change, for: request, project, conversation: .resume(session.externalID),
-                             prompt: "# What's needed now\n\(note)\n\nThen return the complete result again.", rebuild: whole,
+            let session = try store.session(of: request.id, purpose: "change")
+            let first = try store.runs(of: request.id).first { $0.stage == .change && $0.spec.workingFolder == change.worktree }
+            let task = first.map { $0.spec.rebuildPrompt ?? $0.spec.prompt }
+            let whole = Prompts.join([
+                task, Prompts.section("Already done in this working copy", change.summary?.summary ?? ""),
+                Prompts.section("What's needed now", note)])
+            let isSame = session?.workingFolder == change.worktree
+            try flow.enqueue(.change, for: request, project, conversation: isSame ? session.map { .resume($0.externalID) } : nil,
+                             prompt: isSame ? "# What's needed now\n\(note)\n\nThen return the complete result again." : whole, rebuild: whole,
                              rules: Prompts.changeRules, schema: Schemas.change, access: .editCopy, folder: change.worktree, priority: 2)
         }
-        await center.kick()
     }
 
     // MARK: What the user decides
 
+    func latest(_ id: RowID) throws -> (CodeChange, Request, Project) {
+        guard let request = try store.request(id), let project = try request.projectID.flatMap({ try store.project($0) }),
+              let change = try store.changes(of: id).last, change.state != .dropped, change.state != .merged else {
+            throw AssistantError("This request has no change to work on.")
+        }
+        return (change, request, project)
+    }
+
     func askForFix(_ id: RowID, note: String) async throws {
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty else { throw AssistantError("Say what should be different.") }
-        guard let request = try store.request(id), let project = try request.projectID.flatMap({ try store.project($0) }),
-              let change = try store.changes(of: id).last else { throw AssistantError("There's no change to fix.") }
         try store.write {
+            let (change, request, project) = try latest(id)
             try flow.move(id, to: .changing, note: note)
             try store.closeItems(of: id, as: "resolved")
+            try queueAgain(change, request, project, note: note)
         }
-        try await again(change, request, project, note: note)
+        await center.kick()
     }
 
+    /// Goes on from the step that stopped: the checks when the AI was done, or else the editing.
     func retry(_ id: RowID) async throws {
-        guard let request = try store.request(id), let project = try request.projectID.flatMap({ try store.project($0) }),
-              let change = try store.changes(of: id).last else { throw AssistantError("There's no change to continue.") }
+        let (found, _, _) = try latest(id)
+        await checks.stop(found.id)
+        let hasWork = await holdsWork(found)
         try store.write {
+            let (current, request, project) = try latest(id)
+            var change = current
+            guard try store.openRun(of: id) == nil else { throw AssistantError("The last step is still stopping. Try again in a moment.") }
             try flow.move(id, to: .changing, note: "try again")
             try store.closeItems(of: id, as: "resolved")
+            let isDone = change.summary != nil && (try store.runs(of: id).last { $0.stage == .change })?.state == .succeeded
+            guard hasWork, isDone else {
+                return try queueAgain(change, request, project, note: "Carry on from where you stopped and finish the approved change.")
+            }
+            change.state = .editing
+            try store.save(change)
+            try askAboutCommands(change, request, run: nil)
         }
-        try await again(change, request, project, note: "Carry on from where you stopped and finish the approved change.")
+        try runChecksIfReady(found.id)
+        await center.kick()
     }
 
     /// Throws the branch and its working copy away. The approval stays.
     func drop(_ id: RowID) async throws {
-        guard var change = try store.changes(of: id).last, let request = try store.request(id) else { return }
-        if let run = try store.openRun(of: id) { await center.stop(run.id) }
-        await Self.removeWorktree(change, deletingBranch: true)
+        let (found, _, _) = try latest(id)
+        await stopWork(on: id)
+        await removeWorktree(found, deletingBranch: true)
         try store.write {
+            let (current, request, _) = try latest(id)
+            var change = current
             change.state = .dropped
             try store.save(change)
             try store.closeItems(of: id, as: "resolved")
-            if request.state == .stuck { try flow.move(id, to: .changing) }
-            try flow.move(id, to: .approved, note: "change dropped")
+            if request.state == .stuck, request.resumeState == .changing { try flow.move(id, to: .changing) }
+            if try store.request(id).map({ $0.state == .changing || $0.state == .changeReady }) == true {
+                try flow.move(id, to: .approved, note: "change dropped")
+            }
         }
     }
 
     func markMerged(_ id: RowID) async throws {
-        guard var change = try store.changes(of: id).last else { return }
-        await Self.removeWorktree(change)
-        change.state = .merged
-        try store.save(change)
-        try flow.markDone(id)
-    }
-
-    // MARK: The branch
-
-    private func commit(_ change: CodeChange) async throws {
-        let folder = URL(fileURLWithPath: change.worktree, isDirectory: true)
-        _ = try await Git.run(["add", "-A"], in: folder)
-        let status = try await Git.run(["status", "--porcelain"], in: folder)
-        guard !status.output.isEmpty else {
-            let ahead = try await Git.run(["rev-list", "--count", "\(change.baseCommit)..HEAD"], in: folder)
-            if ahead.output.trimmingCharacters(in: .whitespacesAndNewlines) != "0" { return }
-            throw AssistantError("The run finished without changing any file.")
+        let merged = try store.write { () -> CodeChange in
+            var change = try latest(id).0
+            guard change.state == .ready || change.state == .pushed else { throw AssistantError("The change isn't ready yet.") }
+            change.state = .merged
+            try store.save(change)
+            try flow.markDone(id)
+            return change
         }
-        let title = change.summary?.pullRequestTitle ?? "Change from Person Assistant"
-        let made = try await Git.run(["commit", "-m", title, "-m", change.summary?.summary ?? ""], in: folder)
-        guard made.succeeded else { throw AssistantError("Git couldn't save the change. \((made.errors + made.output).suffix(300))") }
+        await removeWorktree(merged, deletingBranch: false)
     }
 
-    func diff(_ change: CodeChange) async throws -> [FileDiff] {
-        let folder = URL(fileURLWithPath: change.worktree, isDirectory: true)
-        let result = try await Git.run(["diff", "--no-color", "--no-ext-diff", "--find-renames", change.baseCommit], in: folder)
-        guard result.succeeded else { throw AssistantError("The changes couldn't be read. \(result.errors.suffix(300))") }
-        return FileDiff.parse(result.output)
+    func isChecking(_ id: RowID) -> Bool { ((try? store.changes(of: id)) ?? []).contains { checks.isRunning($0.id) } }
+    func stopChecks(of id: RowID) async { for change in (try? store.changes(of: id)) ?? [] { await checks.stop(change.id) } }
+
+    /// Stops the run and the checks of a request, and waits until neither can touch the working copy.
+    func stopWork(on id: RowID) async {
+        if let run = (try? store.openRun(of: id)) ?? nil { await center.stopAndWait(run.id) }
+        await stopChecks(of: id)
     }
 
-    /// Pushes the branch and opens a pull request with the user's own GitHub sign-in. Never merges.
-    func openPullRequest(_ id: RowID) async throws -> URL {
-        guard var change = try store.changes(of: id).last, change.state == .ready || change.state == .pushed else {
-            throw AssistantError("The change isn't ready yet.")
+    /// Takes the working copies of a closed request away. A branch that holds work stays in the repository.
+    func clearAway(_ id: RowID, dropping: Bool) async {
+        await stopWork(on: id)
+        for var change in (try? store.changes(of: id)) ?? [] where change.state != .dropped && change.state != .merged {
+            let commits = await commitCount(change)
+            await removeWorktree(change, deletingBranch: commits == 0)
+            guard dropping else { continue }
+            change.state = .dropped
+            try? store.save(change)
         }
-        let folder = URL(fileURLWithPath: change.worktree, isDirectory: true)
-        let remote = try await Git.run(["remote", "get-url", "origin"], in: folder)
-        guard remote.succeeded else { throw AssistantError("This repository has no remote named origin, so there's nowhere to push the branch.") }
-        let pushed = try await Git.run(["push", "--set-upstream", "origin", change.branch], in: folder, timeout: 300)
-        guard pushed.succeeded else { throw AssistantError("Git couldn't push the branch. \(pushed.errors.suffix(400))") }
-        change.state = .pushed
-        try store.save(change)
-
-        var link: String?
-        if let gh = await ShellPath.find("gh") {
-            let made = try await Command.run(
-                gh.path, ["pr", "create", "--head", change.branch, "--title", change.summary?.pullRequestTitle ?? change.branch,
-                          "--body", change.summary?.pullRequestBody ?? ""],
-                folder: folder, environment: RunEnvironment.base(program: gh), timeout: 120)
-            link = (made.output + made.errors).split(whereSeparator: \.isWhitespace).map(String.init).first { $0.hasPrefix("https://") }
-        }
-        link = link ?? Self.compareLink(remote: remote.output.trimmingCharacters(in: .whitespacesAndNewlines), branch: change.branch)
-        guard let link, let url = URL(string: link) else {
-            throw AssistantError("The branch \(change.branch) is pushed. Open the pull request on your Git host.")
-        }
-        change.pullRequestURL = link
-        try store.save(change)
-        return url
-    }
-
-    /// The page where the user can open the pull request by hand, without the gh program.
-    static func compareLink(remote: String, branch: String) -> String? {
-        var path = remote.hasSuffix(".git") ? String(remote.dropLast(4)) : remote
-        if path.hasPrefix("git@"), let colon = path.firstIndex(of: ":") {
-            path = "https://" + path[path.index(path.startIndex, offsetBy: 4)..<colon] + "/" + path[path.index(after: colon)...]
-        }
-        guard var parts = URLComponents(string: path), parts.scheme == "https", let host = parts.host else { return nil }
-        parts.user = nil; parts.password = nil
-        parts.path += host.contains("gitlab") ? "/-/merge_requests/new" : "/compare/\(branch)"
-        if host.contains("gitlab") { parts.queryItems = [URLQueryItem(name: "merge_request[source_branch]", value: branch)] }
-        return parts.string
-    }
-
-    static func removeWorktree(_ change: CodeChange, deletingBranch: Bool = false) async {
-        let folder = URL(fileURLWithPath: change.folder, isDirectory: true)
-        _ = try? await Git.run(["worktree", "remove", "--force", change.worktree], in: folder)
-        if deletingBranch { _ = try? await Git.run(["branch", "-D", change.branch], in: folder) }
-    }
-
-    // MARK: Clashes
-
-    func clashes(of id: RowID) throws -> [Clash] {
-        guard let request = try store.request(id), let project = request.projectID else { return [] }
-        let files = try touchedFiles(by: id)
-        let open = try store.requests(in: project, states: [.reportReady, .approved, .changing, .changeReady]).filter { $0.id != id }
-        var result = try open.compactMap { other -> Clash? in
-            let shared = files.intersection(try touchedFiles(by: other.id))
-            return shared.isEmpty ? nil : Clash(requestID: other.id, title: other.title, files: shared.sorted(), wasDeclined: false)
-        }
-        result += try store.similar(to: request.title, project: project, excluding: id).prefix(3)
-            .filter { $0.state == .declined }.map { Clash(requestID: $0.id, title: $0.title, files: [], wasDeclined: true) }
-        return result
-    }
-    private func touchedFiles(by id: RowID) throws -> Set<String> {
-        guard let report = try store.reports(of: id).last else { return [] }
-        let claims = Dictionary(report.body.claims.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        // Only files the report says would change, not everything it read.
-        return Set(report.body.changes.flatMap(\.claims).compactMap { claims[$0] }.flatMap(\.evidence).map(\.file))
-    }
-}
-
-public struct FileDiff: Sendable, Hashable, Identifiable {
-    public struct Line: Sendable, Hashable, Identifiable {
-        public enum Kind: Sendable { case added, removed, same, heading }
-        public var id: Int
-        public var kind: Kind
-        public var text: String
-        public var number: Int?
-    }
-    public var path: String
-    public var added: Int
-    public var removed: Int
-    public var lines: [Line]
-    public var id: String { path }
-
-    static func parse(_ text: String) -> [FileDiff] {
-        var files: [FileDiff] = [], number = 0, old = 0, isInHunk = false
-        for line in text.components(separatedBy: "\n") {
-            if line.hasPrefix("diff --git ") {
-                let path = line.components(separatedBy: " b/").last ?? line
-                files.append(FileDiff(path: path, added: 0, removed: 0, lines: []))
-                isInHunk = false
-                continue
-            }
-            guard let index = files.indices.last else { continue }
-            func add(_ kind: Line.Kind, _ text: String, _ number: Int?) {
-                files[index].lines.append(Line(id: files[index].lines.count, kind: kind, text: text, number: number))
-            }
-            if line.hasPrefix("@@"), let match = line.firstMatch(of: /@@ -(\d+)(?:,\d+)? \+(\d+)/) {
-                old = Int(match.1) ?? 0; number = Int(match.2) ?? 0
-                isInHunk = true
-                add(.heading, line, nil)
-            } else if !isInHunk {
-                if line.hasPrefix("Binary files") { add(.heading, "Binary file", nil) }
-            } else if line.hasPrefix("+") {
-                files[index].added += 1
-                add(.added, String(line.dropFirst()), number); number += 1
-            } else if line.hasPrefix("-") {
-                files[index].removed += 1
-                add(.removed, String(line.dropFirst()), old); old += 1
-            } else if line.hasPrefix(" ") {
-                add(.same, String(line.dropFirst()), number); number += 1; old += 1
-            }
-        }
-        return files
     }
 }
 
