@@ -84,7 +84,17 @@ if !arguments.contains("--no-session-persistence") {
     let line = (try? JSONSerialization.data(withJSONObject: ["prompt": prompt])).map { String(decoding: $0, as: UTF8.self) } ?? ""
     try? (old + line + "\n").write(to: transcript, atomically: true, encoding: .utf8)
 }
-// Each prompt is also kept in one log, so tests can read what was sent.
+func isUsed(_ index: Int) -> Bool { FileManager.default.fileExists(atPath: scriptURL.path + ".used-\(index)") }
+/// "Carry on" says nothing by itself, so what was asked earlier in the conversation counts too, newest first.
+let match = ([prompt] + earlier.reversed()).lazy.compactMap { text in
+    script.steps.enumerated().first { (text.contains($0.element.when) || $0.element.when.isEmpty) && !($0.element.once == true && isUsed($0.offset)) }
+}.first
+if let match, match.element.once == true { FileManager.default.createFile(atPath: scriptURL.path + ".used-\(match.offset)", contents: nil) }
+let step = match?.element
+
+if step?.act == "stubborn" { for number in [SIGINT, SIGTERM] { signal(number, SIG_IGN) } }
+// Each prompt is also kept in one log, so tests can read what was sent. It's written once the step is chosen, so a test
+// that has seen it can stop this run at once.
 if let log = environment["FAKE_LOG"] {
     let entry = (try? JSONSerialization.data(withJSONObject: [
         "prompt": prompt, "arguments": arguments, "session": session, "folder": FileManager.default.currentDirectoryPath,
@@ -96,13 +106,6 @@ if let log = environment["FAKE_LOG"] {
     close(file)
 }
 
-func isUsed(_ index: Int) -> Bool { FileManager.default.fileExists(atPath: scriptURL.path + ".used-\(index)") }
-/// "Carry on" says nothing by itself, so what was asked earlier in the conversation counts too, newest first.
-let match = ([prompt] + earlier.reversed()).lazy.compactMap { text in
-    script.steps.enumerated().first { (text.contains($0.element.when) || $0.element.when.isEmpty) && !($0.element.once == true && isUsed($0.offset)) }
-}.first
-if let match, match.element.once == true { FileManager.default.createFile(atPath: scriptURL.path + ".used-\(match.offset)", contents: nil) }
-let step = match?.element
 
 let isUnsafe = step?.act?.hasPrefix("badTools") == true
 if step?.act != "noTools" {
@@ -113,7 +116,6 @@ emit(["type": "a_new_kind_of_event", "value": 1])
 if !tools.isEmpty {
     emit(["type": "assistant", "message": ["content": [["type": "tool_use", "name": "Grep", "input": ["pattern": "order_total"]]]]])
 }
-if step?.act == "stubborn" { for number in [SIGINT, SIGTERM] { signal(number, SIG_IGN) } }
 Thread.sleep(forTimeInterval: step?.delay ?? 0.01)
 if let file = step?.waitFor { while !FileManager.default.fileExists(atPath: file) { usleep(10_000) } }
 for (name, content) in step?.edits ?? [:] {
