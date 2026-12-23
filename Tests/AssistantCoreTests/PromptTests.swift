@@ -5,7 +5,7 @@ import XCTest
 final class PromptTests: AppTestCase {
     /// The prompt with everything between random markers taken out.
     private func outside(_ prompt: String) -> String {
-        prompt.replacing(/<(client-words|meeting|transcript|output) id="[0-9a-f]{8}">[\s\S]*?<\/\1 id="[0-9a-f]{8}">/, with: "")
+        prompt.replacing(/<(client-words|meeting|transcript|output) id="([0-9a-f]{8})">[\s\S]*?<\/\1 id="\2">/, with: "")
     }
 
     func testTheClientsWordsStayBetweenMarkers() async throws {

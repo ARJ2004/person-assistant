@@ -5,9 +5,9 @@ final class StateTests: XCTestCase {
     /// Written out by hand from the diagram in the architecture, so a change in the code has to be meant.
     private let allowed: [RequestState: Set<RequestState>] = [
         .draft: [.preparing, .cancelled],
-        .preparing: [.draft, .preparing, .needsAnswers, .investigating, .stuck, .cancelled],
+        .preparing: [.needsAnswers, .investigating, .stuck, .cancelled],
         .needsAnswers: [.preparing, .investigating, .cancelled],
-        .investigating: [.preparing, .needsAnswers, .reportReady, .stuck, .cancelled],
+        .investigating: [.needsAnswers, .reportReady, .stuck, .cancelled],
         .reportReady: [.investigating, .approved, .declined, .cancelled],
         .approved: [.reportReady, .changing, .done, .cancelled],
         .changing: [.approved, .changeReady, .stuck, .cancelled],

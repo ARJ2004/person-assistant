@@ -112,6 +112,7 @@ struct RequestFlow: Sendable {
     func start(_ id: RowID) throws {
         try store.write {
             let (request, project) = try load(id)
+            guard request.state == .draft else { throw AssistantError("This request has already started.") }
             guard !(try store.sources(of: id).isEmpty) else { throw AssistantError("Paste a message or add a file first.") }
             _ = try workingFolders(project)
             try move(id, to: .preparing)

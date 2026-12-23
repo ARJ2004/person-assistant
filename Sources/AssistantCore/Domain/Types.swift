@@ -77,8 +77,7 @@ public enum RequestState: String, Codable, Sendable, CaseIterable, Identifiable 
              (.approved, .done), (.approved, .reportReady), (.approved, .changing),
              (.changing, .changeReady), (.changing, .approved),
              (.changeReady, .changing), (.changeReady, .done), (.changeReady, .approved),
-             (.stuck, .preparing), (.stuck, .investigating), (.stuck, .changing),
-             (.preparing, .draft), (.preparing, .preparing), (.investigating, .preparing):
+             (.stuck, .preparing), (.stuck, .investigating), (.stuck, .changing):
             return true
         default:
             return false

@@ -34,7 +34,16 @@ jobs:
         run: |
           # Without this, the exit code is tail's and a failed test looks green.
           set -o pipefail
-          swift test --skip-build --parallel 2>&1 | tail -150
+          swift test --skip-build --parallel --xunit-output results.xml 2>&1 | tail -150
+      - name: How long the tests took
+        if: always()
+        run: |
+          python3 -I - <<'PYTHON'
+          import xml.etree.ElementTree as xml
+          cases = [(float(c.get("time", 0)), c.get("classname").split(".")[-1], c.get("name")) for c in xml.parse("results.xml").iter("testcase")]
+          print(f"{len(cases)} tests. The slowest:")
+          for seconds, group, name in sorted(cases, reverse=True)[:20]: print(f"{seconds:6.1f}  {group} {name}")
+          PYTHON
   claude-flags:
     name: Flags of the real Claude Code
     runs-on: macos-15

@@ -292,7 +292,7 @@ final class PipelineTests: AppTestCase {
         try app.assistant.setProject(project.id, of: homeless)
         try await app.assistant.start(homeless)
         let twice = await problem { try await app.assistant.start(homeless) }
-        XCTAssertTrue(twice.contains("can't be done now") || twice.contains("preparing"), twice)
+        XCTAssertEqual(twice, "This request has already started.")
     }
 
     func testADraftSavedLateDoesntTouchTheStartedRequest() async throws {
