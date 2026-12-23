@@ -13,14 +13,12 @@ final class SchedulerTests: AppTestCase {
         let project = try await app.addProject()
         var ids: [RowID] = []
         for number in 0..<7 { ids.append(try await app.start("Request \(number)", in: project)) }
-        try await app.wait("three runs") { app.sent.count == 3 }
-        XCTAssertEqual(try app.store.runs(states: [.running]).count, 3)
+        try await app.wait("three runs") { try app.sent.count == 3 && app.store.runs(states: [.running]).count == 3 }
         XCTAssertEqual(try app.store.runs(states: [.queued]).count, 4)
         XCTAssertEqual(Set(app.sent.compactMap { sent in ids.firstIndex { id in sent.prompt.contains("Request \(ids.firstIndex(of: id) ?? 9)") } }), [0, 1, 2], "The oldest first")
         // A higher limit counts at once.
         try await setLimit(5)
-        try await app.wait("five runs") { app.sent.count == 5 }
-        XCTAssertEqual(try app.store.runs(states: [.running]).count, 5)
+        try await app.wait("five runs") { try app.sent.count == 5 && app.store.runs(states: [.running]).count == 5 }
 
         let most = Peak(), store = app.store
         store.database.observe { most.note((try? store.runs(states: [.starting, .running, .stopping]).count) ?? 0) }

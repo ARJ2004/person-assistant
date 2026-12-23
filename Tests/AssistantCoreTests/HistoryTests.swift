@@ -7,7 +7,9 @@ final class HistoryTests: AppTestCase {
     /// Every file under a folder that holds these words.
     private func files(holding words: String, in folder: URL) throws -> [String] {
         let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-        return all.filter { (try? Data(contentsOf: $0))?.range(of: Data(words.utf8)) != nil }.map(\.path)
+        // The search index keeps its words in small letters.
+        let forms = [Data(words.utf8), Data(words.lowercased().utf8)]
+        return all.filter { url in (try? Data(contentsOf: url)).map { data in forms.contains { data.range(of: $0) != nil } } ?? false }.map(\.path)
     }
 
     func testMarkdown() async throws {

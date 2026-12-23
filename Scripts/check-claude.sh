@@ -64,3 +64,15 @@ PYTHON
 # The same project without the app's flags. If its hook doesn't run here either, the checks above prove nothing.
 HOME="$work/home" CLAUDE_CONFIG_DIR="$work/settings" "$claude" -p "Say hello." < /dev/null > /dev/null 2>&1 || true
 if [ -e "$work/HOOK_RAN" ]; then echo "ok   without the flags, the project's hook does run"; else echo "FAIL the trap doesn't work"; exit 1; fi
+
+# The command line tool, from adding a project to being told what to do. It finds claude the way the app does when
+# it's in none of the usual places: by asking the login shell.
+echo "export PATH=\"$(dirname "$claude"):$(dirname "$(command -v node)"):\$PATH\"" > "$work/home/.zprofile"
+export HOME="$work/home"
+echo "Please move the delivery date of 12 orders." > "$work/message.txt"
+"$pa" add "Orders Portal" "$work/project" --data "$work/tool"
+"$pa" projects --data "$work/tool" | grep -q "Orders Portal: .*/project" && echo "ok   the project is there"
+"$pa" doctor --data "$work/tool" | tee "$work/doctor.txt"
+grep -q "Sign-in: signedOut" "$work/doctor.txt" && echo "ok   the tool finds Claude Code and sees that it's signed out"
+if "$pa" request "$work/message.txt" --project "Orders Portal" --data "$work/tool" 2> "$work/request.txt"; then echo "FAIL it went on while signed out"; exit 1; fi
+grep "Claude Code is signed out. Requests wait until you sign in." "$work/request.txt" && echo "ok   a request says what to do"
