@@ -1,0 +1,65 @@
+import Foundation
+
+/// One stretch of speech as text.
+public struct SpokenSegment: Codable, Sendable, Equatable {
+    /// Seconds from the start of the recording.
+    public var start: TimeInterval
+    public var end: TimeInterval
+    public var text: String
+    public var track: RecordingTrack
+    /// "You", "Caller", "Caller 1" and so on. The user can rename them.
+    public var speaker: String
+
+    public init(start: TimeInterval, end: TimeInterval, text: String, track: RecordingTrack, speaker: String) {
+        self.start = start
+        self.end = end
+        self.text = text
+        self.track = track
+        self.speaker = speaker
+    }
+}
+
+public struct SpeechProgress: Sendable, Equatable {
+    public enum Stage: Sendable, Equatable {
+        /// The first time a model is used, macOS fits it to this Mac. That can take a few minutes.
+        case preparingModel
+        case transcribing
+        case separatingSpeakers
+    }
+
+    public let stage: Stage
+    /// From 0 to 1 over the whole job.
+    public let fraction: Double
+}
+
+/// What the engine says about a stretch of speech, before anything is thrown out.
+struct RawSegment: Equatable, Sendable {
+    var start: TimeInterval
+    var end: TimeInterval
+    var text: String
+    /// How sure the model is that nobody spoke, from 0 to 1.
+    var noSpeech: Float
+    /// Average log probability of the words. Closer to zero is surer.
+    var confidence: Float
+    /// High for text that repeats itself.
+    var compression: Float
+    /// Loudness of the audio it came from, in decibels below full scale.
+    var loudness: Float
+}
+
+/// Turns one stretch of at most 30 seconds of 16 kHz audio into text.
+protocol SpeechEngine: Sendable {
+    func transcribe(_ samples: [Float], languages: [String]) async throws -> [RawSegment]
+    func unload() async
+}
+
+/// Finds who speaks when. Kept behind a protocol so another speaker model can take its place.
+protocol SpeakerSeparator: Sendable {
+    func turns(in samples: [Float]) async throws -> [SpeakerTurn]
+}
+
+struct SpeakerTurn: Equatable, Sendable {
+    let start: TimeInterval
+    let end: TimeInterval
+    let speaker: Int
+}

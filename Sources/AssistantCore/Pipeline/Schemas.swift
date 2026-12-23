@@ -1,0 +1,140 @@
+import Foundation
+
+/// The form each step's answer must take. Kept shallow, with no "format" keyword because it isn't enforced.
+enum Schemas {
+    static func text(_ schema: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys]) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func object(_ properties: [String: Any], optional: Set<String> = []) -> [String: Any] {
+        ["type": "object", "properties": properties, "additionalProperties": false,
+         "required": properties.keys.filter { !optional.contains($0) }.sorted()]
+    }
+    private static func list(_ items: [String: Any], min: Int? = nil, max: Int? = nil) -> [String: Any] {
+        var result: [String: Any] = ["type": "array", "items": items]
+        result["minItems"] = min
+        result["maxItems"] = max
+        return result
+    }
+    private static func string(_ description: String? = nil) -> [String: Any] {
+        description.map { ["type": "string", "description": $0] } ?? ["type": "string"]
+    }
+    private static func choice(_ values: [String]) -> [String: Any] { ["type": "string", "enum": values] }
+
+    private static func questions(max: Int) -> [String: Any] {
+        list(object([
+            "text": string("One question, in plain words"),
+            "depends": string("What changes with the answer"),
+            "choices": list(string(), min: 2, max: 4),
+            "suggestion": string("One of the choices, copied exactly")
+        ]), max: max)
+    }
+
+    private static var evidence: [String: Any] {
+        list(object([
+            "file": string("Path from the project folder"),
+            "line": ["type": "integer"],
+            "quote": string("One to three lines copied exactly from the file")
+        ]))
+    }
+
+    static var sort: String {
+        text(object(["type": choice(RequestType.allCases.map(\.rawValue)),
+                     "title": string("At most 80 characters, no full stop"), "reason": string()]))
+    }
+
+    static func gather(questionsLeft: Int) -> String {
+        text(object([
+            "places": list(object([
+                "kind": choice(["file", "table", "screen", "api"]), "name": string(), "file": string(),
+                "line": ["type": "integer"], "why": string("What it does for this request, in a few words")
+            ], optional: ["file", "line"])),
+            "similar": list(object(["request_id": string(), "why": string()])),
+            "guesses": list(string()),
+            "questions": questions(max: questionsLeft)
+        ]))
+    }
+
+    static var brief: String {
+        text(object([
+            "goal": string(),
+            "background": list(object(["text": string(), "status": choice(["known", "guess"])])),
+            "limits": list(string()),
+            "finished_when": list(string())
+        ]))
+    }
+
+    private static var report: [String: Any] {
+        object([
+            "one_line": string("The request in one sentence"),
+            "claims": list(object([
+                "id": string("c1, c2 and so on"), "text": string(),
+                "status": choice(["found", "guess", "not_found"]), "evidence": evidence
+            ])),
+            "today": list(string("A claim id")),
+            "changes": list(object([
+                "area": choice(["screen", "api", "table", "report", "email", "approval", "other"]),
+                "text": string(), "claims": list(string("A claim id"))
+            ])),
+            "options": list(object([
+                "title": string(), "steps": list(string()), "risk": choice(["low", "medium", "high"]),
+                "risk_why": string()
+            ]), min: 1),
+            "test": list(string()),
+            "undo": list(string()),
+            "open_questions": list(string()),
+            "reply": object(["english": string(), "hinglish": string("Hindi in Latin letters, mixed with English")]),
+            "data_change": object([
+                "count_query": string(), "depends": list(string("A claim id")), "script": string(),
+                "expected_rows": string(), "undo_script": string()
+            ])
+        ], optional: ["data_change"])
+    }
+
+    static func investigate(questionsLeft: Int, mayAnswer: Bool) -> String {
+        var outcomes = ["report"]
+        if questionsLeft > 0 { outcomes.append("questions") }
+        if mayAnswer { outcomes.append("answer") }
+        return text(object([
+            "outcome": choice(outcomes),
+            "questions": questions(max: questionsLeft),
+            "report": report,
+            "answer": string("Only when outcome is answer"),
+            "guide_line": string("Only after a correction: one line for the project guide")
+        ], optional: ["questions", "report", "answer", "guide_line"]))
+    }
+
+    static var check: String {
+        text(object(["verdicts": list(object([
+            "claim_id": string(), "verdict": choice(["confirmed", "not_confirmed"]),
+            "note": string("One sentence"), "evidence": evidence
+        ]))]))
+    }
+
+    static var findRequests: String {
+        text(object(["requests": list(object([
+            "title": string("At most 80 characters"), "summary": string(),
+            "quote": string("The words that ask for it, copied exactly from one line"),
+            "line": ["type": "integer", "description": "The number at the start of that line"]
+        ]))]))
+    }
+
+    static var change: String {
+        text(object([
+            "summary": string("What changed, in two or three sentences"),
+            "notes": list(string("Anything the reviewer should look at")),
+            "commands_needed": list(object(["command": string(), "why": string()])),
+            "pull_request_title": string(), "pull_request_body": string()
+        ]))
+    }
+
+    static var setup: String {
+        text(object([
+            "guide": string("The whole guide in Markdown, under 60 lines"),
+            "questions": questions(max: 6),
+            "check_commands": list(object(["command": string(), "why": string()])),
+            "words": list(string("A name or word a client would use for this project"))
+        ]))
+    }
+}

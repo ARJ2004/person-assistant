@@ -1,0 +1,295 @@
+import Foundation
+
+/// Made-up projects and requests, for looking at the app without real data and for its screen tests.
+/// Used only with a data folder of its own, never with the user's.
+public enum DemoData {
+    public struct Ids: Sendable {
+        public var portal = newID(), hr = newID()
+        public var questions = newID(), stuck = newID(), brief = newID(), report = newID(), change = newID()
+        public var working = newID(), preparing = newID()
+        public var chat = newID(), meeting = newID()
+    }
+
+    @discardableResult
+    public static func fill(_ assistant: Assistant) throws -> Ids {
+        let ids = Ids(), store = assistant.store, now = Date()
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        func at(_ sql: String, _ date: Date, _ id: RowID) throws { try store.database.run(sql, [DBValue(date), .text(id)]) }
+
+        let code = assistant.paths.root.appendingPathComponent("sample-code", isDirectory: true)
+        try writeSampleCode(to: code)
+        try store.write {
+            var settings = AppSettings()
+            settings.finishedFirstStart = true
+            settings.meetingOffer = .off
+            try store.saveSetting("app", settings)
+            try store.save(Project(id: ids.portal, name: "Orders Portal", words: "orders, purchase order, delivery, supplier",
+                                   checkCommands: ["npm ci", "npm run test"]))
+            try store.save(Project(id: ids.hr, name: "HR App", words: "leave, payslip, attendance, shift", replyLanguage: .hinglish))
+            try store.setFolders([code.appendingPathComponent("orders-portal-web").path, code.appendingPathComponent("orders-portal-api").path],
+                                 of: ids.portal)
+            try store.setFolders([code.appendingPathComponent("hr-app").path], of: ids.hr)
+            for skill in SetupFlow.starterSkills(for: ids.portal) { try store.save(skill) }
+
+            func request(_ id: RowID, _ project: RowID, _ title: String, _ type: RequestType, _ state: RequestState, _ sender: String,
+                         _ words: String, minutes: Double, channel: String = "WhatsApp", resume: RequestState? = nil) throws {
+                try store.insert(Request(id: id, projectID: project, title: title, type: type, state: .draft, sender: sender, channel: channel,
+                                         receivedAt: ago(minutes + 8), createdAt: ago(minutes), updatedAt: ago(minutes)))
+                try store.insert(Source(id: newID(), kind: .text, text: words, sha256: sha256(Data(words.utf8)), detail: "Pasted text",
+                                        createdAt: ago(minutes)), for: id)
+                try store.setState(state, resume: resume, of: id)
+                try at("UPDATE request SET updated_at = ? WHERE id = ?", ago(minutes), id)
+                try store.log("draft", for: id)
+                try store.index(id)
+            }
+            func item(_ kind: AttentionKind, _ request: RowID, _ need: String, _ why: String, minutes: Double) throws -> RowID {
+                let id = newID()
+                try store.open(AttentionItem(id: id, requestID: request, projectID: try store.request(request)?.projectID, kind: kind, need: need,
+                                             why: why, blocksWork: kind.blocksWork, payload: "{}", dedupeKey: "\(kind.rawValue):\(request)",
+                                             createdAt: ago(minutes)))
+                return id
+            }
+
+            // Waiting on answers.
+            try request(ids.questions, ids.portal, "Change the delivery date on 12 orders", .dataChange, .needsAnswers, "Client, purchasing team",
+                        deliveryWords, minutes: 80, resume: .preparing)
+            try store.insert(Source(id: newID(), kind: .table, originalName: "orders-to-change.xlsx", sha256: "0", detail: "12 rows, 4 columns",
+                                    createdAt: ago(80)), for: ids.questions)
+            var asked = try store.request(ids.questions)
+            asked?.context = GatherOutput(places: [
+                Place(kind: "file", name: "order.service.ts", file: "src/orders/order.service.ts", line: 6, why: "Changes the date and sends the email"),
+                Place(kind: "file", name: "due-date.ts", file: "src/invoices/due-date.ts", line: 3, why: "Works out the invoice due date"),
+                Place(kind: "file", name: "nightly-due-dates.ts", file: "src/jobs/nightly-due-dates.ts", line: 4, why: "Works it out again every night")
+            ], similar: [], guesses: ["The year is 2027"], questions: [])
+            if let asked { try store.updateDetails(asked) }
+            try at("UPDATE request SET updated_at = ? WHERE id = ?", ago(80), ids.questions)
+            let ask = try item(.question, ids.questions,
+                               "Three questions, starting with: should orders that already have an invoice change too?",
+                               "Invoice due dates are worked out from the delivery date. The brief waits for your answers.", minutes: 80)
+            for (index, draft) in questionDrafts.enumerated() {
+                try store.insert(Question(id: newID(), itemID: ask, requestID: ids.questions, number: index + 1, text: draft.text,
+                                          depends: draft.depends, choices: draft.choices, suggestion: draft.suggestion))
+            }
+
+            // Stuck, and a brief to check.
+            try request(ids.stuck, ids.hr, "Attendance import fails for night shifts", .bug, .stuck, "Client, HR team",
+                        "Night shift walon ka attendance import nahi ho raha since Monday. File same hai.", minutes: 48, resume: .preparing)
+            _ = try item(.stuck, ids.stuck, "The folder hr-app-jobs has moved or been renamed. Choose it again in the settings of HR App.",
+                         "What was found so far is saved.", minutes: 48)
+            try request(ids.brief, ids.hr, "Show the leave balance on the payslip", .newFeature, .preparing, "Client, HR lead",
+                        "Can the payslip also show how many leaves are left? People ask us every month.", minutes: 14, channel: "Email")
+            try store.addBrief(BriefBody(
+                goal: "Find out how to show each person's remaining leave on the monthly payslip, and what that would affect.",
+                background: [.init(text: "The payslip is a PDF made from templates/payslip.html.", status: .known),
+                             .init(text: "The balance should include leave carried over from last year.", status: .guess),
+                             .init(text: "It should be the balance at the end of the payslip's month.", status: .guess)],
+                limits: ["Read files and search only. Change nothing.", "Don't change how leave is counted."],
+                finishedWhen: ["The six parts of a report, with a file and line for each claim", "Where the balance is worked out today"]),
+                byUser: false, accepted: false, to: ids.brief)
+            _ = try item(.brief, ids.brief, "Check the brief before the investigation starts.",
+                         "It has 2 guesses. A wrong guess would send the investigation the wrong way.", minutes: 14)
+
+            // A report to review, and an approved change on its branch.
+            for (id, state, minutes) in [(ids.report, RequestState.reportReady, 185.0), (ids.change, .changeReady, 260.0)] {
+                try request(id, ids.portal, id == ids.report ? "Move 9 orders to 15 January" : "Add scripts for the new delivery dates",
+                            .dataChange, state, "Client, purchasing team", deliveryWords, minutes: minutes)
+                try store.addBrief(BriefBody(goal: "Find out how to move the delivery date to 15 January 2027 on the 9 orders without an invoice.",
+                                             background: [.init(text: "Orders Portal keeps one delivery date for each order.", status: .known)],
+                                             limits: ["Leave the 3 invoiced orders out of every script."], finishedWhen: ["A count query"]),
+                                   byUser: false, accepted: true, to: id)
+                let body = try JSON.decode(ReportBody.self, from: reportJSON)
+                let report = Report(id: newID(), requestID: id, briefID: try store.briefs(of: id)[0].id, version: 1, body: body,
+                                    sha256: sha256(Data(try JSON.encode(body).utf8)), createdAt: ago(minutes))
+                let unsure: Set<String> = ["c5", "c9"]
+                try store.insert(report, claims: body.claims.map { draft in
+                    Claim(id: newID(), reportID: report.id, key: draft.id, text: draft.text, status: draft.status,
+                          verdict: unsure.contains(draft.id) ? .notConfirmed : .confirmed,
+                          note: unsure.contains(draft.id) ? "The rule is there, but nothing was found that calls it. It may be switched off."
+                              : "Read again and it holds.",
+                          evidence: draft.evidence.map { Evidence(file: $0.file, line: $0.line, quote: $0.quote, fromCheck: false, matches: true) })
+                })
+                try store.markChecked(report.id)
+                if id == ids.report {
+                    _ = try item(.report, id, "The report is ready. 9 of the 12 orders can move with one small script.",
+                                 "2 statements are not confirmed.", minutes: minutes)
+                } else {
+                    try store.insert(Decision(id: newID(), requestID: id, reportID: report.id, kind: .approve, option: 0, note: "",
+                                              createdAt: ago(200)), shown: report.sha256)
+                    try store.save(CodeChange(
+                        id: newID(), requestID: id, folder: code.appendingPathComponent("orders-portal-api").path,
+                        branch: "assistant/delivery-date-9-orders", worktree: code.appendingPathComponent("orders-portal-api").path,
+                        baseCommit: "", state: .ready,
+                        summary: ChangeOutput(
+                            summary: "Adds count, change and undo scripts for the 9 orders, and a test that runs them on made-up rows.",
+                            notes: ["Get the purchasing manager's approval for the 5 orders that move by 10 days."], commandsNeeded: [],
+                            pullRequestTitle: "Add scripts to move the delivery date on 9 orders",
+                            pullRequestBody: "Moves 9 orders with no invoice to 15 January 2027. Saves the old dates first."),
+                        checks: [CheckResult(command: "npm ci", exitCode: 0, output: "added 412 packages", seconds: 21),
+                                 CheckResult(command: "npm run test", exitCode: 0, output: "Tests: 217 passed, 217 total", seconds: 38)],
+                        createdAt: ago(150), updatedAt: ago(100)))
+                    _ = try item(.change, id, "The change is ready on its own branch.", "All 2 checks passed.", minutes: 100)
+                }
+            }
+
+            // Working, waiting for a slot because the demo has no engine.
+            try request(ids.working, ids.portal, "Add a tax column to the order export", .newFeature, .investigating, "Client, finance team",
+                        "Order export mein GST column bhi chahiye.", minutes: 11)
+            try request(ids.preparing, ids.hr, "Let managers edit shift notes", .newFeature, .preparing, "Client, HR lead",
+                        "Managers should be able to edit the note on a shift.", minutes: 2)
+
+            // Finished ones.
+            for (title, project, type, state, days) in [
+                ("Rename \"Vendor\" to \"Supplier\" on the order screen", ids.portal, RequestType.newFeature, RequestState.done, 1.0),
+                ("Remove the approval step for half-day leave", ids.hr, .newFeature, .declined, 1.3),
+                ("Correct the joining date of two employees", ids.hr, .dataChange, .done, 6),
+                ("Why do cancelled orders still show a balance?", ids.portal, .question, .done, 13),
+                ("Let suppliers upload a delivery note", ids.portal, .newFeature, .cancelled, 20),
+                ("Move delivery dates for one supplier", ids.portal, .dataChange, .done, 27)] {
+                try request(newID(), project, title, type, state, "Client", title + ". Please check.", minutes: days * 1440)
+            }
+
+            // A chat.
+            try store.save(ChatThread(id: ids.chat, projectID: ids.portal, title: "Where is the invoice due date worked out?",
+                                      createdAt: ago(30), updatedAt: ago(28)))
+            for (author, text, minutes) in [
+                (ChatMessage.Author.user, "Where is the invoice due date worked out, and does anything else change it?", 30.0),
+                (.assistant, """
+                It's the delivery date plus the payment terms, in `src/invoices/due-date.ts:3`.
+
+                One other thing changes it: a nightly job works it out again for every unpaid invoice, in `src/jobs/nightly-due-dates.ts:4`. So \
+                moving an invoiced order also moves its due date that night.
+
+                - **On the screen:** changing an order also emails the supplier.
+                - **With a script:** no email goes out, but the job still runs.
+                """, 29),
+                (.user, "Can the job skip some invoices?", 28.5),
+                (.assistant, "Not today. It takes every unpaid invoice, with no setting to leave one out. You'd need a flag on the invoice and one extra condition in the job's query.", 28)] {
+                try store.insert(ChatMessage(id: newID(), chatID: ids.chat, author: author, text: text, createdAt: ago(minutes)))
+            }
+
+            // A meeting with requests to sort.
+            try store.save(Meeting(id: ids.meeting, title: "Weekly call", appName: "Google Meet", state: .sorted, projectIDs: [ids.portal, ids.hr],
+                                   audioFolder: "meetings/demo", duration: 2040, startedAt: ago(150), endedAt: ago(116)))
+            for (start, speaker, project, text) in [
+                (372.0, "Client, purchasing team", ids.portal, "Woh jo 12 orders hain na, unki delivery date 15 January kar dena, supplier ne dispatch aage kar diya hai."),
+                (384, "You", ids.portal, "Theek hai, list bhej dijiye, check karke batate hain."),
+                (880, "Client, purchasing team", ids.portal, "Order ke print pe supplier ka phone number bhi aana chahiye, warehouse wale baar baar poochte hain."),
+                (1265, "Client, HR lead", ids.hr, "HR App mein half-day leave ka report alag se mil sakta hai kya, har month?"),
+                (1668, "Speaker 3", ids.portal, "Dashboard thoda slow lagta hai, kabhi dekh lena.")] {
+                try store.save(Segment(id: newID(), meetingID: ids.meeting, start: start, end: start + 9, speaker: speaker, text: text,
+                                       projectID: project, confirmed: false))
+            }
+            for (start, speaker, project, title, quote) in [
+                (372.0, "Client, purchasing team", ids.portal, "Change the delivery date on 12 orders", "unki delivery date 15 January kar dena"),
+                (880, "Client, purchasing team", ids.portal, "Show the supplier's phone number on the printed order", "Order ke print pe supplier ka phone number bhi aana chahiye"),
+                (1265, "Client, HR lead", ids.hr, "A separate report for half-day leave", "half-day leave ka report alag se mil sakta hai kya, har month?"),
+                (1668, "Speaker 3", ids.portal, "Find out why the dashboard is slow", "Dashboard thoda slow lagta hai, kabhi dekh lena.")] {
+                try store.save(HeardRequest(id: newID(), meetingID: ids.meeting, projectID: project, title: title,
+                                            summary: "\(title), as asked in the call.", quote: quote, speaker: speaker, start: start, state: .open))
+            }
+            try store.open(AttentionItem(id: newID(), meetingID: ids.meeting, projectID: ids.portal, kind: .heardRequests,
+                                         need: "4 requests were heard in Weekly call.", why: "Keep the real ones. Each becomes a request of its own.",
+                                         blocksWork: false, payload: "{}", dedupeKey: "heard:\(ids.meeting)", createdAt: ago(116)))
+        }
+        return ids
+    }
+
+    private static let deliveryWords = """
+    Hi, the supplier has moved the dispatch. Please change the delivery date to 15 January for the 12 orders in the attached sheet. \
+    Some were for 5 Jan and some for 8 Jan. Kindly do it today, the warehouse is asking.
+    """
+
+    private static let questionDrafts = [
+        QuestionDraft(text: "Three of the 12 orders already have an invoice. Should their delivery date change too?",
+                      depends: "How many orders change, and whether finance is involved. A due date is the delivery date plus the payment terms.",
+                      choices: ["Leave the 3 invoiced orders, change the other 9", "Change all 12 and keep the invoice due dates",
+                                "Change all 12 and issue the 3 invoices again"],
+                      suggestion: "Leave the 3 invoiced orders, change the other 9"),
+        QuestionDraft(text: "Is 15 January the day the goods arrive, or the day the supplier sends them?",
+                      depends: "Which column changes: delivery_date or dispatch_date.",
+                      choices: ["The day they arrive at the warehouse", "The day the supplier sends them"],
+                      suggestion: "The day they arrive at the warehouse"),
+        QuestionDraft(text: "Should the supplier get the usual email about the new date?",
+                      depends: "Whether this is done with a script or through the order screen.",
+                      choices: ["No email, the supplier asked for this", "Yes, send the usual emails"],
+                      suggestion: "No email, the supplier asked for this")
+    ]
+
+    private static func writeSampleCode(to root: URL) throws {
+        let files = [
+            "orders-portal-api/src/orders/order.service.ts": """
+            import { emailSupplier } from '../notifications/delivery-changed';
+
+            export class OrderService {
+              // Saves the new date and tells the supplier.
+              async setDeliveryDate(id: number, date: Date) {
+                await this.orders.update(id, { delivery_date: date });
+                await emailSupplier(id, date);
+              }
+            }
+            """,
+            "orders-portal-api/src/invoices/due-date.ts": """
+            // The due date is the delivery date plus the payment terms.
+            export function dueDate(order: Order): Date {
+              return addDays(order.delivery_date, order.payment_terms);
+            }
+            """,
+            "orders-portal-api/src/jobs/nightly-due-dates.ts": """
+            // Runs every night at 02:00.
+            export async function nightlyDueDates() {
+              const invoices = await db.query("SELECT * FROM invoices WHERE paid_at IS NULL");
+              for (const invoice of invoices) await setDueDate(invoice.id, dueDate(invoice.order));
+            }
+            """,
+            "orders-portal-api/src/approvals/rules.ts": """
+            // Moving a date by more than 7 days needs a purchasing manager.
+            export const needsApproval = (days: number) => Math.abs(days) > 7;
+            """,
+            "orders-portal-api/db/schema.sql": """
+            CREATE TABLE orders (
+              id serial PRIMARY KEY,
+              order_no text NOT NULL,
+              dispatch_date date,
+              delivery_date date,
+              invoice_id integer
+            );
+            """,
+            "orders-portal-web/src/pages/orders/DeliveryCalendar.tsx": """
+            export function DeliveryCalendar({ orders }: Props) {
+              return orders.map((order) => <Day key={order.id} date={order.delivery_date} />);
+            }
+            """,
+            "hr-app/README.md": "# HR App\n"
+        ]
+        for (path, text) in files { try AppPaths.writePrivate(Data((text + "\n").utf8), to: root.appendingPathComponent(path)) }
+    }
+
+    static let reportJSON = #"""
+    {"one_line":"Move the delivery date to 15 January 2027 on the 9 orders that have no invoice, out of the 12 in the sheet.",
+     "claims":[
+      {"id":"c1","text":"Each order has one delivery date. The dispatch date is a separate column.","status":"found","evidence":[{"file":"db/schema.sql","line":5,"quote":"delivery_date date,"}]},
+      {"id":"c2","text":"Changing the date on the order screen saves it and emails the supplier, once for each order.","status":"found","evidence":[{"file":"src/orders/order.service.ts","line":7,"quote":"await emailSupplier(id, date);"}]},
+      {"id":"c3","text":"An invoice due date is the delivery date plus the payment terms.","status":"found","evidence":[{"file":"src/invoices/due-date.ts","line":3,"quote":"return addDays(order.delivery_date, order.payment_terms);"}]},
+      {"id":"c4","text":"A nightly job works out the due date again for every unpaid invoice. So moving an invoiced order also moves its due date that night.","status":"found","evidence":[{"file":"src/jobs/nightly-due-dates.ts","line":4,"quote":"await setDueDate(invoice.id, dueDate(invoice.order));"}]},
+      {"id":"c5","text":"Moving a date by more than 7 days needs approval from a purchasing manager.","status":"found","evidence":[{"file":"src/approvals/rules.ts","line":2,"quote":"Math.abs(days) > 7"}]},
+      {"id":"c6","text":"The delivery calendar shows each order on its delivery date.","status":"found","evidence":[{"file":"src/pages/orders/DeliveryCalendar.tsx","line":2,"quote":"date={order.delivery_date}"}]},
+      {"id":"c7","text":"The supplier email is sent only from the order screen.","status":"found","evidence":[{"file":"src/orders/order.service.ts","line":1,"quote":"import { emailSupplier }"}]},
+      {"id":"c8","text":"No other system or export that reads the delivery date was found. Both project folders were searched.","status":"not_found","evidence":[]},
+      {"id":"c9","text":"5 of the 9 orders move by 10 days, which is over the 7-day rule.","status":"found","evidence":[{"file":"src/approvals/rules.ts","line":1,"quote":"more than 7 days"}]}],
+     "today":["c1","c2","c3","c4","c5"],
+     "changes":[
+      {"area":"screen","text":"The order page and the delivery calendar show 15 January.","claims":["c6"]},
+      {"area":"table","text":"9 rows in orders, one column.","claims":["c1"]},
+      {"area":"email","text":"None, because a script doesn't go through the order screen.","claims":["c7"]},
+      {"area":"approval","text":"5 of the 9 orders move by 10 days. A script goes past that rule, so ask the manager first.","claims":["c9"]}],
+     "options":[
+      {"title":"Change the 9 orders with no invoice","steps":["Run the count query and check that it says 9","A person runs the change script","Tell the client about the 3 invoiced orders"],"risk":"low","risk_why":"One column, old values saved first, easy to undo."},
+      {"title":"Change all 12 and keep the 3 due dates","steps":["Add a way for the nightly job to skip an invoice","Release that change","Run the script for all 12"],"risk":"medium","risk_why":"The nightly job moves the due dates unless the code ships first."},
+      {"title":"Change all 12 and issue 3 invoices again","steps":["Finance cancels and sends 3 invoices","Run the script for all 12"],"risk":"high","risk_why":"The supplier already has these invoices. Two versions could be paid."}],
+     "test":["Run the count query. It should say 9.","Run the change script on a test copy, if there is one.","Open OP-20418 and the delivery calendar. Both should show 15 January.","Check that OP-20431 has not changed."],
+     "undo":["Run the undo script. It puts the old dates back, and skips any order someone has changed since."],
+     "open_questions":["Does the purchasing manager have to approve the 5 orders that move by 10 days?","Who runs the script on the live database, and when?"],
+     "reply":{"english":"Hi, we can move the delivery date to 15 January for 9 of the 12 orders.\n\nThe other 3 (OP-20431, OP-20437 and OP-20440) already have invoices. Changing them would also move their payment due dates. Shall we leave those 3 as they are, or would you like finance to issue new invoices?","hinglish":"Hi, 12 mein se 9 orders ki delivery date hum 15 January kar sakte hain.\n\nBaaki 3 orders (OP-20431, OP-20437 aur OP-20440) ki invoice ban chuki hai. Unki date badalne se payment ki due date bhi badal jayegi. Kya un 3 ko waise hi rehne dein, ya finance se nayi invoice banwayein?"},
+     "data_change":{"count_query":"-- Read only. Expect 9.\nSELECT count(*) FROM orders\nWHERE order_no IN ('OP-20418', 'OP-20419', 'OP-20422', 'OP-20425', 'OP-20426',\n                   'OP-20429', 'OP-20433', 'OP-20435', 'OP-20439')\n  AND invoice_id IS NULL;","depends":["c1","c3","c4"],"script":"BEGIN;\n\n-- 1. Save the old values\nCREATE TABLE backup_delivery_20261224 AS\nSELECT id, order_no, delivery_date FROM orders\nWHERE order_no IN ('OP-20418', 'OP-20419', 'OP-20422', 'OP-20425', 'OP-20426',\n                   'OP-20429', 'OP-20433', 'OP-20435', 'OP-20439')\n  AND invoice_id IS NULL;\n\n-- 2. Change, and stop unless exactly 9 rows match\nDO $$\nDECLARE n int;\nBEGIN\n  UPDATE orders o SET delivery_date = DATE '2027-01-15'\n  FROM backup_delivery_20261224 b WHERE o.id = b.id;\n  GET DIAGNOSTICS n = ROW_COUNT;\n  IF n <> 9 THEN RAISE EXCEPTION 'Expected 9 rows, got %', n; END IF;\nEND $$;\n\nCOMMIT;","expected_rows":"9","undo_script":"BEGIN;\nUPDATE orders o SET delivery_date = b.delivery_date\nFROM backup_delivery_20261224 b\nWHERE o.id = b.id AND o.delivery_date = DATE '2027-01-15';\nCOMMIT;"}}
+    """#
+}
