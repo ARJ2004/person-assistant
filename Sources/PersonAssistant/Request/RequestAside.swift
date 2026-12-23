@@ -38,6 +38,7 @@ struct ClientWords: View {
     static func origin(of request: Request) -> String {
         let way: String? = switch request.channel {
         case "": nil
+        case "Email": "by email"
         case "In person": "in person"
         case "Meeting": "in a meeting"
         case "Call": "in a call"

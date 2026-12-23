@@ -176,7 +176,7 @@ private struct TranscriptRow: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 6) {
-            GrowingText(text: $text, label: "The corrected line", minHeight: 44, sendsOnReturn: true, focusesOnAppear: true, onSend: save)
+            GrowingText(text: $text, label: "The corrected line", minHeight: 44, sendsOnReturn: true, focusesOnAppear: true, onSend: save, onCancel: close)
             HStack(spacing: 6) {
                 Button("Save", action: save).buttonStyle(.small)
                 Button("Close", action: close).buttonStyle(.quiet).keyboardShortcut(.cancelAction)

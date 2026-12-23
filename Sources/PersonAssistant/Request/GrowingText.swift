@@ -15,13 +15,15 @@ struct GrowingText: View {
     /// Raise it to move the focus here.
     var focusRequest = 0
     var onSend: () -> Void = {}
+    /// What Escape does.
+    var onCancel: () -> Void = {}
 
     @State private var height: CGFloat = 0
     @State private var isFocused = false
 
     var body: some View {
         GrowingTextBox(text: $text, height: $height, isFocused: $isFocused, label: label, prompt: prompt, font: font,
-                       sendsOnReturn: sendsOnReturn, focusesOnAppear: focusesOnAppear, focusRequest: focusRequest, onSend: onSend)
+                       sendsOnReturn: sendsOnReturn, focusesOnAppear: focusesOnAppear, focusRequest: focusRequest, onSend: onSend, onCancel: onCancel)
             .frame(height: min(maxHeight, max(minHeight, height)))
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 6))
             .overlay {
@@ -38,6 +40,7 @@ private struct GrowingTextBox: NSViewRepresentable {
     let label: String, prompt: String, font: NSFont
     let sendsOnReturn: Bool, focusesOnAppear: Bool, focusRequest: Int
     let onSend: () -> Void
+    let onCancel: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -54,7 +57,6 @@ private struct GrowingTextBox: NSViewRepresentable {
         view.isContinuousSpellCheckingEnabled = true
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = false
-        view.autoresizingMask = [.width]
         view.textContainerInset = NSSize(width: 6, height: 9)
         view.textContainer?.widthTracksTextView = true
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
@@ -66,7 +68,7 @@ private struct GrowingTextBox: NSViewRepresentable {
         coordinator.view = view
         coordinator.lastFocusRequest = focusRequest
 
-        let scroll = NSScrollView()
+        let scroll = FittingScrollView()
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
@@ -111,6 +113,11 @@ private struct GrowingTextBox: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.cancelOperation(_:)) || selector == #selector(NSTextView.complete(_:)) {
+                // Otherwise Escape opens a list of words to complete.
+                parent.onCancel()
+                return true
+            }
             guard parent.sendsOnReturn, selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             let flags = NSApp.currentEvent?.modifierFlags ?? []
             if flags.contains(.shift) || flags.contains(.option) {
@@ -137,6 +144,17 @@ private struct GrowingTextBox: NSViewRepresentable {
                 self.parent.isFocused = isFocused
             }
         }
+    }
+}
+
+/// Keeps its text exactly as wide as itself, so lines wrap at the edge from the first moment.
+private final class FittingScrollView: NSScrollView {
+    override func tile() {
+        super.tile()
+        guard let view = documentView as? NSTextView else { return }
+        view.minSize = contentSize
+        let size = NSSize(width: contentSize.width, height: max(view.frame.height, contentSize.height))
+        if view.frame.size != size { view.setFrameSize(size) }
     }
 }
 

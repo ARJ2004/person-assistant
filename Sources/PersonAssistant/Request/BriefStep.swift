@@ -142,7 +142,7 @@ struct BriefAside: View {
                                "It uses your \(engine.subscriptionName) subscription, through \(engine.programName)"])
         }
         AsideSection(title: "What leaves this Mac") {
-            Text("This brief, \(details.files.isEmpty ? "" : details.files.count == 1 ? "the file below " : "the files below ")and the code it reads go to \(engine.subscriptionName).")
+            Text("This brief\(details.files.isEmpty ? "" : details.files.count == 1 ? ", the file below" : ", the files below") and the code it reads go to \(engine.subscriptionName).")
                 .font(.control).lineSpacing(2).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
         }
         if !details.files.isEmpty { RequestFiles(files: details.files) }

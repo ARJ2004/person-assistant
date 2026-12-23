@@ -46,14 +46,16 @@ struct RecordingPane: View {
     var isFloating = false
     var isNarrow = false
     private var recorder: RecorderModel { model.recorder }
+    /// The buttons go below the title when both don't fit in a row.
+    private var isStacked: Bool { isNarrow || isFloating }
 
     var body: some View {
         VStack(spacing: 0) {
             top.padding(.horizontal, isNarrow ? 10 : 16).padding(.vertical, isNarrow ? 9 : 12)
             Rule()
             VStack(alignment: .leading, spacing: 7) {
-                LevelRow(title: isNarrow ? "You" : "Your microphone", track: .microphone)
-                LevelRow(title: isNarrow ? "Call" : "Sound of the call", track: .call)
+                LevelRow(title: isNarrow ? "You" : "Your microphone", track: .microphone, width: isNarrow ? 66 : 84)
+                LevelRow(title: isNarrow ? "Call" : "Sound of the call", track: .call, width: isNarrow ? 66 : 84)
                 if !isNarrow || recorder.status.elapsed < 60 {
                     Text("Have you told the others that you are recording?").font(.controlStrong).foregroundStyle(Theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -86,9 +88,10 @@ struct RecordingPane: View {
                         .font(.small).monospacedDigit().foregroundStyle(Theme.second).lineLimit(1).truncationMode(.middle)
                 }.accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
-                if !isNarrow { buttons }
+                if !isStacked { buttons }
+                if isFloating { SymbolButton("Hide this window. The recording goes on", symbol: "chevron.up") { recorder.hidePanel() } }
             }
-            if isNarrow { HStack(spacing: 6) { buttons } }
+            if isStacked { HStack(spacing: 6) { buttons } }
         }
     }
 
@@ -102,7 +105,6 @@ struct RecordingPane: View {
         Button { Task { await recorder.stop() } } label: { Label("Stop", systemImage: "stop.fill") }
             .buttonStyle(AppButtonStyle(kind: isNarrow ? .normal : .main, isSmall: true)).disabled(recorder.isStopping)
             .help("Stop recording and save it")
-        if isFloating { SymbolButton("Hide this window. The recording goes on", symbol: "chevron.up") { recorder.hidePanel() } }
     }
 
     private var ended: some View {
@@ -142,15 +144,15 @@ private struct AdviceRow: View {
 
 private struct LevelRow: View {
     @Environment(AppModel.self) private var model
-    let title: String, track: RecordingTrack
+    let title: String, track: RecordingTrack, width: CGFloat
 
     var body: some View {
         let status = track == .microphone ? model.recorder.status.microphone : model.recorder.status.call
         HStack(spacing: 8) {
-            Text(title).font(.control).foregroundStyle(Theme.ink).lineLimit(1)
+            Text(title).font(.control).foregroundStyle(Theme.ink).fixedSize()
             Spacer(minLength: 4)
             if let word = word(status) { Text(word).font(.smallStrong).foregroundStyle(Theme.second).fixedSize() }
-            LevelBars(levels: model.recorder.levels[track] ?? [])
+            LevelBars(levels: model.recorder.levels[track] ?? []).frame(width: width, height: 18)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title): \(word(status) ?? "sound is coming in")")
@@ -174,10 +176,10 @@ struct LevelBars: View {
             let padded = Array(repeating: Float(0), count: max(0, count - levels.count)) + levels.suffix(count)
             for (index, level) in padded.enumerated() {
                 let height = max(2, CGFloat(level) * size.height)
-                let bar = CGRect(x: CGFloat(index) * step, y: (size.height - height) / 2, width: 3, height: height)
+                let bar = CGRect(x: CGFloat(index) * step, y: (size.height - height) / 2, width: min(3, step * 0.6), height: height)
                 context.fill(Path(roundedRect: bar, cornerRadius: 1), with: .color(Theme.ink))
             }
         }
-        .frame(width: 84, height: 18).accessibilityHidden(true)
+        .accessibilityHidden(true)
     }
 }

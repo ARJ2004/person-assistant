@@ -254,12 +254,13 @@ struct SymbolButton: View {
 struct CodeBox: View {
     let text: String
     var maxHeight: CGFloat = 320
-    /// Text that's narrower than the box would otherwise be drawn in its middle.
+    /// Text that's narrower than the box would otherwise be drawn in its middle. Scroll bars that are always
+    /// shown need a little of the width.
     @State private var width: CGFloat = 0
     var body: some View {
         ScrollView([.horizontal, .vertical]) {
             Text(verbatim: text).font(.code).lineSpacing(3).foregroundStyle(Theme.ink).textSelection(.enabled)
-                .fixedSize().padding(.horizontal, 16).padding(.vertical, 13).frame(minWidth: width, alignment: .leading)
+                .fixedSize().padding(.horizontal, 16).padding(.vertical, 13).frame(minWidth: max(0, width - 18), alignment: .leading)
         }
         .background {
             GeometryReader { box in

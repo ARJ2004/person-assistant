@@ -105,13 +105,13 @@ private struct DiffLines: View {
             GeometryReader { frame in
                 ScrollView([.horizontal, .vertical]) {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(file.lines) { DiffLineRow(line: $0, longest: Self.longest).frame(height: lineHeight) }
+                        ForEach(file.lines) { DiffLineRow(line: $0, longest: Self.longest, height: lineHeight) }
                     }
-                    .frame(width: max(frame.size.width, textWidth), alignment: .leading).padding(.vertical, 6)
+                    .frame(width: max(frame.size.width - 18, textWidth), alignment: .leading).padding(.vertical, 6)
                     .frame(minHeight: frame.size.height, alignment: .top)
                 }
             }
-            .frame(height: min(480, max(60, CGFloat(file.lines.count) * lineHeight + 12))).background(Theme.code)
+            .frame(height: min(480, max(60, CGFloat(file.lines.count) * lineHeight + 30))).background(Theme.code)
             .accessibilityLabel("Changed lines of \(file.path)")
         }
     }
@@ -119,7 +119,7 @@ private struct DiffLines: View {
 
 private struct DiffLineRow: View {
     let line: FileDiff.Line
-    let longest: Int
+    let longest: Int, height: CGFloat
 
     private var sign: String {
         switch line.kind {
@@ -145,7 +145,7 @@ private struct DiffLineRow: View {
                 .foregroundStyle(line.kind == .heading ? Theme.third : Theme.ink).lineLimit(1).fixedSize()
             Spacer(minLength: 0)
         }
-        .font(.code)
+        .font(.code).frame(height: height)
         .background(line.kind == .added ? Theme.good.opacity(0.12) : line.kind == .removed ? Theme.risk.opacity(0.12) : .clear)
         .contentShape(Rectangle())
         .contextMenu {

@@ -70,7 +70,7 @@ struct DecisionBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(label).font(.controlStrong).foregroundStyle(Theme.ink)
-            GrowingText(text: $text, label: label, prompt: prompt, maxHeight: 150, focusesOnAppear: true)
+            GrowingText(text: $text, label: label, prompt: prompt, maxHeight: 150, focusesOnAppear: true, onCancel: close)
             HStack(spacing: 8) {
                 Button(button, action: send).buttonStyle(.normal).keyboardShortcut(.return, modifiers: .command)
                     .disabled(isBusy || isRequired && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

@@ -93,7 +93,7 @@ private struct HeardRow: View {
             ForEach(others) { other in
                 Button { keep([other.id, heard.id]) } label: { Text(verbatim: other.title) }.disabled(other.projectID != heard.projectID)
             }
-        } label: { Label("Merge into", systemImage: "arrow.triangle.merge") }
+        } label: { Label("Merge into…", systemImage: "arrow.triangle.merge") }
             .menuStyle(.button).buttonStyle(.small).fixedSize().help("Keeps both as one request. They have to be for the same project")
     }
 
@@ -147,7 +147,7 @@ private struct LineCheckRow: View {
         VStack(alignment: .leading, spacing: 6) {
             if isFixing {
                 GrowingText(text: $text, label: "The corrected line", font: .systemFont(ofSize: 13), minHeight: 50, sendsOnReturn: true, focusesOnAppear: true,
-                            onSend: save)
+                            onSend: save, onCancel: { isFixing = false })
                 HStack(spacing: 6) {
                     Button("Save", action: save).buttonStyle(.small)
                     Button("Close") { isFixing = false }.buttonStyle(.quiet).keyboardShortcut(.cancelAction)
