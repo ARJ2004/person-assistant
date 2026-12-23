@@ -8,7 +8,7 @@ public enum DemoData {
         public var questions = newID(), stuck = newID(), brief = newID(), report = newID(), change = newID()
         public var working = newID(), preparing = newID()
         public var chat = newID(), meeting = newID()
-        public var draft = newID(), approved = newID(), permission = newID(), ready = newID(), problem = newID()
+        public var draft = newID(), approved = newID(), permission = newID(), ready = newID(), problem = newID(), live = newID()
     }
 
     @discardableResult
@@ -171,6 +171,14 @@ public enum DemoData {
             for index in 0..<24 {
                 try store.save(Segment(id: newID(), meetingID: ids.ready, start: Double(index) * 38, end: Double(index) * 38 + 20, speaker: index % 3 == 0 ? "You" : "Caller \(index % 3)", text: index % 4 == 0 ? "Invoice OP-20431 ka amount 2 lakh 40 hazaar hai, Friday tak bhej dena." : "Haan theek hai, main check karke batata hoon, uske baad hum dekhte hain ki kya karna hai.", projectID: index < 9 ? ids.portal : nil, confirmed: index == 4))
             }
+
+            try store.save(ChatThread(id: ids.live, projectID: ids.portal, title: "Does the calendar use the same date?", createdAt: ago(3), updatedAt: ago(1)))
+            try store.insert(ChatMessage(id: newID(), chatID: ids.live, author: .user, text: "Does the calendar use the same date?", createdAt: ago(1)))
+            let run = Run(id: newID(), chatID: ids.live, projectID: ids.portal, engine: .claudeCode, stage: .chat, attempt: 1, state: .running, priority: 5,
+                          spec: RunSpec(access: .readProject, conversation: .oneOff, workingFolder: "/", prompt: "", rules: "", maxTurns: 1, timeout: 1), queuedAt: ago(1))
+            try store.insert(run)
+            assistant.live.begin(run.id)
+            assistant.live.append("Yes. The calendar places each order on `order.delivery_date`, in `src/pages/orders/DeliveryCalendar.tsx:2`.\n\n```tsx\n<Day key={order.id} date={order.delivery_date} />", to: run.id)
 
             // Finished ones.
             for (title, project, type, state, days) in [
