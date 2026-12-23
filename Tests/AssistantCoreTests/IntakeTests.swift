@@ -131,13 +131,15 @@ final class IntakeTests: AppTestCase {
         return try Data(contentsOf: zip)
     }
     private func book(_ sheets: [(String, String)], shared: String = "", styles: String = "", start: String = "") async throws -> Data {
-        var parts = [
-            "xl/workbook.xml": "<workbook xmlns:r=\"r\"><workbookPr\(start)/><sheets>" + sheets.enumerated().map {
-                "<sheet name=\"\($1.0)\" sheetId=\"\($0 + 1)\" r:id=\"rId\($0 + 1)\"/>"
-            }.joined() + "</sheets></workbook>",
-            "xl/_rels/workbook.xml.rels": "<Relationships>" + sheets.indices.map {
-                "<Relationship Id=\"rId\($0 + 1)\" Target=\"\($0 == 1 ? "/xl/" : "")worksheets/sheet\($0 + 1).xml\"/>"
-            }.joined() + "</Relationships>"]
+        var list = "", links = ""
+        for (index, sheet) in sheets.enumerated() {
+            let id = "rId\(index + 1)", place = index == 1 ? "/xl/worksheets" : "worksheets"
+            list += "<sheet name=\"\(sheet.0)\" sheetId=\"\(index + 1)\" r:id=\"\(id)\"/>"
+            links += "<Relationship Id=\"\(id)\" Target=\"\(place)/sheet\(index + 1).xml\"/>"
+        }
+        var parts: [String: String] = [:]
+        parts["xl/workbook.xml"] = "<workbook xmlns:r=\"r\"><workbookPr\(start)/><sheets>\(list)</sheets></workbook>"
+        parts["xl/_rels/workbook.xml.rels"] = "<Relationships>\(links)</Relationships>"
         if !shared.isEmpty { parts["xl/sharedStrings.xml"] = "<sst>\(shared)</sst>" }
         if !styles.isEmpty { parts["xl/styles.xml"] = "<styleSheet>\(styles)</styleSheet>" }
         for (index, sheet) in sheets.enumerated() { parts["xl/worksheets/sheet\(index + 1).xml"] = "<worksheet xmlns:x=\"x\"><sheetData>\(sheet.1)</sheetData></worksheet>" }

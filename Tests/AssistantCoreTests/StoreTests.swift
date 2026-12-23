@@ -351,7 +351,7 @@ final class StoreTests: XCTestCase {
         let project = try addProject(), id = try addRequest(in: project)
         DispatchQueue.concurrentPerform(iterations: 40) { index in
             let store = index % 2 == 0 ? first : other
-            XCTAssertNoThrow(try store.write { try store.log("n", "\(index)", for: id) })
+            do { try store.write { try store.log("n", "\(index)", for: id) } } catch { XCTFail("\(error)") }
         }
         XCTAssertEqual(Set(try store.timeline(of: id).map(\.detail)), Set((0..<40).map(String.init)))
     }
