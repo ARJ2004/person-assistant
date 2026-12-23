@@ -36,7 +36,7 @@ struct ProjectSetupSection: View {
             }
             Spacer()
             // A project's own runs are stopped the same way as a chat's.
-            Button { model.perform { try await model.assistant.stopChat(project.id) } } label: { Label("Stop", systemImage: "stop") }.buttonStyle(.small)
+            Button { model.perform { try await model.assistant.stopSetup(project.id) } } label: { Label("Stop", systemImage: "stop") }.buttonStyle(.small)
         }.padding(14).ledgerPanel()
     }
 

@@ -40,7 +40,7 @@ private struct MainWindow: View {
         } detail: {
             ScreenView(screen: model.screen)
                 // Nothing typed for one request may show up in the next one.
-                .id(model.screen)
+                .id(place)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Keeps what scrolls from showing through the title bar.
                 .padding(.top, 1)
@@ -58,6 +58,9 @@ private struct MainWindow: View {
             if isGoingBack { isGoingBack = false } else { earlier = (earlier + [old]).suffix(30) }
         }
     }
+
+    /// Chats share one place, so the list stays where it is. The conversation beside it starts fresh by itself.
+    private var place: Screen { if case .chat = model.screen { .chat(nil) } else { model.screen } }
 
     private func goBack() {
         guard let last = earlier.popLast() else { return }

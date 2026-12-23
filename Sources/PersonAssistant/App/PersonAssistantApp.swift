@@ -9,7 +9,8 @@ struct PersonAssistantApp: App {
     var body: some Scene {
         Window("Person Assistant", id: "main") {
             Group {
-                if let model = delegate.model { RootView().environment(model).environment(delegate) } else { StartProblem(text: delegate.startProblem) }
+                if let model = delegate.model { RootView().environment(model).environment(delegate)
+                    .environment(\.openDraftInPasteWindow) { delegate.quickPaste.show(draft: $0) } } else { StartProblem(text: delegate.startProblem) }
             }
             .frame(minWidth: 900, minHeight: 600)
         }

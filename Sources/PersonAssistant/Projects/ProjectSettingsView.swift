@@ -141,7 +141,7 @@ struct ProjectSettingsView: View {
                 }.buttonStyle(.normal)
                 Button("Remove project…") { isRemoving = true }.buttonStyle(.risk)
             }
-            Text("Archiving hides it from the sidebar. You can bring it back from Settings. Removing deletes its saved requests, reports and chats from this Mac.")
+            Text("Archiving hides it from the sidebar. You can bring it back from Settings. Removing deletes its saved requests, reports, chats and its own meeting recordings from this Mac. Your code folders stay as they are.")
                 .font(.control).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
         }
         .confirmationDialog("Remove \(project.name)?", isPresented: $isRemoving) {

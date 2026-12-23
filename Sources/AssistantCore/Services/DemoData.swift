@@ -18,6 +18,7 @@ public enum DemoData {
 
         let code = assistant.paths.root.appendingPathComponent("sample-code", isDirectory: true)
         try writeSampleCode(to: code)
+        let change = try? sampleChange(in: code)
         try store.write {
             var settings = AppSettings()
             settings.finishedFirstStart = true
@@ -117,8 +118,8 @@ public enum DemoData {
                                               createdAt: ago(200)), shown: report.sha256)
                     try store.save(CodeChange(
                         id: newID(), requestID: id, folder: code.appendingPathComponent("orders-portal-api").path,
-                        branch: "assistant/delivery-date-9-orders", worktree: code.appendingPathComponent("orders-portal-api").path,
-                        baseCommit: "", state: .ready,
+                        branch: "assistant/delivery-date-9-orders", worktree: change?.folder ?? "",
+                        baseCommit: change?.base ?? "", state: .ready,
                         summary: ChangeOutput(
                             summary: "Adds count, change and undo scripts for the 9 orders, and a test that runs them on made-up rows.",
                             notes: ["Get the purchasing manager's approval for the 5 orders that move by 10 days."], commandsNeeded: [],
@@ -214,6 +215,40 @@ public enum DemoData {
                       choices: ["No email, the supplier asked for this", "Yes, send the usual emails"],
                       suggestion: "No email, the supplier asked for this")
     ]
+
+    /// A real repository with one commit on a branch, so the demo's change has something to show.
+    private static func sampleChange(in code: URL) throws -> (folder: String, base: String) {
+        let folder = code.appendingPathComponent("orders-portal-api-change", isDirectory: true)
+        try FileManager.default.copyItem(at: code.appendingPathComponent("orders-portal-api"), to: folder)
+        func git(_ arguments: String...) throws -> String {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = ["-c", "user.name=Demo", "-c", "user.email=demo@example.com", "-c", "commit.gpgsign=false", "-C", folder.path] + arguments
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            let output = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func write(_ name: String, _ text: String) throws {
+            let file = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        _ = try git("init", "-q", "-b", "main")
+        try write("package.json", "{\n  \"name\": \"orders-portal-api\",\n  \"scripts\": {\n    \"test\": \"jest\"\n  }\n}\n")
+        _ = try git("add", "-A")
+        _ = try git("commit", "-qm", "Start")
+        let base = try git("rev-parse", "HEAD")
+        _ = try git("switch", "-qc", "assistant/delivery-date-9-orders")
+        try write("package.json", "{\n  \"name\": \"orders-portal-api\",\n  \"scripts\": {\n    \"test\": \"jest\",\n    \"test:scripts\": \"jest scripts\"\n  }\n}\n")
+        try write("scripts/2027-01-delivery-date/count.sql", "-- Read only. Expect 9.\nSELECT count(*) FROM orders\nWHERE order_no IN (SELECT order_no FROM orders_to_move)\n  AND invoice_id IS NULL;\n")
+        try write("scripts/2027-01-delivery-date/undo.sql", "BEGIN;\nUPDATE orders o SET delivery_date = b.delivery_date\nFROM backup_delivery_20261224 b\nWHERE o.id = b.id AND o.delivery_date = DATE '2027-01-15';\nCOMMIT;\n")
+        _ = try git("add", "-A")
+        _ = try git("commit", "-qm", "Add scripts to move the delivery date on 9 orders")
+        return (folder.path, base)
+    }
 
     private static func writeSampleCode(to root: URL) throws {
         let files = [

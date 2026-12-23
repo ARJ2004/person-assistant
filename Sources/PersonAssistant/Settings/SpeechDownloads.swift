@@ -22,13 +22,17 @@ final class SpeechDownloads {
     @ObservationIgnored private let store: SpeechModelStore
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
 
-    private init(folder: URL) { store = SpeechModelStore(folder: folder) }
+    /// Called when a model came or went, so a recording that waits for one can go on.
+    @ObservationIgnored var changed: () -> Void = {}
+
+    private init(folder: URL) { store = .shared(folder) }
 
     func look() {
         let store = store
         Task {
             // Counts every file of every model, so it's done away from the main thread.
             installed = await Task.detached { Set((SpeechModel.all + [.speakers]).filter { store.isInstalled($0) }.map(\.id)) }.value
+            changed()
         }
     }
 
@@ -57,5 +61,16 @@ final class SpeechDownloads {
             do { try await store.delete(model) } catch { problems[model.id] = error.localizedDescription }
             look()
         }
+    }
+}
+
+extension SpeechModelStore {
+    @MainActor private static var opened: [URL: SpeechModelStore] = [:]
+    /// One for each folder, so Settings and a meeting never download the same model at the same time.
+    @MainActor static func shared(_ folder: URL) -> SpeechModelStore {
+        if let known = opened[folder] { return known }
+        let made = SpeechModelStore(folder: folder)
+        opened[folder] = made
+        return made
     }
 }

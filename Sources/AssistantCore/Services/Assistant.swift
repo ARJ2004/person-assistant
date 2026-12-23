@@ -312,6 +312,12 @@ public final class Assistant: Sendable {
         await center.kick()
     }
     public func stopChat(_ chat: RowID) async throws { if let run = try store.openRun(of: chat) { await center.stop(run.id) } }
+    /// The draft of the project's guide, while the AI is writing it.
+    public func stopSetup(_ project: RowID) async throws { try await stopChat(project) }
+    /// The search for requests in a meeting. A meeting of two projects can have two of them.
+    public func stopFinding(in meeting: RowID) async throws {
+        for _ in 0..<4 { try await stopChat(meeting) }
+    }
     public func renameChat(_ id: RowID, to title: String) throws {
         guard var chat = try store.chat(id) else { return }
         chat.title = title
