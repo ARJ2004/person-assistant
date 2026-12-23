@@ -10,14 +10,9 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
-      - name: Headers
-        run: |
-          H=$(xcrun --show-sdk-path)/System/Library/Frameworks/CoreAudio.framework/Headers
-          cat $H/AudioHardwareTapping.h $H/CATapDescription.h
-          grep -n -i -B14 "kAudioAggregateDeviceTap\|kAudioSubTap\|kAudioAggregateDeviceIsPrivateKey\|kAudioTapProperty\|kAudioProcessProperty.*=\|kAudioSubDeviceInputChannelsKey\|StreamUsage  *=" $H/AudioHardware.h
-          sw_vers
       - name: Experiments
         run: |
+          set +e
           swiftc -o /tmp/peek tmp-peek/main.swift 2>&1 | grep error: ; /tmp/peek
           system_profiler SPAudioDataType
           ls /System/Library/Sounds /System/Library/Input\ Methods
