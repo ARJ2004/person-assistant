@@ -32,7 +32,7 @@ jobs:
         run: swift build --build-tests 2>&1 | Scripts/ci-filter.sh
       - name: Many rounds
         run: |
-          for round in $(seq 12); do
+          for round in $(seq 20); do
             swift test --skip-build --parallel --filter AssistantCoreTests > round.log 2>&1 && echo "ROUND $round fine" || { echo "ROUND $round failed"; grep -E "error:" round.log | sort -u | cut -c1-900; }
           done
   mutants:
