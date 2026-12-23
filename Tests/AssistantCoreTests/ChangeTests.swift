@@ -57,7 +57,7 @@ final class ChangeTests: AppTestCase {
         XCTAssertEqual(count, "1")
         let diff = try await app.assistant.diff(of: change)
         XCTAssertEqual(diff.map(\.path), ["src/orders.py", "tests/नया test.py"])
-        XCTAssertEqual(diff[0].added, 1)
+        XCTAssertEqual([diff[0].added, diff[0].removed], [2, 1], "The new line, and the one before it that now has an end")
         XCTAssertFalse(diff.flatMap(\.lines).contains { $0.text == "changed" })
 
         // The user's own working copy is as it was.

@@ -52,6 +52,7 @@ final class HistoryTests: AppTestCase {
         let chat = try app.assistant.newChat(in: project.id, about: id)
         try await app.assistant.send("CHAT \(mark)", in: chat)
         try await app.wait("the answer") { try app.store.messages(of: chat).count == 2 }
+        try app.play(Answers.steps())
         let other = try await app.reachReport("Something else", in: project)
         XCTAssertFalse(try files(holding: mark, in: app.root).isEmpty)
         XCTAssertFalse(try files(holding: mark, in: app.config).isEmpty)
