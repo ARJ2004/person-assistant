@@ -167,8 +167,9 @@ final class ReopeningSourceTests: XCTestCase {
         source.start { events.add($0) }
         await eventually { events.values.last == .started }
         XCTAssertEqual(events.values, [.lost("No device"), .lost("No device"), .lost("No device"), .started])
+        let closes = capture.closes
         source.stop()
-        await eventually { capture.closes == 4 }
+        await eventually { capture.closes == closes + 1 }
         let opens = capture.opens
         try? await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(capture.opens, opens)
