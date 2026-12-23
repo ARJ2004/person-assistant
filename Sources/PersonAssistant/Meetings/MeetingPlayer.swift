@@ -119,7 +119,7 @@ struct MeetingPlayerBar: View {
             Slider(value: Binding(get: { min(player.time, player.duration) }, set: { player.seek(to: $0) }), in: 0...max(1, player.duration))
                 .controlSize(.small).accessibilityLabel("Place in the recording")
             Text(verbatim: Clock.short(player.duration)).font(.control).monospacedDigit().foregroundStyle(Theme.second)
-            IconButton("Close the player", symbol: "xmark") { player.close() }
+            SymbolButton("Close the player", symbol: "xmark") { player.close() }
         }
         .foregroundStyle(Theme.ink).padding(.horizontal, 36).padding(.vertical, 8).background(Theme.panel).overlay(alignment: .top) { Rule() }
     }

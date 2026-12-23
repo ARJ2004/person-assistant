@@ -22,7 +22,7 @@ struct MeetingsView: View {
             .padding(.horizontal, 36).padding(.top, 24).padding(.bottom, 36).frame(maxWidth: 1100, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .foregroundStyle(Theme.ink).background(Theme.window).onAppear { recorder.speech.refresh() }
+        .foregroundStyle(Theme.ink).background(Theme.window).onAppear { recorder.speech.queueWaiting() }
     }
 
     private var header: some View {

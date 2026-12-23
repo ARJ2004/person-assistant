@@ -120,7 +120,7 @@ private struct BriefRow: View {
                     Text("Guess").tag(true)
                 }.labelsHidden().fixedSize().padding(.top, 5)
             }
-            IconButton("Remove this line", symbol: "minus.circle", action: remove).padding(.top, 5)
+            SymbolButton("Remove this line", symbol: "minus.circle", action: remove).padding(.top, 5)
         }
     }
 }

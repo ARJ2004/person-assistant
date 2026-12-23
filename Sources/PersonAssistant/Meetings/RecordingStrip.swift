@@ -98,7 +98,7 @@ struct RecordingPane: View {
         Button { Task { await recorder.stop() } } label: { Label("Stop", systemImage: "stop.fill") }
             .buttonStyle(AppButtonStyle(kind: isNarrow ? .normal : .main, isSmall: true)).disabled(recorder.isStopping)
             .help("Stop recording and save it")
-        if isFloating { IconButton("Hide this window. The recording goes on", symbol: "chevron.up") { recorder.hidePanel() } }
+        if isFloating { SymbolButton("Hide this window. The recording goes on", symbol: "chevron.up") { recorder.hidePanel() } }
     }
 
     private var ended: some View {

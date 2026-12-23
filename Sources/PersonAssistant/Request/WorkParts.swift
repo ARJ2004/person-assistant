@@ -240,7 +240,7 @@ struct MoreMenu<Content: View>: View {
 }
 
 /// An icon with no words. The label is read out and shown as help.
-struct IconButton: View {
+struct SymbolButton: View {
     let label: String, symbol: String
     var action: () -> Void
     init(_ label: String, symbol: String, action: @escaping () -> Void) { self.label = label; self.symbol = symbol; self.action = action }
@@ -342,6 +342,8 @@ extension AppModel {
 final class WorkDrafts {
     static let shared = WorkDrafts()
     @ObservationIgnored private var requests: [RowID: RequestDrafts] = [:]
+    /// What the list of chats is searched for.
+    var chatSearch = ""
     /// By chat id. A new chat uses "new".
     var chats: [String: String] = [:]
 

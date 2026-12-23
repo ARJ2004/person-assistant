@@ -4,13 +4,18 @@ import SwiftUI
 struct ChatList: View {
     @Environment(AppModel.self) private var model
     let chosen: RowID?
-    @State private var words = ""
     /// Nil while nothing is searched for.
     @State private var found: Set<RowID>?
     @State private var renaming: ChatThread?
     @State private var deleting: ChatThread?
 
     private struct Section: Identifiable { var project: Project, chats: [ChatThread]; var id: RowID { project.id } }
+
+    /// Kept outside, because the window makes this list anew for each chat.
+    private var words: String {
+        get { WorkDrafts.shared.chatSearch }
+        nonmutating set { WorkDrafts.shared.chatSearch = newValue }
+    }
 
     private var sections: [Section] {
         let chats = model.chats.filter { found?.contains($0.id) ?? true }
@@ -30,8 +35,8 @@ struct ChatList: View {
             if !model.chats.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.third).accessibilityHidden(true)
-                    TextField("Search chats", text: $words).textFieldStyle(.plain).font(.control).onExitCommand { words = "" }
-                    if !words.isEmpty { IconButton("Clear the search", symbol: "xmark.circle.fill") { words = "" } }
+                    TextField("Search chats", text: Binding(get: { words }, set: { words = $0 })).textFieldStyle(.plain).font(.control).onExitCommand { words = "" }
+                    if !words.isEmpty { SymbolButton("Clear the search", symbol: "xmark.circle.fill") { words = "" } }
                 }
                 .padding(.horizontal, 9).frame(height: 30).background(Theme.panel, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.control, lineWidth: 1)).padding(.horizontal, 12).padding(.bottom, 8)
@@ -50,7 +55,7 @@ struct ChatList: View {
                 .font(.control).foregroundStyle(Theme.second).padding(.horizontal, 16).padding(.top, 6)
             Spacer()
         } else {
-            ScrollView {
+            ScrollViewReader { reader in ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(sections) { section in
                         Text(verbatim: section.project.name).font(.smallStrong).foregroundStyle(Theme.third).lineLimit(1)
@@ -58,7 +63,7 @@ struct ChatList: View {
                         ForEach(section.chats) { row($0) }
                     }
                 }.padding(.horizontal, 8).padding(.bottom, 16)
-            }
+            }.onAppear { if let chosen { reader.scrollTo(chosen) } } }
         }
     }
 

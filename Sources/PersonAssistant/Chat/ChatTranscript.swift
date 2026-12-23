@@ -102,7 +102,7 @@ private struct ChatMessageRow: View {
                     .background(Theme.selected, in: RoundedRectangle(cornerRadius: 8))
                 HStack(spacing: 0) {
                     time.padding(.trailing, 6)
-                    IconButton("Make this message a request", symbol: "tray.and.arrow.down") {
+                    SymbolButton("Make this message a request", symbol: "tray.and.arrow.down") {
                         ChatActions(model: model).makeRequest(from: message.text, in: projectID)
                     }
                     CopyIcon(text: message.text)
@@ -148,7 +148,7 @@ private struct CopyIcon: View {
     let text: String
     @State private var isCopied = false
     var body: some View {
-        IconButton(isCopied ? "Copied" : "Copy this message", symbol: isCopied ? "checkmark" : "doc.on.doc") {
+        SymbolButton(isCopied ? "Copied" : "Copy this message", symbol: isCopied ? "checkmark" : "doc.on.doc") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             isCopied = true

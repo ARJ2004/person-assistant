@@ -146,7 +146,7 @@ final class RecordingCompositionTests: AssistantTestCase {
         XCTAssertEqual(tracks.count, 2)
         let places = tracks[0].segments.filter { !$0.isEmpty }.map(\.timeMapping.target.start.seconds)
         XCTAssertEqual(places.count, 3)
-        for (place, wanted) in zip(places, [0, 2, 10]) { XCTAssertEqual(place, wanted, accuracy: 0.1) }
+        for (place, wanted) in zip(places, [0.0, 2, 10]) { XCTAssertEqual(place, wanted, accuracy: 0.1) }
         let call = try XCTUnwrap(tracks[1].segments.first { !$0.isEmpty })
         XCTAssertEqual(call.timeMapping.target.start.seconds, 5, accuracy: 0.1)
     }

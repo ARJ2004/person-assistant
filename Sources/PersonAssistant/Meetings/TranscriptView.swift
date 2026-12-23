@@ -148,7 +148,7 @@ private struct TranscriptRow: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if !isEditing {
-                IconButton("Correct this line", symbol: "pencil", action: edit)
+                SymbolButton("Correct this line", symbol: "pencil", action: edit)
                 if !projects.isEmpty { menu }
             }
         }
