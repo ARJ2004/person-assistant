@@ -89,7 +89,11 @@ private struct DiffLines: View {
     init(file: FileDiff) {
         self.file = file
         // Known before anything is drawn, so the width doesn't jump while scrolling.
-        let count = file.lines.lazy.map { min(Self.longest + 1, $0.text.utf16.count + 3 * $0.text.utf8.filter { $0 == 9 }.count) }.max() ?? 0
+        var count = 0
+        for line in file.lines {
+            let tabs = line.text.utf8.filter { $0 == 9 }.count
+            count = max(count, min(Self.longest + 1, line.text.utf16.count + 3 * tabs))
+        }
         textWidth = CGFloat(count) * Self.characterWidth + 90
     }
 

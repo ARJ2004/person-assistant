@@ -360,7 +360,10 @@ final class RequestDrafts {
     var isEditingBrief = false
     /// The guess that "Change" was pressed on, so its box takes the focus.
     var briefRowToEdit: UUID?
-    var change = "", question = "", declineReason = "", fix = ""
+    var change = ""
+    var question = ""
+    var declineReason = ""
+    var fix = ""
     /// The option looked at, and the report it belongs to. A newer report starts from its first one again.
     private var option: (report: RowID, index: Int)?
     /// Goes up when "Ask more" is pressed at the top, so the box below the report takes the focus.

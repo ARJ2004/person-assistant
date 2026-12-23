@@ -39,7 +39,7 @@ struct RecorderTools: Sendable {
     var transcribe: @Sendable (MeetingAudio, SpeechModel, @escaping @Sendable (SpeechProgress) -> Void) async throws -> [SpokenSegment]
     var unload: @Sendable () async -> Void
     /// Shows or hides the small window over other apps.
-    var showPanel: @MainActor (RecorderModel, Bool) -> Void
+    var showPanel: @MainActor @Sendable (RecorderModel, Bool) -> Void
 
     @MainActor
     static func live(models folder: URL) -> RecorderTools {
