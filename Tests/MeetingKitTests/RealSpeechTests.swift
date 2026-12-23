@@ -159,7 +159,7 @@ final class RealSpeechTests: FolderTestCase {
         XCTAssertEqual(Set(segments.map(\.speaker)), ["Caller 1", "Caller 2"])
         XCTAssertEqual(segments.first?.speaker, "Caller 1")
         XCTAssertEqual(segments.last?.speaker, "Caller 1")
-        let middle = Double((first + gap + second).count / 2 + first.count / 2) / 16_000
+        let middle = Double(first.count + gap.count + second.count / 2) / 16_000
         XCTAssertEqual(segments.last { $0.start < middle }?.speaker, "Caller 2")
     }
 
@@ -197,8 +197,9 @@ final class RealSpeechTests: FolderTestCase {
         let data = try Data(contentsOf: url)
         guard let found = data.range(of: Data("data".utf8)) else { throw AudioReadError.damaged }
         let body = data[(found.upperBound + 4)...]
-        return stride(from: body.startIndex, to: body.endIndex - 1, by: 2).map {
-            Float(Int16(bitPattern: UInt16(body[$0]) | UInt16(body[$0 + 1]) << 8)) / 32_768
+        return stride(from: body.startIndex, to: body.endIndex - 1, by: 2).map { index -> Float in
+            let bits = UInt16(body[index]) | UInt16(body[index + 1]) << 8
+            return Float(Int16(bitPattern: bits)) / 32_768
         }
     }
 }

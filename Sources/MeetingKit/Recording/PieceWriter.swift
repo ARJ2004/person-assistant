@@ -129,10 +129,10 @@ final class PieceWriter {
             converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size), &rate
         ) == noErr else { return }
         // Tells the file that its converter has changed.
-        var configuration: CFArray?
+        var noConfiguration: UnsafeRawPointer?
         ExtAudioFileSetProperty(
             file, kExtAudioFileProperty_ConverterConfig,
-            UInt32(MemoryLayout<CFArray?>.size), &configuration
+            UInt32(MemoryLayout<UnsafeRawPointer?>.size), &noConfiguration
         )
     }
 
