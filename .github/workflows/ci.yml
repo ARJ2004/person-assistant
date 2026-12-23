@@ -32,3 +32,27 @@ jobs:
         run: swift build --build-tests 2>&1 | Scripts/ci-filter.sh
       - name: Test
         run: swift test --skip-build --parallel 2>&1 | tail -150
+  probe:
+    name: Probe
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - run: |
+          D=/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/CoreAudio.framework/Headers
+          cat $D/CATapDescription.h $D/AudioHardwareTapping.h | grep -v '^$'
+          grep -n -i "tap" -B2 -A12 $D/AudioHardware.h | head -500
+          grep -n "kAudioProcessProperty" -A8 $D/AudioHardware.h | head -150
+      - run: |
+          for r in nitinh/whisperkit-hinglish-coreml argmaxinc/whisperkit-coreml argmaxinc/speakerkit-coreml openai/whisper-large-v3 openai/whisper-tiny openai/whisper-base openai/whisper-small; do
+            echo "== $r"; curl -s https://huggingface.co/api/models/$r | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('sha'),d.get('cardData',{}).get('license'),d.get('gated'))"
+          done
+          T() { echo "== $1 $2"; curl -s "https://huggingface.co/api/models/$1/tree/main$2?recursive=true" | python3 -c "import json,sys
+          for x in json.load(sys.stdin):
+              if x['type']=='file': print(x['path'],x['size'],'lfs' if 'lfs' in x else '')"; }
+          T nitinh/whisperkit-hinglish-coreml ""
+          for v in openai_whisper-tiny openai_whisper-base openai_whisper-small_216MB openai_whisper-large-v3-v20240930_626MB openai_whisper-large-v3-v20240930_turbo_632MB; do T argmaxinc/whisperkit-coreml /$v; done
+          T argmaxinc/speakerkit-coreml ""
+          T openai/whisper-large-v3 ""; T openai/whisper-tiny ""
+          curl -s https://huggingface.co/argmaxinc/speakerkit-coreml/raw/main/README.md | head -60
+          curl -s https://huggingface.co/nitinh/whisperkit-hinglish-coreml/raw/main/README.md
+      - run: say -v '?' | grep -i -E "hi_IN|en_IN|en_US" ; system_profiler SPAudioDataType; sysctl hw.memsize hw.ncpu
