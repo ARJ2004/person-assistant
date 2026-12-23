@@ -22,6 +22,8 @@ enum ShellPictures {
     static func views(_ model: AppModel) -> [(String, AnyView)] {
         let draft = DraftEditor(model: model)
         if let saved = model.drafts.first { draft.load(saved.id) }
+        let typed = DraftEditor(model: model)
+        if let saved = model.drafts.first { typed.load(saved.id) }
         draft.cut = MessageCut(draft.text)
         let problem = try? JSON.decode(EngineProblem.self, from: #"{"engine":"claude_code","failure":{"signedOut":{}},"action":"claude auth login"}"#)
         let id = model.projects.first?.id ?? ""
@@ -40,6 +42,8 @@ enum ShellPictures {
             ("first-start-check", AnyView(FirstStartView(step: .check).frame(width: 880, height: 620))),
             ("split", AnyView(QuickPasteView(editor: draft, close: {}).frame(width: 760, height: 560))),
             ("home-empty", AnyView(ScreenScroll { EmptyHome(editor: DraftEditor(model: model), projectID: nil) }.frame(width: 1000, height: 760))),
+            ("dark-quick-paste", AnyView(QuickPasteView(editor: typed, close: {}).frame(width: 760, height: 560).preferredColorScheme(.dark))),
+            ("dark-settings", AnyView(SettingsView().frame(width: 1000, height: 780).preferredColorScheme(.dark))),
             ("home-narrow", AnyView(HomeView(projectID: nil).frame(width: 640, height: 760))),
             ("engine-fix", AnyView(problem.map { EngineFix(problem: $0, isMain: true).padding(30).background(Theme.markerSoft) })),
             ("menu", AnyView(MenuBarContent(delegate: AppDelegate()).padding(20).background(Theme.sidebar))),

@@ -77,14 +77,14 @@ struct PastRequestsView: View {
 
     private var table: some View {
         Table(rows, selection: $selection, sortOrder: $order) {
-            TableColumn("Request", value: \.title) { Text($0.title).font(.readingStrong).lineLimit(1).help($0.title) }.width(min: 180, ideal: 270)
+            TableColumn("Request", value: \.title) { Text($0.title).font(.readingStrong).lineLimit(1).help($0.title) }.width(min: 180, ideal: 255)
             TableColumn("Project", value: \.project) { Text($0.project).font(.control).lineLimit(1) }.width(min: 80, ideal: 100)
             TableColumn("Type", value: \.type) { Text($0.type).font(.control).lineLimit(1) }.width(min: 80, ideal: 100)
             TableColumn("From", value: \.sender) { Text($0.sender).font(.control).lineLimit(1).help($0.sender) }.width(min: 90, ideal: 140)
             TableColumn("State", value: \.stateName) { StateLabel(state: $0.state) }.width(min: 110, ideal: 125)
             TableColumn("Last activity", value: \.updatedAt) {
                 Text(When.words($0.updatedAt)).font(.control).foregroundStyle(Theme.second).lineLimit(1)
-            }.width(min: 105, ideal: 120)
+            }.width(min: 110, ideal: 135)
         }
         .tableStyle(.inset(alternatesRowBackgrounds: false)).scrollContentBackground(.hidden).background(Theme.panel)
         .clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line, lineWidth: 1))

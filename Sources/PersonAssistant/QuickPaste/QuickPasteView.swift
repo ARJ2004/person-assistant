@@ -85,7 +85,7 @@ struct QuickPasteView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Label("The original is saved on this Mac, outside your code folder.", systemImage: "lock").font(.small).foregroundStyle(Theme.second)
+            Label(footnote, systemImage: isMissingProject ? "info.circle" : "lock").font(.small).foregroundStyle(Theme.second)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let cut = editor.cut {
@@ -102,6 +102,11 @@ struct QuickPasteView: View {
                 }.buttonStyle(.main).keyboardShortcut(.return).disabled(!editor.canStart).help(editor.whyNotStart ?? "Start (⌘↩)")
             }
         }.padding(.horizontal, 20).padding(.vertical, 12)
+    }
+
+    private var isMissingProject: Bool { editor.cut != nil && editor.projectID == nil }
+    private var footnote: String {
+        isMissingProject ? "To start them, go back and choose a project first." : "The original is saved on this Mac, outside your code folder."
     }
 
     private func startSplit() {

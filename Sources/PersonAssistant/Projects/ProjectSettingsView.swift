@@ -10,6 +10,7 @@ struct ProjectSettingsView: View {
     @State private var branches: [String: String] = [:]
     @State private var scan: ProjectScan?
     @State private var isRemoving = false
+    @State private var isEditingBlocked = false
     /// Setup goes to the top while it needs the user.
     @State private var isSetupWaiting = false
 
@@ -67,7 +68,7 @@ struct ProjectSettingsView: View {
             }
         }
         SettingsSection(title: "Before a run", note: "You stay in charge of what starts.") {
-            Text("You always see the brief before an investigation, so you can fix guesses before anything runs.").font(.reading)
+            Text("You see the brief before an investigation, so you can fix guesses before anything runs.").font(.reading)
                 .fixedSize(horizontal: false, vertical: true)
             CheckRow(title: "Skip the brief for simple questions", note: "Applies only to requests sorted as a question",
                      isOn: Binding(get: { project.skipBriefForQuestions }, set: { isOn in change { $0.skipBriefForQuestions = isOn } }))
@@ -94,9 +95,17 @@ struct ProjectSettingsView: View {
 
     private func blocked(_ project: Project) -> some View {
         SettingsSection(title: "Files that runs may not read", note: "Blocked where the AI's program allows it. A * stands for any name.") {
-            LinesEditor(lines: project.blockedFiles, addTitle: "Block", prompt: "config/live.json",
-                        emptyNote: "Nothing is blocked. Runs may read every file in these folders.") { lines in change { $0.blockedFiles = lines } }
-            if project.blockedFiles != Project.defaultBlockedFiles {
+            if isEditingBlocked || project.blockedFiles.isEmpty {
+                LinesEditor(lines: project.blockedFiles, addTitle: "Block", prompt: "config/live.json",
+                            emptyNote: "Nothing is blocked. Runs may read every file in these folders.") { lines in change { $0.blockedFiles = lines } }
+            } else {
+                Text(project.blockedFiles.joined(separator: "   ")).font(.code).lineSpacing(5).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12).ledgerPanel()
+            }
+            if !project.blockedFiles.isEmpty {
+                Button(isEditingBlocked ? "Close the list" : "Edit the list") { isEditingBlocked.toggle() }.buttonStyle(.small)
+            }
+            if isEditingBlocked && project.blockedFiles != Project.defaultBlockedFiles {
                 Button("Put the usual list back") {
                     change { $0.blockedFiles = Project.defaultBlockedFiles + $0.blockedFiles.filter { !Project.defaultBlockedFiles.contains($0) } }
                 }.buttonStyle(.textLink).font(.control)
