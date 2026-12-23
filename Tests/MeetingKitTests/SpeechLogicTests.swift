@@ -1,0 +1,192 @@
+import XCTest
+@testable import MeetingKit
+
+final class SpeechChunkerTests: XCTestCase {
+    private func chunks(_ samples: [Float], block: Int = 4_001) -> [SpeechChunk] {
+        var chunker = SpeechChunker()
+        var result: [SpeechChunk] = []
+        var offset = 0
+        while offset < samples.count {
+            let end = min(offset + block, samples.count)
+            result += chunker.add(Array(samples[offset..<end]), at: Double(offset) / 16_000)
+            offset = end
+        }
+        return result + chunker.finish()
+    }
+
+    func testSilenceGivesNothing() {
+        XCTAssertEqual(chunks(Tone.silence(seconds: 90)), [])
+        XCTAssertEqual(chunks(Tone.samples(seconds: 90, level: 0.0008)), [])
+        XCTAssertEqual(chunks([]), [])
+    }
+
+    func testFindsSpeechAndItsPlace() throws {
+        let audio = Tone.silence(seconds: 40) + Tone.samples(seconds: 3) + Tone.silence(seconds: 20)
+            + Tone.samples(seconds: 2) + Tone.silence(seconds: 5)
+        let found = chunks(audio)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[0].start, 39.75, accuracy: 0.05)
+        XCTAssertEqual(Double(found[0].samples.count) / 16_000, 3.5, accuracy: 0.1)
+        XCTAssertEqual(found[1].start, 62.75, accuracy: 0.05)
+        XCTAssertEqual(Tone.onset(in: found[1].samples) ?? 0, 0.25, accuracy: 0.05)
+    }
+
+    func testShortPausesStayTogether() {
+        let audio = Tone.samples(seconds: 2) + Tone.silence(seconds: 1) + Tone.samples(seconds: 2)
+        XCTAssertEqual(chunks(audio).count, 1)
+    }
+
+    func testLongSpeechIsCutAtAPauseWithoutLosingAnything() {
+        // A talker with a breath every 4.8 seconds.
+        let sentence = Tone.samples(seconds: 4.5) + Tone.silence(seconds: 0.3)
+        let audio = (0..<20).flatMap { _ in sentence }
+        let found = chunks(audio)
+        XCTAssertGreaterThanOrEqual(found.count, 4)
+        for chunk in found { XCTAssertLessThanOrEqual(chunk.samples.count, 28 * 16_000) }
+        let kept = found.flatMap(\.samples).filter { abs($0) > 0.01 }.count
+        XCTAssertEqual(kept, audio.filter { abs($0) > 0.01 }.count, accuracy: 200)
+        for (chunk, next) in zip(found, found.dropFirst()) {
+            XCTAssertEqual(chunk.start + Double(chunk.samples.count) / 16_000, next.start, accuracy: 0.65)
+            XCTAssertLessThan(Loudness.peak(Array(next.samples.prefix(400))), 0.31)
+        }
+    }
+
+    func testAClickIsNotSpeech() {
+        XCTAssertEqual(chunks(Tone.silence(seconds: 5) + Tone.samples(seconds: 0.05) + Tone.silence(seconds: 5)), [])
+    }
+
+    func testAJumpInTimeEndsAStretch() {
+        var chunker = SpeechChunker()
+        var found = chunker.add(Tone.samples(seconds: 1), at: 0)
+        found += chunker.add(Tone.samples(seconds: 1), at: 30)
+        found += chunker.finish()
+        XCTAssertEqual(found.map(\.start), [0, 30])
+    }
+
+    func testStaysAboveTheNoiseOfARoom() {
+        var random = SeededRandom(seed: 3)
+        // A steady fan at about -47 dB, then someone talking over it.
+        let noise = (0..<(40 * 16_000)).map { _ in Float.random(in: -0.0077...0.0077, using: &random) }
+        let voice = Tone.samples(seconds: 3, level: 0.1)
+        var audio = noise
+        for index in voice.indices { audio[30 * 16_000 + index] += voice[index] }
+        let found = chunks(audio)
+        XCTAssertEqual(found.last?.start ?? 0, 29.75, accuracy: 0.1)
+        XCTAssertLessThan(found.reduce(0) { $0 + $1.samples.count }, 8 * 16_000)
+    }
+}
+
+final class HallucinationFilterTests: XCTestCase {
+    private func segment(
+        _ text: String, at start: Double = 0, noSpeech: Float = 0.05, confidence: Float = -0.2,
+        compression: Float = 1.3, loudness: Float = -25
+    ) -> RawSegment {
+        RawSegment(
+            start: start, end: start + 2, text: text, noSpeech: noSpeech, confidence: confidence,
+            compression: compression, loudness: loudness
+        )
+    }
+
+    private func texts(_ segments: [RawSegment]) -> [String] { HallucinationFilter.clean(segments).map(\.text) }
+
+    func testKeepsRealSpeech() {
+        let lines = [
+            "Order number ka column add karna hai", "हमें रिपोर्ट कल तक चाहिए", "Thank you.",
+            "Yes yes yes, that works", "The total is 2 lakh (without tax)"
+        ]
+        XCTAssertEqual(texts(lines.enumerated().map { segment($1, at: Double($0) * 3) }), lines)
+    }
+
+    func testDropsCreditsWhateverTheSigns() {
+        XCTAssertEqual(texts([
+            segment("Subtitles by the Amara.org community"), segment("Thanks for watching!"),
+            segment("मेरे चैनल को सब्सक्राइब करें")
+        ]), [])
+    }
+
+    func testDropsPoliteWordsThatCameFromNoise() {
+        XCTAssertEqual(texts([segment("Thank you.", noSpeech: 0.5)]), [])
+        XCTAssertEqual(texts([segment("you", loudness: -55)]), [])
+        XCTAssertEqual(texts([segment("धन्यवाद", confidence: -0.9)]), [])
+    }
+
+    func testDropsWhatTheModelDoubts() {
+        XCTAssertEqual(texts([segment("some words", noSpeech: 0.8, confidence: -0.9)]), [])
+        XCTAssertEqual(texts([segment("some words", loudness: -70)]), [])
+        XCTAssertEqual(texts([segment("some words", confidence: -2)]), [])
+        XCTAssertEqual(texts([segment("ha ha ha", compression: 6)]), [])
+    }
+
+    func testRemovesNotes() {
+        XCTAssertEqual(
+            texts([segment("[BLANK_AUDIO]"), segment("(upbeat music)"), segment("♪♪"), segment("...")]), []
+        )
+        XCTAssertEqual(texts([segment("[laughter] Okay let us start")]), ["Okay let us start"])
+    }
+
+    func testCutsLoops() {
+        XCTAssertEqual(
+            HallucinationFilter.collapseLoops("we will send we will send we will send we will send we will send it"),
+            "we will send it"
+        )
+        XCTAssertEqual(HallucinationFilter.collapseLoops("no no no no no no no no"), "no")
+        XCTAssertEqual(HallucinationFilter.collapseLoops("no no no wait"), "no no no wait")
+        XCTAssertEqual(HallucinationFilter.collapseLoops(""), "")
+    }
+
+    func testKeepsOneOfALineSaidOverAndOver() {
+        let stuck = (0..<6).map { segment("I will check it.", at: Double($0) * 2) }
+        XCTAssertEqual(texts(stuck), ["I will check it."])
+        XCTAssertEqual(texts(Array(stuck.prefix(2))).count, 2)
+    }
+}
+
+final class TranscriptMergerTests: XCTestCase {
+    private func line(_ text: String, _ start: Double, _ end: Double, _ track: RecordingTrack) -> SpokenSegment {
+        SpokenSegment(
+            start: start, end: end, text: text, track: track, speaker: track == .microphone ? "You" : "Caller"
+        )
+    }
+
+    func testPutsTheTracksInOrder() {
+        let merged = TranscriptMerger.merge(
+            microphone: [line("Hello", 0, 1, .microphone), line("Sure", 5, 6, .microphone)],
+            call: [line("Hi there", 1, 2, .call), line("One more", 5, 7, .call)]
+        )
+        XCTAssertEqual(merged.map(\.text), ["Hello", "Hi there", "Sure", "One more"])
+    }
+
+    func testDropsTheCallHeardThroughTheSpeakers() {
+        let call = [line("Can you add the export button to the orders page", 10, 14, .call)]
+        let merged = TranscriptMerger.merge(
+            microphone: [
+                line("can you add the export button to orders page", 10.4, 14.3, .microphone),
+                line("Can you add the export button to the orders page", 60, 64, .microphone),
+                line("Okay sure", 11, 12, .microphone)
+            ],
+            call: call
+        )
+        XCTAssertEqual(merged.filter { $0.track == .microphone }.map(\.start), [11, 60])
+    }
+
+    func testNumbersCallersInTheOrderTheySpeak() {
+        let segments = [
+            line("a", 0, 4, .call), line("b", 5, 9, .call), line("c", 10, 12, .call), line("d", 50, 51, .call)
+        ]
+        let turns = [
+            SpeakerTurn(start: 0, end: 4, speaker: 7), SpeakerTurn(start: 5, end: 9, speaker: 2),
+            SpeakerTurn(start: 9.5, end: 12, speaker: 7), SpeakerTurn(start: 11, end: 11.5, speaker: 9)
+        ]
+        XCTAssertEqual(
+            TranscriptMerger.label(segments, with: turns).map(\.speaker),
+            ["Caller 1", "Caller 2", "Caller 1", "Caller"]
+        )
+    }
+
+    func testOneCallerNeedsNoNumber() {
+        let segments = [line("a", 0, 4, .call), line("b", 5, 9, .call)]
+        let turns = [SpeakerTurn(start: 0, end: 9, speaker: 0), SpeakerTurn(start: 3, end: 3.4, speaker: 1)]
+        XCTAssertEqual(TranscriptMerger.label(segments, with: turns), segments)
+        XCTAssertEqual(TranscriptMerger.label(segments, with: []), segments)
+    }
+}

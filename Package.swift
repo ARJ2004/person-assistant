@@ -11,15 +11,21 @@ let package = Package(
         .library(name: "MeetingKit", targets: ["MeetingKit"])
     ],
     dependencies: [
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "0.15.0")
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", .upToNextMinor(from: "1.2.0"))
     ],
     targets: [
         // Everything the app knows and does, with no UI and no third-party code.
         .target(name: "AssistantCore"),
+        // The part of recording that runs on the audio thread, in C so it never allocates or locks.
+        .target(name: "MeetingKitRealtime", linkerSettings: [.linkedFramework("CoreAudio")]),
         // Noticing calls, recording them and turning speech into text on this Mac.
         .target(
             name: "MeetingKit",
-            dependencies: [.product(name: "WhisperKit", package: "WhisperKit")],
+            dependencies: [
+                "MeetingKitRealtime",
+                .product(name: "WhisperKit", package: "WhisperKit"),
+                .product(name: "SpeakerKit", package: "WhisperKit")
+            ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // The Mac app: windows, menu bar and notifications.
@@ -35,7 +41,7 @@ let package = Package(
         .testTarget(name: "AssistantCoreTests", dependencies: ["AssistantCore", "fake-claude"]),
         .testTarget(
             name: "MeetingKitTests",
-            dependencies: ["MeetingKit"],
+            dependencies: ["MeetingKit", "MeetingKitRealtime"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         )
     ]
