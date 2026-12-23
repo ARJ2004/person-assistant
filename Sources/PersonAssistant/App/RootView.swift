@@ -38,7 +38,7 @@ private struct MainWindow: View {
         NavigationSplitView(columnVisibility: $columns) {
             Sidebar().navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 320)
         } detail: {
-            ScreenView(screen: model.screen)
+            FillsPlace { ScreenView(screen: model.screen) }
                 // Nothing typed for one request may show up in the next one.
                 .id(place)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -66,6 +66,15 @@ private struct MainWindow: View {
         guard let last = earlier.popLast() else { return }
         isGoingBack = true
         model.screen = last
+    }
+}
+
+/// Takes the room it's given and never asks for more. Without it the split view asks how tall a screen is at no width
+/// at all, gets thousands of points because every word wraps, and pushes the whole window's content out of sight.
+private struct FillsPlace: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
     }
 }
 

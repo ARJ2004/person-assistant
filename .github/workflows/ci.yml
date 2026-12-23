@@ -91,7 +91,7 @@ jobs:
         run: |
           "dist/Person Assistant.app/Contents/MacOS/PersonAssistant" --demo "$RUNNER_TEMP/demo" --pictures "$PWD/pictures" &
           app=$!
-          for _ in $(seq 90); do kill -0 $app 2>/dev/null || break; sleep 1; done
+          for _ in $(seq 150); do kill -0 $app 2>/dev/null || break; sleep 1; done
           kill $app 2>/dev/null && echo "The app didn't finish" && exit 1
           ls -la pictures
       # Made-up data only. Printed as text so the pictures can be read wherever the log can.

@@ -29,12 +29,18 @@ final class DemoMode {
     func begin(_ model: AppModel, quickPaste: QuickPasteController) {
         guard let pictures, let ids else { return }
         try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        let rare = try? DemoData.addRareStates(to: model.assistant, ids)
+        model.refresh()
+        let rareScreens: [(String, Screen)] = rare.map { [
+            ("draft", .request($0.draft)), ("approved", .request($0.approved)), ("permission", .request($0.permission)),
+            ("transcript", .meeting($0.transcript)), ("chat-problem", .chat($0.problemChat)), ("chat-live", .chat($0.liveChat))
+        ] } ?? []
         let screens: [(String, Screen)] = [
             ("home", .home), ("project", .project(ids.hr)), ("questions", .request(ids.questions)), ("brief", .request(ids.brief)),
             ("report", .request(ids.report)), ("stuck", .request(ids.stuck)), ("working", .request(ids.working)),
             ("change", .request(ids.change)), ("chat", .chat(ids.chat)), ("chat-new", .chat(nil)), ("meetings", .meetings),
             ("meeting", .meeting(ids.meeting)), ("history", .history), ("project-settings", .projectSettings(ids.portal)), ("settings", .settings)
-        ]
+        ] + rareScreens
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             guard let window = NSApp.windows.first(where: { $0.title == "Person Assistant" }) else { print("demo: no window"); exit(1) }
@@ -52,6 +58,24 @@ final class DemoMode {
             try? await Task.sleep(for: .milliseconds(700))
             if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
             quickPaste.hide()
+            for (title, view, height) in [("tall-report", AnyView(RequestView(requestID: ids.report)), 3400.0), ("tall-meeting", AnyView(MeetingView(meetingID: ids.meeting)), 1300),
+                                          ("tall-change", AnyView(RequestView(requestID: ids.change)), 1500)] {
+                let frame = NSRect(x: 0, y: 0, width: 1048, height: height)
+                let tall = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                tall.isReleasedWhenClosed = false
+                tall.contentView = NSHostingView(rootView: view.frame(width: 1048, height: height).environment(model))
+                tall.setFrame(frame, display: true)
+                tall.orderFrontRegardless()
+                try? await Task.sleep(for: .milliseconds(900))
+                Self.capture(tall, to: pictures.appendingPathComponent("\(title).png"))
+                tall.close()
+            }
+            for kind in RecorderModel.Pretend.allCases {
+                model.recorder.pretend(kind)
+                model.screen = .meetings
+                try? await Task.sleep(for: .milliseconds(500))
+                Self.capture(window, to: pictures.appendingPathComponent("recording-\(kind).png"))
+            }
             for (title, view) in extraViews(model) {
                 let extra = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 880, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 extra.isReleasedWhenClosed = false

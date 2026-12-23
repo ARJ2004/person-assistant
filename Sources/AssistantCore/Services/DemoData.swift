@@ -216,6 +216,68 @@ public enum DemoData {
                       suggestion: "No email, the supplier asked for this")
     ]
 
+    public struct RareIds: Sendable {
+        public var draft = newID(), approved = newID(), permission = newID(), transcript = newID(), problemChat = newID(), liveChat = newID()
+    }
+
+    /// States that last only a moment or go wrong, for the pictures alone.
+    public static func addRareStates(to assistant: Assistant, _ ids: Ids) throws -> RareIds {
+        let rare = RareIds(), store = assistant.store, now = Date()
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        func request(_ id: RowID, _ title: String, _ state: RequestState, _ words: String) throws {
+            try store.insert(Request(id: id, projectID: ids.portal, title: title, type: .newFeature, state: state, sender: "Client, finance team",
+                                     channel: "WhatsApp", receivedAt: ago(30), createdAt: ago(30), updatedAt: ago(30)))
+            try store.insert(Source(id: newID(), kind: .text, text: words, sha256: sha256(Data(words.utf8)), createdAt: ago(30)), for: id)
+        }
+        try store.write {
+            try request(rare.draft, "", .draft, "Order export mein GST column bhi chahiye.\nPlease check.")
+            for (id, state) in [(rare.approved, RequestState.approved), (rare.permission, .changing)] {
+                try request(id, "Show the GST number on the order", state, "GST number bhi dikhao.")
+                try store.addBrief(BriefBody(goal: "Show the GST number.", background: [], limits: [], finishedWhen: []), byUser: false, accepted: true, to: id)
+                var body = try JSON.decode(ReportBody.self, from: reportJSON)
+                body.dataChange = nil
+                let report = Report(id: newID(), requestID: id, briefID: try store.briefs(of: id)[0].id, version: 1, body: body, sha256: id, createdAt: ago(20))
+                try store.insert(report, claims: [])
+                try store.markChecked(report.id)
+                try store.insert(Decision(id: newID(), requestID: id, reportID: report.id, kind: .approve, option: 1, note: "", createdAt: ago(10)), shown: id)
+            }
+            let change = CodeChange(id: newID(), requestID: rare.permission, folder: "/", branch: "assistant/gst-number",
+                                    worktree: "/Users/you/Library/Application Support/Person Assistant/worktrees/gst-number", baseCommit: "",
+                                    state: .editing, checks: [], createdAt: ago(5), updatedAt: ago(5))
+            try store.save(change)
+            try store.open(AttentionItem(
+                id: newID(), requestID: rare.permission, projectID: ids.portal, kind: .permission, need: "Run a command?",
+                why: "The new column needs a migration file made by the framework.", blocksWork: true,
+                payload: try JSON.encode(CommandRequest(changeID: change.id, command: "npm run migration:create -- --name add-gst-number", why: "", folder: change.worktree)),
+                dedupeKey: "demo-command", createdAt: ago(2)))
+
+            try store.save(ChatThread(id: rare.problemChat, projectID: ids.hr, title: "How is leave counted?", createdAt: ago(300), updatedAt: ago(200)))
+            let answer = "## In short\n\nLeave is counted in **half days**.\n\n1. Take the start and end\n2. Leave out weekends\n\n```ts\nexport function leaveDays(from: Date, to: Date): number {\n  return workDays(from, to) * 2 / 2;\n}\n```\n\n| Kind | Days |\n|---|---|\n| Casual | 12 |\n| Sick | 6 |\n\n> Carried over once a year."
+            for (author, text) in [(ChatMessage.Author.user, "How is leave counted?"), (.assistant, answer), (.user, "And for night shifts?"),
+                                   (.problem, "The AI service was too busy. Nothing is lost. Try again in a few minutes.")] {
+                try store.insert(ChatMessage(id: newID(), chatID: rare.problemChat, author: author, text: text, createdAt: ago(200)))
+            }
+            try store.save(Meeting(id: rare.transcript, title: "Call in Google Chrome", appName: "Google Chrome", state: .ready, projectIDs: [ids.portal, ids.hr],
+                                   audioFolder: "meetings/demo2", duration: 940, startedAt: ago(1500), endedAt: ago(1480)))
+            for index in 0..<24 {
+                let words = index % 4 == 0 ? "Invoice OP-20431 ka amount 2 lakh 40 hazaar hai, Friday tak bhej dena."
+                    : "Haan theek hai, main check karke batata hoon, uske baad hum dekhte hain ki kya karna hai."
+                try store.save(Segment(id: newID(), meetingID: rare.transcript, start: Double(index) * 38, end: Double(index) * 38 + 20,
+                                       speaker: index % 3 == 0 ? "You" : "Caller \(index % 3)", text: words, projectID: index < 9 ? ids.portal : nil,
+                                       confirmed: index == 4))
+            }
+            try store.save(ChatThread(id: rare.liveChat, projectID: ids.portal, title: "Does the calendar use the same date?", createdAt: ago(3), updatedAt: ago(1)))
+            try store.insert(ChatMessage(id: newID(), chatID: rare.liveChat, author: .user, text: "Does the calendar use the same date?", createdAt: ago(1)))
+            let run = Run(id: newID(), chatID: rare.liveChat, projectID: ids.portal, engine: .claudeCode, stage: .chat, attempt: 1, state: .running, priority: 5,
+                          spec: RunSpec(access: .readProject, conversation: .oneOff, workingFolder: "/", prompt: "", rules: "", schema: nil, maxTurns: 1, timeout: 1),
+                          queuedAt: ago(1))
+            try store.insert(run)
+            assistant.live.begin(run.id)
+            assistant.live.append("Yes. The calendar places each order on `order.delivery_date`, in `src/pages/orders/DeliveryCalendar.tsx:2`.\n\n```tsx\n<Day key={order.id} date={order.delivery_date} />", to: run.id)
+        }
+        return rare
+    }
+
     /// A real repository with one commit on a branch, so the demo's change has something to show.
     private static func sampleChange(in code: URL) throws -> (folder: String, base: String) {
         let folder = code.appendingPathComponent("orders-portal-api-change", isDirectory: true)
