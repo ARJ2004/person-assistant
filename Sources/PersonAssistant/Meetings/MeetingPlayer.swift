@@ -100,7 +100,13 @@ enum RecordingComposition {
                 let extra = max(0, whole.duration.seconds - piece.duration)
                 let range = CMTimeRange(start: whole.start + CMTime(seconds: extra, preferredTimescale: 48_000), end: whole.end)
                 let start = CMTime(seconds: piece.startOffset, preferredTimescale: 48_000)
-                try? track.insertTimeRange(range, of: source, at: CMTimeMaximum(start, track.timeRange.end))
+                if track.segments.isEmpty {
+                    // A gap at the very start isn't kept by itself: the sound goes in first, then moves to its place.
+                    guard (try? track.insertTimeRange(range, of: source, at: .zero)) != nil else { continue }
+                    if start > .zero { track.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: start)) }
+                } else {
+                    try? track.insertTimeRange(range, of: source, at: CMTimeMaximum(start, track.timeRange.end))
+                }
             }
         }
         guard composition.duration.seconds > 0 else { throw AssistantError("Its files can't be read.") }

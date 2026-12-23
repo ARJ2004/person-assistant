@@ -45,7 +45,7 @@ struct ClientWords: View {
         case "Other": nil
         default: "by \(request.channel)"
         }
-        return ([request.sender.isEmpty ? nil : request.sender, way, (request.receivedAt ?? request.createdAt).plain].compactMap { $0 })
+        return ([request.sender.isEmpty ? nil : request.sender, way, (request.receivedAt ?? request.createdAt).plain.inSentence].compactMap { $0 })
             .joined(separator: ", ") + "."
     }
 }

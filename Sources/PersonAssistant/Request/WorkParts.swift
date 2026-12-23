@@ -146,7 +146,7 @@ struct MainAndActions: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 700, height: 0)).width
+        let width = proposal.width(or: 700)
         let (main, actions, isBeside) = sizes(width, subviews)
         let gap: CGFloat = actions.height > 0 ? 10 : 0
         return CGSize(width: width, height: isBeside ? max(main.height, actions.height) : main.height + gap + actions.height)
@@ -306,6 +306,11 @@ enum Clock {
 extension [String] {
     /// "a, b and c"
     var joinedWithAnd: String { count < 2 ? first ?? "" : dropLast().joined(separator: ", ") + " and " + self[count - 1] }
+}
+
+extension String {
+    /// For a day in the middle of a sentence. Names of months keep their capital.
+    var inSentence: String { hasPrefix("Today") || hasPrefix("Yesterday") ? prefix(1).lowercased() + dropFirst() : self }
 }
 
 extension Date {

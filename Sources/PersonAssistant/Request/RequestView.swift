@@ -71,6 +71,7 @@ private struct RequestContent: View {
             if let brief = details.brief { page { BriefStep(details: details, brief: brief) } aside: { BriefAside(details: details, brief: brief) } }
         case .questions?:
             page { QuestionsStep(details: details) } aside: { RequestAside(details: details) }
+                .safeAreaInset(edge: .bottom, spacing: 0) { SendAnswersBar(details: details) }
         case nil:
             page {
                 if details.state == .draft { DraftStep(details: details) } else { UnderWayStep(details: details, watch: watch) }

@@ -1,5 +1,13 @@
 import SwiftUI
 
+extension ProposedViewSize {
+    /// A width to work with. SwiftUI also asks with none and with an endless one, to learn how far a view can stretch.
+    func width(or usual: CGFloat) -> CGFloat {
+        guard let width else { return usual }
+        return width.isFinite ? max(0, width) : 10_000
+    }
+}
+
 /// Puts views in a row and goes on in the next one when the width runs out.
 struct WrappingRow: Layout {
     var spacing: CGFloat = 8
@@ -54,7 +62,7 @@ struct MainAndAside: Layout {
     private func isWide(_ width: CGFloat) -> Bool { width >= smallestMain + spacing + asideWidth }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 900, height: 0)).width
+        let width = proposal.width(or: 900)
         let heights = widths(in: width).enumerated().map { index, width in
             subviews.indices.contains(index) ? subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)).height : 0
         }
@@ -90,7 +98,7 @@ struct FactColumns: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 800, height: 0)).width
+        let width = proposal.width(or: 800)
         if let columns = columns(in: width) {
             let heights = zip(subviews, columns).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
             return CGSize(width: width, height: heights.max() ?? 0)
@@ -133,7 +141,7 @@ struct EvenCards: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 800, height: 0)).width
+        let width = proposal.width(or: 800)
         let (perRow, each) = size(in: width, count: subviews.count)
         let heights = heights(subviews, perRow: perRow, width: each)
         return CGSize(width: width, height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)))

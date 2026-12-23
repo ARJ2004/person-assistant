@@ -119,15 +119,11 @@ struct ClosedBar: View {
     var body: some View {
         let when = details.timeline.last { $0.kind == details.state.rawValue }?.createdAt ?? details.request.updatedAt
         let reason = details.decisions.last { $0.kind == .decline }?.note ?? ""
-        StandingBar(title: "\(details.state.label), \(when.plain.lowercasedFirst)",
+        StandingBar(title: "\(details.state.label), \(when.plain.inSentence)",
                     detail: details.state == .declined ? reason : details.state == .cancelled ? "Nothing more happens here. What was saved stays." : "") {
             EmptyView()
         }
     }
-}
-
-private extension String {
-    var lowercasedFirst: String { hasPrefix("Today") || hasPrefix("Yesterday") ? prefix(1).lowercased() + dropFirst() : self }
 }
 
 // MARK: Before there's anything to read

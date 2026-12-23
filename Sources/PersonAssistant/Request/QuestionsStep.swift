@@ -4,7 +4,6 @@ import SwiftUI
 struct QuestionsStep: View {
     @Environment(AppModel.self) private var model
     let details: RequestDetails
-    @State private var isSending = false
 
     var body: some View {
         let drafts = WorkDrafts.shared.request(details.request.id)
@@ -18,7 +17,6 @@ struct QuestionsStep: View {
             ForEach(Array(questions.enumerated()), id: \.element.id) { index, question in
                 QuestionCard(question: question, place: "Question \(index + 1) of \(questions.count)", drafts: drafts)
             }
-            sendBar(questions, item: item, drafts: drafts)
         }
         let answered = details.answeredQuestions
         if !answered.isEmpty {
@@ -26,21 +24,31 @@ struct QuestionsStep: View {
             ForEach(answered) { AnsweredQuestion(question: $0) }
         }
     }
+}
 
-    private func sendBar(_ questions: [Question], item: AttentionItem, drafts: RequestDrafts) -> some View {
-        let count = drafts.answers.answered(of: questions)
-        return MainAndActions {
-            Text("\(count) of \(questions.count) answered").font(.readingStrong).monospacedDigit()
-            WrappingRow {
-                Button("Use the suggestions for the rest") { drafts.answers.useSuggestions(for: questions) }
-                    .buttonStyle(.normal).disabled(count == questions.count)
-                Button("Send answers") { send(questions, item: item, drafts: drafts) }
-                    .buttonStyle(.main).keyboardShortcut(.return, modifiers: .command)
-                    .disabled(count < questions.count || isSending).help("Send answers (Command-Return)")
+/// Stays in view below the questions, because they rarely all fit on the screen.
+struct SendAnswersBar: View {
+    @Environment(AppModel.self) private var model
+    let details: RequestDetails
+    @State private var isSending = false
+
+    var body: some View {
+        if details.state == .needsAnswers, let item = details.item(.question) {
+            let questions = details.questions.filter { $0.itemID == item.id }
+            let drafts = WorkDrafts.shared.request(details.request.id)
+            let count = drafts.answers.answered(of: questions)
+            MainAndActions {
+                Text("\(count) of \(questions.count) answered").font(.readingStrong).monospacedDigit().foregroundStyle(Theme.ink)
+                WrappingRow {
+                    Button("Use the suggestions for the rest") { drafts.answers.useSuggestions(for: questions) }
+                        .buttonStyle(.normal).disabled(count == questions.count)
+                    Button("Send answers") { send(questions, item: item, drafts: drafts) }
+                        .buttonStyle(.main).keyboardShortcut(.return, modifiers: .command)
+                        .disabled(count < questions.count || isSending).help("Send answers (Command-Return)")
+                }
             }
+            .padding(.horizontal, 36).padding(.vertical, 12).background(Theme.panel).overlay(alignment: .top) { Rule() }
         }
-        .padding(.horizontal, 18).padding(.vertical, 12).background(Theme.panel).clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.control, lineWidth: 1))
     }
 
     private func send(_ questions: [Question], item: AttentionItem, drafts: RequestDrafts) {
