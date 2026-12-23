@@ -1,0 +1,96 @@
+import AppKit
+import AssistantCore
+import SwiftUI
+
+/// The main window: the sidebar and the screen that's open, or the first start.
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        @Bindable var model = model
+        Group {
+            if model.settings.finishedFirstStart { MainWindow() } else {
+                FirstStartView().frame(maxWidth: 880, maxHeight: 700).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(Theme.window)
+        .foregroundStyle(Theme.ink)
+        .tint(Theme.link)
+        .background(WindowLook())
+        .onAppear { MainWindowOpener.open = { openWindow(id: "main") } }
+        .sheet(isPresented: $model.isAddingProject) { AddProjectView().frame(width: 720, height: 600) }
+        .alert("That didn't work", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } }),
+               presenting: model.problem) { _ in Button("OK") {} } message: { Text($0) }
+    }
+}
+
+/// Brings the main window back after it was closed. SwiftUI owns the window, so only it can do that reliably.
+@MainActor
+enum MainWindowOpener { static var open: () -> Void = {} }
+
+private struct MainWindow: View {
+    @Environment(AppModel.self) private var model
+    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var earlier: [Screen] = []
+    @State private var isGoingBack = false
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            Sidebar().navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 320)
+        } detail: {
+            ScreenView(screen: model.screen)
+                // Nothing typed for one request may show up in the next one.
+                .id(model.screen)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.window)
+                .toolbar {
+                    ToolbarItem(placement: .navigation) {
+                        Button("Back", systemImage: "chevron.left", action: goBack)
+                            .disabled(earlier.isEmpty).help("Back (⌘[)").keyboardShortcut("[")
+                    }
+                }
+        }
+        .toolbarBackground(Theme.window, for: .windowToolbar)
+        .onChange(of: model.screen) { old, _ in
+            if isGoingBack { isGoingBack = false } else { earlier = (earlier + [old]).suffix(30) }
+        }
+    }
+
+    private func goBack() {
+        guard let last = earlier.popLast() else { return }
+        isGoingBack = true
+        model.screen = last
+    }
+}
+
+private struct ScreenView: View {
+    let screen: Screen
+    var body: some View {
+        switch screen {
+        case .home: HomeView(projectID: nil)
+        case .project(let id): HomeView(projectID: id)
+        case .projectSettings(let id): ProjectSettingsView(projectID: id)
+        case .request(let id): RequestView(requestID: id)
+        case .history: PastRequestsView()
+        case .chat(let id): ChatView(chatID: id)
+        case .meetings: MeetingsView()
+        case .meeting(let id): MeetingView(meetingID: id)
+        case .settings: SettingsView()
+        }
+    }
+}
+
+/// The sidebar already says which app this is, so the title bar doesn't.
+private struct WindowLook: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Finder() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Finder: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.titleVisibility = .hidden
+            window?.titlebarAppearsTransparent = true
+        }
+    }
+}

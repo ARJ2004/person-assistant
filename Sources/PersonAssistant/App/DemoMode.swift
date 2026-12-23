@@ -48,7 +48,7 @@ final class DemoMode {
                 }
             }
             NSApp.appearance = NSAppearance(named: .aqua)
-            quickPaste.show()
+            quickPaste.show(draft: ShellPictures.draft(model))
             try? await Task.sleep(for: .milliseconds(700))
             if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
             quickPaste.hide()
@@ -67,7 +67,7 @@ final class DemoMode {
 
     private func extraViews(_ model: AppModel) -> [(String, AnyView)] {
         [("first-start", AnyView(FirstStartView().frame(width: 880, height: 620))),
-         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))]
+         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))] + ShellPictures.views(model)
     }
 
     /// Asks the window server, so the picture is what a person would see.
