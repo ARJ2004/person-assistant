@@ -132,8 +132,10 @@ private struct MeetingHeader: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 14) {
                 WrappingRow(spacing: 14, lineSpacing: 6) {
-                    Label(standing.words, systemImage: standing.symbol).font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(standing.isRisk ? Theme.risk : Theme.ink)
+                    if toSort == 0 || job != nil {
+                        Label(standing.words, systemImage: standing.symbol).font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(standing.isRisk ? Theme.risk : Theme.ink)
+                    }
                     Text(verbatim: meeting.facts).font(.control).foregroundStyle(Theme.second)
                     if !meeting.projectIDs.isEmpty {
                         Text(verbatim: meeting.projectIDs.compactMap { model.project($0)?.name }.joinedWithAnd).font(.control).foregroundStyle(Theme.second)

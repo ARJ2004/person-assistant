@@ -94,7 +94,7 @@ private struct HeardRow: View {
                 Button { keep([other.id, heard.id]) } label: { Text(verbatim: other.title) }.disabled(other.projectID != heard.projectID)
             }
         } label: { Label("Merge into", systemImage: "arrow.triangle.merge") }
-            .fixedSize().help("Keeps both as one request. They have to be for the same project")
+            .menuStyle(.button).buttonStyle(.small).fixedSize().help("Keeps both as one request. They have to be for the same project")
     }
 
     private var kept: some View {

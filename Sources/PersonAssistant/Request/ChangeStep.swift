@@ -54,7 +54,6 @@ private struct PermissionCard: View {
     var body: some View {
         let asked = try? JSONDecoder().decode(CommandRequest.self, from: Data(item.payload.utf8))
         VStack(alignment: .leading, spacing: 11) {
-            MarkerTag(kind: .permission)
             Text("Run this command?").font(.section).accessibilityAddTraits(.isHeader)
             CodeBox(text: asked?.command ?? item.need, maxHeight: 180).clipShape(RoundedRectangle(cornerRadius: 4))
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, lineWidth: 1))

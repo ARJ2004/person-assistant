@@ -100,7 +100,6 @@ struct StandingBar<Actions: View, More: View>: View {
     let title: String
     var detail = ""
     var needsUser = false
-    var tag: AttentionKind?
     @ViewBuilder var actions: Actions
     @ViewBuilder var more: More
 
@@ -108,7 +107,6 @@ struct StandingBar<Actions: View, More: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             MainAndActions {
                 VStack(alignment: .leading, spacing: 2) {
-                    if let tag { MarkerTag(kind: tag).padding(.bottom, 2) }
                     Text(verbatim: title).font(.section).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled).accessibilityAddTraits(.isHeader)
                     if !detail.isEmpty {
@@ -126,8 +124,8 @@ struct StandingBar<Actions: View, More: View>: View {
     }
 }
 extension StandingBar where More == EmptyView {
-    init(title: String, detail: String = "", needsUser: Bool = false, tag: AttentionKind? = nil, @ViewBuilder actions: () -> Actions) {
-        self.init(title: title, detail: detail, needsUser: needsUser, tag: tag, actions: actions) { EmptyView() }
+    init(title: String, detail: String = "", needsUser: Bool = false, @ViewBuilder actions: () -> Actions) {
+        self.init(title: title, detail: detail, needsUser: needsUser, actions: actions) { EmptyView() }
     }
 }
 
@@ -256,10 +254,17 @@ struct SymbolButton: View {
 struct CodeBox: View {
     let text: String
     var maxHeight: CGFloat = 320
+    /// Text that's narrower than the box would otherwise be drawn in its middle.
+    @State private var width: CGFloat = 0
     var body: some View {
         ScrollView([.horizontal, .vertical]) {
             Text(verbatim: text).font(.code).lineSpacing(3).foregroundStyle(Theme.ink).textSelection(.enabled)
-                .fixedSize().padding(.horizontal, 16).padding(.vertical, 13)
+                .fixedSize().padding(.horizontal, 16).padding(.vertical, 13).frame(minWidth: width, alignment: .leading)
+        }
+        .background {
+            GeometryReader { box in
+                Color.clear.onAppear { width = box.size.width }.onChange(of: box.size.width) { width = box.size.width }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: maxHeight, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
         .background(Theme.code)

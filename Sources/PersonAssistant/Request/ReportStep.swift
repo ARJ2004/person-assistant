@@ -80,14 +80,24 @@ struct ReportStep: View {
                           detail: "Lines may have moved, and a claim may no longer hold. Ask for a change to have it looked at again.",
                           symbol: "clock.arrow.circlepath")
             }
-            ForEach(clashes) { clash in
-                NoticeRow(text: clash.wasDeclined ? "You declined something like this before" : "Another open request touches the same files",
-                          detail: clash.wasDeclined ? clash.title : "\(clash.title): \(clash.files.joined(separator: ", "))",
-                          symbol: "arrow.triangle.merge") {
-                    Button("Open that request") { model.screen = .request(clash.requestID) }.buttonStyle(.small)
-                }
+            let open = clashes.filter { !$0.wasDeclined }, declined = clashes.filter(\.wasDeclined)
+            if !open.isEmpty {
+                let files = Set(open.flatMap(\.files)).sorted()
+                NoticeRow(text: open.count == 1 ? "Another open request touches the same files" : "\(open.count) other open requests touch the same files",
+                          detail: files.prefix(5).joined(separator: ", ") + (files.count > 5 ? " and \(files.count - 5) more" : ""),
+                          symbol: "arrow.triangle.merge") { titles(open) }
+            }
+            if !declined.isEmpty {
+                NoticeRow(text: "You said no to something like this before", symbol: "nosign") { titles(declined) }
             }
         }.padding(.bottom, hasMovedOn || !clashes.isEmpty ? 20 : 0)
+    }
+
+    private func titles(_ clashes: [Clash]) -> some View {
+        ForEach(clashes) { clash in
+            Button { model.screen = .request(clash.requestID) } label: { Text(verbatim: clash.title) }.buttonStyle(.small)
+                .help("Open this request")
+        }
     }
 
     @ViewBuilder private func parts(_ drafts: RequestDrafts) -> some View {

@@ -76,7 +76,7 @@ struct StuckBar: View {
 
     var body: some View {
         let missing = details.missingFolders.first
-        StandingBar(title: reason, detail: details.item(.stuck)?.why ?? "What was found so far is saved.", needsUser: true, tag: .stuck) {
+        StandingBar(title: reason, detail: details.item(.stuck)?.why ?? "What was found so far is saved.", needsUser: true) {
             if let missing {
                 Button("Choose folder…") { choose(insteadOf: missing) }.buttonStyle(.main)
                 Button("Try again", action: tryAgain).buttonStyle(.normal).disabled(isTrying)
@@ -181,6 +181,10 @@ struct UnderWayStep: View {
 
     var body: some View {
         ClientWords(details: details)
+        if details.state != .stuck { next.padding(.top, 10) }
+    }
+
+    private var next: some View {
         AsideSection(title: "What happens next") {
             PointList(points: details.brief == nil
                       ? ["The app sorts the message and looks through the project, without changing anything.",
@@ -189,6 +193,6 @@ struct UnderWayStep: View {
                       : ["It reads the project's code and writes a report with a file and line for each claim.",
                          "A second run checks those claims.",
                          "The report waits for your decision. Nothing is changed before that."], isNumbered: true)
-        }.padding(.top, 10)
+        }
     }
 }

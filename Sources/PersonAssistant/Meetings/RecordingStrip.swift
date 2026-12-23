@@ -6,8 +6,12 @@ import SwiftUI
 /// Shown in the sidebar while something is recorded, and as the offer to record a call that was noticed.
 struct RecordingStrip: View {
     @Environment(AppModel.self) private var model
+    /// These screens show the same thing larger.
+    private var isShownThere: Bool {
+        model.screen == .meetings || model.recorder.recordingID.map { model.screen == .meeting($0) } ?? false
+    }
     var body: some View {
-        if model.recorder.isBusy { RecordingPane(isNarrow: true).ledgerPanel() } else if let app = model.recorder.offered {
+        if isShownThere { EmptyView() } else if model.recorder.isBusy { RecordingPane(isNarrow: true).ledgerPanel() } else if let app = model.recorder.offered {
             OfferPane(app: app).ledgerPanel()
         }
     }
@@ -48,8 +52,8 @@ struct RecordingPane: View {
             top.padding(.horizontal, isNarrow ? 10 : 16).padding(.vertical, isNarrow ? 9 : 12)
             Rule()
             VStack(alignment: .leading, spacing: 7) {
-                LevelRow(title: "Your microphone", track: .microphone)
-                LevelRow(title: "Sound of the call", track: .call)
+                LevelRow(title: isNarrow ? "You" : "Your microphone", track: .microphone)
+                LevelRow(title: isNarrow ? "Call" : "Sound of the call", track: .call)
                 if !isNarrow || recorder.status.elapsed < 60 {
                     Text("Have you told the others that you are recording?").font(.controlStrong).foregroundStyle(Theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -108,7 +112,7 @@ struct RecordingPane: View {
                     Text("The call has ended. Recording stops in \(max(0, Int(stop.timeIntervalSince(context.date)))) seconds.").monospacedDigit()
                 }
             } else { Text("The call seems to be over. Stop recording?") }
-            HStack(spacing: 6) {
+            WrappingRow(spacing: 6, lineSpacing: 6) {
                 Button("Stop now") { Task { await recorder.stop() } }.buttonStyle(.small)
                 Button("Keep recording") { recorder.keepRecording() }.buttonStyle(.small)
             }
@@ -124,7 +128,8 @@ private struct AdviceRow: View {
     let isNarrow: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            MarkerTag(kind: .stuck)
+            Label("Needs you", systemImage: "exclamationmark.triangle").font(.smallStrong).foregroundStyle(Theme.onMarker)
+                .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.marker, in: RoundedRectangle(cornerRadius: 3))
             Text(verbatim: advice.text).font(.control).lineSpacing(2).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
             if let settings = advice.settings {
                 Button("Open System Settings") { NSWorkspace.shared.open(settings) }.buttonStyle(.small)

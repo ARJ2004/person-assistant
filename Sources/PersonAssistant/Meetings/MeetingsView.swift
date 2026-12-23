@@ -43,9 +43,9 @@ struct MeetingsView: View {
 
     private var watchWords: String {
         switch model.settings.meetingOffer {
-        case .ask: "When another app starts using the microphone, you're asked whether to record. Nothing leaves this Mac."
-        case .automatic: "Recording starts by itself when another app uses the microphone. Nothing leaves this Mac."
-        case .off: "The app doesn't watch for calls. You start each recording yourself. Nothing leaves this Mac."
+        case .ask: "When another app starts using the microphone, you're asked whether to record. The sound never leaves this Mac."
+        case .automatic: "Recording starts by itself when another app uses the microphone. The sound never leaves this Mac."
+        case .off: "The app doesn't watch for calls. You start each recording yourself. The sound never leaves this Mac."
         }
     }
 

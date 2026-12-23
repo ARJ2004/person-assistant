@@ -145,7 +145,7 @@ struct ChangeBar: View {
         StandingBar(title: isPushed ? "The branch is on your Git host" : "Send this branch and open a pull request?",
                     detail: isPushed ? "Review it and merge it there yourself. Then say here that it's merged."
                         : "It covers the files as shown below. You review and merge it yourself.",
-                    needsUser: true, tag: .change) {
+                    needsUser: true) {
             if isPushing { ProgressView().controlSize(.small) }
             if isPushed {
                 if let link { Button("Open the pull request") { NSWorkspace.shared.open(link) }.buttonStyle(.main) } else {
