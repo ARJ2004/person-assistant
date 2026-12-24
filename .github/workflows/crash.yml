@@ -1,0 +1,41 @@
+name: Crash
+on:
+  push:
+    branches: [work/crash]
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sw_vers; ls /Applications | grep Xcode; swift --version
+          system_profiler SPDisplaysDataType | head -30
+      - name: Build
+        run: |
+          set -o pipefail
+          Scripts/build-app.sh debug 2>&1 | Scripts/ci-filter.sh
+      - name: Rehearse
+        run: |
+          for part in panel menu window all; do
+            "dist/Person Assistant.app/Contents/MacOS/PersonAssistant" --demo "$RUNNER_TEMP/demo-$part" --rehearse 60 --part $part > $part.txt 2>&1 && echo "PASS $part" || echo "CRASH $part $?"
+            tail -6 $part.txt
+          done
+          sleep 15
+          for f in ~/Library/Logs/DiagnosticReports/PersonAssistant*; do
+            echo "== $f"
+            python3 - "$f" <<'PY'
+          import json,sys
+          t=open(sys.argv[1]).read(); d=json.loads(t[t.index("\n")+1:])
+          print(d.get("exception"), d.get("asi")); th=d["threads"][d["faultingThread"]]
+          im=d["usedImages"]
+          fr=th["frames"]; print(len(fr),"frames of",th.get("originalLength"))
+          for f in fr[:90]: print(im[f["imageIndex"]].get("name"), f.get("symbol"), f.get("sourceFile",""), f.get("sourceLine",""))
+          PY
+          done
