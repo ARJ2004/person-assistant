@@ -26,7 +26,14 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
         language = model.language
     }
 
-    func transcribe(_ samples: [Float], languages: [String]) async throws -> [RawSegment] {
+    func language(of samples: [Float], among languages: [String]) async throws -> LanguageGuess {
+        kit.tokenizer = LimitedLanguageTokenizer(tokenizer, languages: languages)
+        // The odd name is WhisperKit's own.
+        let found = try await kit.detectLangauge(audioArray: samples)
+        return LanguageGuess(code: found.language, probability: Double(exp(found.langProbs[found.language] ?? 0)))
+    }
+
+    func transcribe(_ samples: [Float], languages: [String], words: [String]) async throws -> [RawSegment] {
         let code: String?
         switch language {
         case .fixed(let fixed): code = fixed
@@ -42,6 +49,7 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
             detectLanguage: code == nil,
             skipSpecialTokens: true,
             withoutTimestamps: false,
+            promptTokens: prompt(of: words),
             suppressBlank: true
         )
         let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
@@ -65,6 +73,22 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
     }
 
     func unload() async { await kit.unloadModels() }
+
+    /// WhisperKit counts the prompt and the answer together, up to 224 tokens, and half a minute of fast talk needs
+    /// about 150. A long prompt would cut the end off.
+    private static let longestPrompt = 60
+
+    /// The words as a list, as many as fit.
+    private func prompt(of words: [String]) -> [Int]? {
+        var tokens: [Int] = []
+        for word in words {
+            let next = tokenizer.encode(text: (tokens.isEmpty ? " " : ", ") + word)
+                .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+            guard tokens.count + next.count <= Self.longestPrompt else { break }
+            tokens += next
+        }
+        return tokens.isEmpty ? nil : tokens
+    }
 }
 
 /// Lets Whisper choose between a few languages only. Left alone, it often takes Hindi for Urdu and

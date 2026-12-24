@@ -13,6 +13,11 @@ public struct SpeechModel: Identifiable, Hashable, Sendable {
 
     let language: Language
     let sources: [ModelSource]
+    /// The models this one is made of, when it's more than one.
+    var madeOf: [SpeechModel] = []
+
+    /// What to download for this model: itself, or the models that work together under its name.
+    public var parts: [SpeechModel] { madeOf.isEmpty ? [self] : madeOf }
 
     enum Language: Hashable, Sendable {
         /// The model wants this language code whatever is spoken.
@@ -38,12 +43,24 @@ struct ModelSource: Hashable, Sendable {
 
 extension SpeechModel {
     /// The models to offer, best first for mixed Hindi and English.
-    public static let all: [SpeechModel] = [hinglish, multilingual, small]
+    public static let all: [SpeechModel] = [best, hinglish, multilingual, small]
+
+    /// Two models that share the work: one for English, one for Hindi and for both in one breath.
+    public static let best = SpeechModel(
+        id: "best",
+        name: "Best for calls in English and Hindi",
+        summary: "Uses two models, one after the other, and keeps the better text for each stretch. Writes Hindi words in English letters.",
+        downloadSize: multilingual.downloadSize + hinglish.downloadSize,
+        credit: "\(multilingual.credit) \(hinglish.credit)",
+        language: .detected,
+        sources: [],
+        madeOf: [multilingual, hinglish]
+    )
 
     public static let hinglish = SpeechModel(
         id: "hinglish",
         name: "Hindi and English mixed",
-        summary: "Best for calls that move between Hindi and English. Writes Hindi words in English letters.",
+        summary: "Good for calls that are mostly in Hindi. Writes Hindi words in English letters.",
         downloadSize: 893_000_000,
         credit: "Whisper-Hindi2Hinglish-Prime by Oriserve, converted by nitinh. Apache 2.0.",
         // Its card says to ask for English: that is how it was trained to write Hinglish.

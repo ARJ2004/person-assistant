@@ -65,7 +65,12 @@ public actor SpeechModelStore {
     }
 
     /// Checks that every file is there with the right size.
-    public nonisolated func isInstalled(_ model: SpeechModel) -> Bool {
+    public nonisolated func isInstalled(_ model: SpeechModel) -> Bool { model.parts.allSatisfy(isOnDisk) }
+
+    /// The models that are missing, for a model that is made of several.
+    public nonisolated func missingParts(of model: SpeechModel) -> [SpeechModel] { model.parts.filter { !isOnDisk($0) } }
+
+    private nonisolated func isOnDisk(_ model: SpeechModel) -> Bool {
         let place = location(of: model)
         guard let data = try? Data(contentsOf: place.appendingPathComponent(Receipt.fileName)),
               let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
@@ -76,12 +81,30 @@ public actor SpeechModelStore {
         }
     }
 
-    /// Downloads a model. Cancel the task to stop: what has arrived is kept for the next try.
+    /// Downloads a model, or what is missing of one that is made of several.
+    /// Cancel the task to stop: what has arrived is kept for the next try.
     public func download(
         _ model: SpeechModel,
         progress: @escaping @Sendable (ModelDownloadProgress) -> Void = { _ in }
     ) async throws {
-        if isInstalled(model) { return }
+        let missing = missingParts(of: model)
+        let total = missing.reduce(0) { $0 + $1.downloadSize }
+        var finished: Int64 = 0
+        for part in missing {
+            let before = finished
+            try await downloadPart(part, roomForMore: total - before - part.downloadSize) { now in
+                guard missing.count > 1 else { return progress(now) }
+                // The sizes in the catalogue are a little off, so each part fills exactly its own share.
+                progress(ModelDownloadProgress(received: before + Int64(now.fraction * Double(part.downloadSize)), total: total))
+            }
+            finished += part.downloadSize
+        }
+    }
+
+    /// - Parameter roomForMore: bytes of the parts that come after this one, so a full disk is noticed before the first.
+    private func downloadPart(
+        _ model: SpeechModel, roomForMore: Int64, progress: @escaping @Sendable (ModelDownloadProgress) -> Void
+    ) async throws {
         guard downloading.insert(model.id).inserted else { throw ModelStoreError.alreadyDownloading }
         defer { downloading.remove(model.id) }
 
@@ -93,7 +116,7 @@ public actor SpeechModelStore {
         let staging = stagingFolder(of: model)
         try makeFolder(staging)
         let present = files.reduce(Int64(0)) { $0 + bytesPresent(of: $1, in: staging) }
-        try checkSpace(for: total - present)
+        try checkSpace(for: total - present + roomForMore)
 
         let meter = ProgressMeter(total: total, report: progress)
         for file in files {
@@ -111,10 +134,10 @@ public actor SpeechModelStore {
         try FileManager.default.moveItem(at: staging, to: place)
     }
 
-    /// Deletes a model and anything left of a stopped download.
+    /// Deletes a model, with all it's made of, and anything left of a stopped download.
     public func delete(_ model: SpeechModel) throws {
-        guard !downloading.contains(model.id) else { throw ModelStoreError.inUse }
-        for url in [location(of: model), stagingFolder(of: model)]
+        guard !model.parts.contains(where: { downloading.contains($0.id) }) else { throw ModelStoreError.inUse }
+        for url in model.parts.flatMap({ [location(of: $0), stagingFolder(of: $0)] })
         where FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }

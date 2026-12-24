@@ -31,6 +31,7 @@ enum HallucinationFilter {
 
     static func isMadeUp(_ segment: RawSegment) -> Bool {
         let text = key(segment.text)
+        if saysNothing(text) { return true }
         if creditLines.contains(where: text.contains) { return true }
         if segment.loudness < -62 { return true }
         if segment.noSpeech > 0.6, segment.confidence < -0.7 { return true }
@@ -39,6 +40,12 @@ enum HallucinationFilter {
         if segment.confidence < -1.6 { return true }
         guard phantomLines.contains(text) else { return false }
         return segment.noSpeech > 0.25 || segment.loudness < -50 || segment.confidence < -0.6
+    }
+
+    /// "nan" is "not a number", which got into the text the Hinglish model was trained with wherever there was
+    /// none. It writes that for a stretch it can't read, or for the start of one. "Naan" and "nan bread" stay.
+    private static func saysNothing(_ key: String) -> Bool {
+        key.split(separator: " ").allSatisfy { $0 == "nan" }
     }
 
     /// Nobody says these in a meeting.
@@ -71,6 +78,7 @@ enum HallucinationFilter {
     /// Takes out notes such as [BLANK_AUDIO], (music) and ♪.
     private static func removingNotes(from text: String) -> String {
         text.replacingOccurrences(of: #"\[[^\]]{0,40}\]|\*[^*]{0,40}\*|<\|[^|]*\|>|♪+"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"^\s*(?i:nan[,.;:]\s*)+"#, with: "", options: .regularExpression)
             .replacingOccurrences(
                 of: #"\((?i:music|applause|laughter|laughs|silence|inaudible|noise|coughs?|sighs?|upbeat music|[a-z ]*music[a-z ]*)\)"#,
                 with: " ", options: .regularExpression

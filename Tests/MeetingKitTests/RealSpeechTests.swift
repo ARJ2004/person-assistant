@@ -211,6 +211,29 @@ final class RealSpeechTests: FolderTestCase {
         XCTAssertFalse(text.unicodeScalars.contains { (0x0900...0x097F).contains($0.value) }, "Not in English letters: \(text)")
     }
 
+    /// The default: English by one model, Hindi by the other, each at its place in time.
+    func testTwoModelsShareACall() async throws {
+        try XCTSkipUnless(Self.isOn("RUN_HINGLISH_TEST"), "Set RUN_HINGLISH_TEST=1 to run this")
+        try XCTSkipUnless(try hasVoice("Lekha"), "This Mac has no Hindi voice")
+        let store = store()
+        for part in SpeechModel.best.parts { try await download(part, into: store) }
+        let english = try say("The new report shows the wrong total for every customer.", voice: "Rishi")
+        let hindi = try say("मुझे ऑर्डर पेज पर एक एक्सपोर्ट बटन चाहिए। यह काम शुक्रवार तक हो जाना चाहिए।", voice: "Lekha")
+        let start = Date()
+        let segments = try await Transcriber(store: store).transcribe(
+            result(microphone: english, call: Tone.silence(seconds: 8) + hindi), model: .best,
+            options: TranscriptionOptions(words: ["Orders Portal", "Kaveri"])
+        )
+        report("Two models", segments, since: start)
+        assertHears(["report", "wrong total", "customer"], in: segments.filter { $0.track == .microphone })
+        assertHears(["button", "tak"], in: segments.filter { $0.track == .call })
+        XCTAssertEqual(segments.first { $0.track == .call }?.start ?? 0, 8, accuracy: 0.8)
+        XCTAssertNotNil(segments.first { $0.track == .call }?.otherText)
+        let text = segments.map(\.text).joined()
+        XCTAssertFalse(text.unicodeScalars.contains { (0x0900...0x097F).contains($0.value) }, "Not in English letters: \(text)")
+        XCTAssertFalse(text.contains("Kaveri"), "Nobody said it: \(text)")
+    }
+
     func testTheMultilingualModelWritesDevanagari() async throws {
         try XCTSkipUnless(Self.isOn("RUN_HINGLISH_TEST"), "Set RUN_HINGLISH_TEST=1 to run this")
         try XCTSkipUnless(try hasVoice("Lekha"), "This Mac has no Hindi voice")

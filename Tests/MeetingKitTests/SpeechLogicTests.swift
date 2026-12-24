@@ -51,6 +51,16 @@ final class SpeechChunkerTests: XCTestCase {
         }
     }
 
+    func testLongSpeechIsCutAtTheLongestPause() {
+        // Words with short gaps, one real pause at 20 seconds, and a quieter but shorter gap after it.
+        let word = Tone.samples(seconds: 0.9) + Tone.samples(seconds: 0.1, level: 0.0005)
+        let talk = { (seconds: Int) in (0..<seconds).flatMap { _ in word } }
+        let audio = talk(20) + Tone.samples(seconds: 0.7, level: 0.0005) + talk(5) + Tone.silence(seconds: 0.1) + talk(6)
+        let found = chunks(audio)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[1].start, 20.45, accuracy: 0.35)
+    }
+
     func testAClickIsNotSpeech() {
         XCTAssertEqual(chunks(Tone.silence(seconds: 5) + Tone.samples(seconds: 0.05) + Tone.silence(seconds: 5)), [])
     }
@@ -115,6 +125,13 @@ final class HallucinationFilterTests: XCTestCase {
         XCTAssertEqual(texts([segment("some words", loudness: -70)]), [])
         XCTAssertEqual(texts([segment("some words", confidence: -2)]), [])
         XCTAssertEqual(texts([segment("ha ha ha", compression: 6)]), [])
+    }
+
+    func testDropsNotANumber() {
+        XCTAssertEqual(texts(["nan", "NaN", "Nan.", "nan nan nan", "nan, nan"].enumerated().map { segment($1, at: Double($0) * 3) }), [])
+        let real = ["Ek naan aur dal", "Naan", "Nan bread is on the list", "Nandini will check it"]
+        XCTAssertEqual(texts(real.enumerated().map { segment($1, at: Double($0) * 3) }), real)
+        XCTAssertEqual(texts([segment("nan, the export button is missing")]), ["the export button is missing"])
     }
 
     func testRemovesNotes() {
