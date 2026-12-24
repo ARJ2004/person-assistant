@@ -43,7 +43,7 @@ class MySQLTests: ReaderTestCase {
     func testValuesAreAsTheServerPrintsThem() async throws {
         try await Writer.mysql(server, [
             "SET time_zone = '+05:30'", "SET SESSION sql_mode = ''",
-            "CREATE TABLE kinds (big decimal(40,5), huge longtext, zone timestamp(6) NULL, plain datetime, day date, doc json, raw varbinary(20), ref binary(16), f double, yes tinyint(1), flags bit(4), t time, small char(4), none text, empty text, n bigint unsigned) DEFAULT CHARSET utf8mb4",
+            "CREATE TABLE kinds (big decimal(40,5), huge longtext, zone timestamp(6) NULL, plain datetime, day date, doc json, raw varbinary(20), ref binary(16), f double, yes tinyint(1), flags bit(4), t time, small char(4), none text, bare text, n bigint unsigned) DEFAULT CHARSET utf8mb4",
             """
             INSERT INTO kinds VALUES (12345678901234567890.123, REPEAT('é', 100000), '2027-01-15 23:30:00.123456', '2027-01-15 23:30:00', '2027-01-15', '{"b": [1, null]}', X'00FF10', X'A0EEBC999C0B4EF8BB6D6BB9BD380A11',
               0.1, 1, b'0101', '-12:30:05', 'ab', NULL, '', 18446744073709551615)

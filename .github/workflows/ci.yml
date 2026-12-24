@@ -56,6 +56,9 @@ jobs:
         run: |
           set -o pipefail
           swift test --skip-build --filter DatabaseKitTests 2>&1 | grep -v "passed (\|started\.$" | tail -150
+      - name: What the servers said
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP"/servers/*.txt
   claude-flags:
     name: Flags of the real Claude Code
     runs-on: macos-15

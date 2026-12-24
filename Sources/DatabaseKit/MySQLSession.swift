@@ -37,7 +37,7 @@ final class MySQLSession: DatabaseSession {
                 let future = MySQLConnection.connect(
                     to: address, username: target.user, database: target.database, password: target.password ?? "",
                     tlsConfiguration: target.tls == .off ? nil : Certificates.settings(target), enforceTLS: target.tls != .off && target.tls != .prefer,
-                    serverHostname: PostgresSession.isAddress(target.host) || target.host == "localhost" ? nil : target.host, logger: quiet,
+                    serverHostname: PostgresSession.isAddress(target.host) ? nil : target.host, logger: quiet,
                     on: MultiThreadedEventLoopGroup.singleton.any())
                 do { return try await Deadline.run(12) { try await future.get() } } catch {
                     // One that comes through after all isn't kept.
