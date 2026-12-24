@@ -3,6 +3,7 @@ import XCTest
 
 /// Plays a tone, silence or nothing in real time, like a device would.
 private final class FakeSource: AudioSource, @unchecked Sendable {
+    nonisolated(unsafe) static var lost = 0
     private let level: Float
     private let failure: String?
     /// Seconds until a source that failed gets through after all.
@@ -33,7 +34,10 @@ private final class FakeSource: AudioSource, @unchecked Sendable {
         let block = Tone.samples(seconds: 0.05, rate: 48_000, frequency: 440, level: level)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 0.05 / speed, repeating: 0.05 / speed)
-        timer.setEventHandler { handler(.audio(AudioChunk(samples: block, sampleRate: 48_000))) }
+        timer.setEventHandler { [weak timer] in
+            FakeSource.lost += Int(timer?.data ?? 1) - 1
+            handler(.audio(AudioChunk(samples: block, sampleRate: 48_000)))
+        }
         timer.resume()
         self.timer = timer
     }
@@ -87,6 +91,25 @@ final class MeetingRecorderTests: FolderTestCase {
         let after = await recorder.currentStatus
         XCTAssertEqual(after, RecorderStatus())
         XCTAssertEqual(try RecordingResult.recover(from: folder).micPieces.count, 1)
+    }
+
+    // TEMPORARY: where the time goes.
+    func testTiming() async throws {
+        guard ProcessInfo.processInfo.environment["TIMING"] != nil else { throw XCTSkip("") }
+        let clock = ContinuousClock()
+        if ProcessInfo.processInfo.environment["TIMING"] == "activity" {
+            var token: NSObjectProtocol?
+            print("TIMING beginActivity", clock.measure { token = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "x") })
+            if let token { ProcessInfo.processInfo.endActivity(token) }
+        }
+        let recorder = MeetingRecorder(environment: environment())
+        let began = clock.now
+        try await recorder.start(folder: folder, captureCallAudio: true)
+        let started = clock.now - began
+        await eventually { await recorder.currentStatus.elapsed > 1.2 }
+        let result = await recorder.stop()
+        for (name, pieces) in [("mic", result.micPieces), ("call", result.callPieces)] { print("TIMING", name, "start took", started, "begins", pieces.first?.startOffset ?? -1, "long", pieces.first?.duration ?? -1, "of", result.duration, "pieces", pieces.count) }
+        print("TIMING lost ticks", FakeSource.lost)
     }
 
     func testKeepsTheMicrophoneWhenTheCallFails() async throws {

@@ -1,68 +1,14 @@
 import AssistantCore
 import SwiftUI
 
-/// Made-up databases for the pictures. Only `DemoMode` sets it, so the app people use never sees any of this.
-/// Once the demo data itself has look-ups, this file, `AppModel.databasePreview` and the lines that read it can go.
-@MainActor
-struct DatabasePreview {
-    var links: [RowID: DatabaseLink] = [:]
-    var declined: Set<RowID> = []
-    var guesses: [RowID: [DatabaseGuess]] = [:]
-    /// By request or chat.
-    var lookups: [RowID: [Lookup]] = [:]
-    var findings: [RowID: [ReportBody.DataFinding]] = [:]
-    var items: [AttentionItem] = []
-
-    init(_ ids: DemoData.Ids) {
-        links[ids.portal] = Self.link(ids.portal)
-        guesses[ids.portal] = [Self.guess]
-        guesses[ids.hr] = [DatabaseGuess(kind: .mysql, name: "MySQL", seenIn: ["application.yml", "pom.xml"], suggestion: "mysql://hr@localhost:3306/hr_app")]
-        lookups[ids.report] = Self.lookups(ids.portal, request: ids.report)
-        findings[ids.report] = Self.findings
-        lookups[ids.working] = Array(Self.lookups(ids.portal, request: ids.working).prefix(2)) + [Self.waiting(ids.portal, request: ids.working)]
-        lookups[ids.chat] = [Self.invoices(ids.portal, minutes: 29.5)]
-        let item = #"{"id":"preview-database","projectID":"\#(ids.hr)","kind":"database","need":"HR App uses MySQL. Connect it so reports can say what's in it now.","why":"Seen in application.yml and pom.xml. The app only reads.","blocksWork":false,"payload":"{}","dedupeKey":"database:preview","createdAt":\#(Date().addingTimeInterval(-600).timeIntervalSinceReferenceDate)}"#
-        do { items = [try JSON.decode(AttentionItem.self, from: item)] } catch { print("demo: \(error)") }
-    }
-
-    /// Puts the findings into a report, and a look-up behind one of its claims.
-    func fill(_ details: inout RequestDetails?) {
-        guard let id = details?.request.id, let found = findings[id], let last = details?.reports.indices.last else { return }
-        details?.reports[last].body.data = found
-        guard let place = details?.claims.firstIndex(where: { $0.key == "c4" }),
-              let evidence = try? JSON.decode(Evidence.self, from: #"{"file":"lookup:L2","line":0,"quote":"OP-20431","fromCheck":false}"#) else { return }
-        details?.claims[place].evidence.append(evidence)
-    }
-
-    /// Three days later, one order has an invoice and one is gone.
-    func differences(of request: RowID) -> [LookupDifference] {
-        (lookups[request] ?? []).filter { $0.state == .done }.map { before in
-            var now = before
-            now.ranAt = Date()
-            if before.label == "L1" {
-                now.rows[0][3] = "2027-01-15"
-                now.rows[2][2] = "delivered"
-                now.rows.remove(at: 6)
-            }
-            return LookupDifference(before: before, now: now)
-        }
-    }
-
-    // MARK: The made-up content
-
+/// Made-up look-ups in states that the demo data doesn't have: a failed one, one that's still going on, a wide table with long
+/// Hindi, and rows that have changed since. For the pictures alone.
+private enum Sample {
     static func link(_ project: RowID, canWrite: Bool? = false, problem: String? = nil) -> DatabaseLink {
         DatabaseLink(projectID: project, kind: .postgres, host: "db.example.com", port: 5432, database: "orders", user: canWrite == true ? "orders_app" : "orders_reader",
                      hiddenColumns: ["salary", "gst_number"], canWrite: canWrite, testedAt: Date().addingTimeInterval(-7200), problem: problem)
     }
     static let guess = DatabaseGuess(kind: .postgres, name: "PostgreSQL", seenIn: ["package.json", "docker-compose.yml"], suggestion: "postgresql://orders@localhost:5432/orders")
-    static let script = """
-    CREATE ROLE orders_reader LOGIN PASSWORD 'choose-one-yourself';
-    GRANT CONNECT ON DATABASE orders TO orders_reader;
-    GRANT USAGE ON SCHEMA public TO orders_reader;
-    GRANT SELECT ON ALL TABLES IN SCHEMA public TO orders_reader;
-    ALTER ROLE orders_reader SET default_transaction_read_only = on;
-    """
-
     static let findings = [
         ReportBody.DataFinding(text: "All 12 orders are still open. 9 of them have no invoice and can move.", lookup: "L1"),
         ReportBody.DataFinding(text: "Three invoices exist, and none is paid. The nightly job would move the due date of all three.", lookup: "L2")
@@ -98,16 +44,23 @@ struct DatabasePreview {
                 "\(18250 + index * 3170).50", index % 2 == 0 ? "North Traders" : "Lakeside Packaging and Paper", "2027-01-0\(2 + index % 3)", "2026-12-2\(index % 4) 17:0\(index % 10):12"]
     }
 
+    /// Three days later, one order has an invoice and one is gone.
+    static func differences(_ lookups: [Lookup]) -> [LookupDifference] {
+        lookups.filter { $0.state == .done }.map { before in
+            var now = before
+            now.ranAt = Date()
+            if before.label == "L1" {
+                now.rows[0][3] = "2027-01-15"
+                now.rows[2][2] = "delivered"
+                now.rows.remove(at: 6)
+            }
+            return LookupDifference(before: before, now: now)
+        }
+    }
+
     static func waiting(_ project: RowID, request: RowID) -> Lookup {
         Lookup(id: "\(request)-waiting", label: "L3", requestID: request, projectID: project, stage: .investigate, sql: "SELECT id, name, tax_code FROM products WHERE tax_code IS NULL",
                why: "Products that have no tax code yet", createdAt: Date())
-    }
-
-    static func invoices(_ project: RowID, minutes: Double) -> Lookup {
-        var lookup = lookups(project, request: "chat")[1]
-        lookup.why = "Unpaid invoices whose due date the job would change"
-        lookup.createdAt = Date().addingTimeInterval(-minutes * 60)
-        return lookup
     }
 }
 
@@ -115,10 +68,12 @@ struct DatabasePreview {
 @MainActor
 enum DatabasePictures {
     static func views(_ model: AppModel, _ ids: DemoData.Ids) -> [(String, AnyView)] {
-        let link = DatabasePreview.link(ids.portal), lookups = DatabasePreview.lookups(ids.portal, request: ids.report)
-        let findings = DatabaseFindings(DatabasePreview.findings, lookups: lookups)
+        let link = Sample.link(ids.portal), lookups = Sample.lookups(ids.portal, request: ids.report)
+        let findings = DatabaseFindings(Sample.findings, lookups: lookups), writer = Sample.link(ids.portal, canWrite: true)
+        let script = model.assistant.readOnlyUserScript(for: writer)
+        let all = lookups + [Sample.waiting(ids.portal, request: ids.report)]
         var again = LookedAgain(at: Date())
-        again.differences = model.databasePreview?.differences(of: ids.report) ?? []
+        again.differences = Sample.differences(lookups)
         func report(width: CGFloat, height: CGFloat, again: LookedAgain = LookedAgain(), wanted: String? = nil) -> AnyView {
             AnyView(ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -130,22 +85,26 @@ enum DatabasePictures {
             }.frame(width: width, height: height).background(Theme.window))
         }
         return [
-            ("db-ask", AnyView(Ask(guesses: [DatabasePreview.guess]))),
-            ("db-ask-problem", AnyView(Ask(guesses: [DatabasePreview.guess], problem: "The server at db.example.com didn't accept the password of orders_app. Check it, or ask for a new one.",
+            ("db-ask", AnyView(Ask(guesses: [Sample.guess]))),
+            ("db-ask-problem", AnyView(Ask(guesses: [Sample.guess], problem: "The server at db.example.com didn't accept the password of orders_app. Check it, or ask for a new one.",
                                            text: "postgresql://orders_app:not-a-real-one@db.example.com:5432/orders?sslmode=require", isShown: true, usesSSH: true))),
-            ("db-connecting", AnyView(Ask(guesses: [DatabasePreview.guess], phase: .connecting, text: "postgresql://orders_app:not-a-real-one@db.example.com/orders"))),
+            ("db-connecting", AnyView(Ask(guesses: [Sample.guess], phase: .connecting, text: "postgresql://orders_app:not-a-real-one@db.example.com/orders"))),
             ("db-unsupported", AnyView(Ask(guesses: [DatabaseGuess(kind: nil, name: "SQL Server", seenIn: ["appsettings.json"])]))),
-            ("db-connected-write", AnyView(Ask(guesses: [], phase: .connected(DatabasePreview.link(ids.portal, canWrite: true), script: DatabasePreview.script)))),
+            ("db-connected-write", AnyView(Ask(guesses: [], phase: .connected(writer, script: script)))),
             ("db-connected-look", AnyView(Ask(guesses: [], phase: .connected(link, script: ""), canLookAgain: true))),
-            ("db-ask-dark", AnyView(Ask(guesses: [DatabasePreview.guess], text: "postgresql://hidden", usesSSH: true).preferredColorScheme(.dark))),
+            ("db-ask-dark", AnyView(Ask(guesses: [Sample.guess], text: "postgresql://hidden", usesSSH: true).preferredColorScheme(.dark))),
             ("db-report", report(width: 1048, height: 900)),
             ("db-report-dark", AnyView(report(width: 1048, height: 900).preferredColorScheme(.dark))),
             ("db-report-again", report(width: 1048, height: 980, again: again)),
             ("db-report-narrow", report(width: 668, height: 980, wanted: "L3")),
-            ("db-settings", AnyView(Settings(link: DatabasePreview.link(ids.portal, canWrite: true)).frame(width: 1000, height: 900))),
-            ("db-settings-problem", AnyView(Settings(link: DatabasePreview.link(ids.portal, problem: "The server at db.example.com can't be reached. If it needs a VPN, turn that on and test again."), isTesting: true)
+            ("db-connected-write-dark", AnyView(Ask(guesses: [], phase: .connected(writer, script: script)).preferredColorScheme(.dark))),
+            ("db-report-again-dark", AnyView(report(width: 1048, height: 980, again: again).preferredColorScheme(.dark))),
+            ("db-settings", AnyView(Settings(link: writer, script: script).frame(width: 1000, height: 960))),
+            ("db-settings-dark", AnyView(Settings(link: writer, script: script).frame(width: 1000, height: 960).preferredColorScheme(.dark))),
+            ("db-settings-problem", AnyView(Settings(link: Sample.link(ids.portal, problem: "The server at db.example.com can't be reached. If it needs a VPN, turn that on and test again."), script: script, isTesting: true)
                 .frame(width: 668, height: 900))),
-            ("db-rows", AnyView(Rows(lookups: lookups + [DatabasePreview.waiting(ids.portal, request: ids.report)]).frame(width: 780, height: 940)))
+            ("db-rows", AnyView(Rows(lookups: all).frame(width: 780, height: 940))),
+            ("db-rows-dark", AnyView(Rows(lookups: all).frame(width: 780, height: 940).preferredColorScheme(.dark)))
         ]
     }
 
@@ -176,13 +135,14 @@ enum DatabasePictures {
 
     private struct Settings: View {
         let link: DatabaseLink
+        let script: String
         var isTesting = false
         var body: some View {
             ScreenScroll(maxWidth: 1000) {
                 SettingsSection(title: "Database", note: "The app looks things up in it by itself, and only reads.") {
-                    ConnectedDatabase(link: link, script: DatabasePreview.script, isTesting: isTesting, test: {}, change: {}, disconnect: {}, hide: { _ in })
+                    ConnectedDatabase(link: link, script: script, isTesting: isTesting, test: {}, change: {}, disconnect: {}, hide: { _ in })
                 }
-                SettingsSection(title: "Database", note: "Not connected") { NoDatabase(project: "Orders Portal", guesses: [DatabasePreview.guess], isDeclined: false) {} }
+                SettingsSection(title: "Database", note: "Not connected") { NoDatabase(project: "Orders Portal", guesses: [Sample.guess], isDeclined: false) {} }
                 SettingsSection(title: "Database", note: "Declined") { NoDatabase(project: "HR App", guesses: [], isDeclined: true) {} }
             }
         }

@@ -38,6 +38,14 @@ jobs:
           # Without this, the exit code is tail's and a failed test looks green.
           set -o pipefail
           swift test --skip-build --parallel --skip DatabaseKitTests --skip LookupTests --xunit-output results.xml 2>&1 | tail -150
+      - name: TEMPORARY timing
+        if: ${{ !cancelled() }}
+        run: |
+          for load in 0 6; do
+            for _ in $(seq $load); do yes > /dev/null & done
+            for kind in plain plain plain activity activity; do echo "TIMING load $load $kind"; TIMING=$kind swift test --skip-build --filter MeetingRecorderTests/testTiming 2>&1 | grep "^TIMING"; done
+          done
+          pkill yes
       # On their own, because they start many processes and the recorder's tests go by the clock.
       - name: Test look-ups
         if: ${{ !cancelled() }}
