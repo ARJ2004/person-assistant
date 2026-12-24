@@ -49,7 +49,8 @@ private struct RequestScreen: View {
             let before = details?.state
             var now = try RequestDetails.load(requestID, from: model.store, items: model.attention)
             now?.lookups = model.lookups(ofRequest: requestID)
-            now?.databaseLink = model.databaseLink(of: now?.request.projectID)
+            let project = now?.request.projectID
+            now?.databaseLink = model.databaseLink(of: project)
             model.databasePreview?.fill(&now)
             details = now
             isGone = details == nil

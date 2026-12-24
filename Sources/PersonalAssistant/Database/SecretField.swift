@@ -79,11 +79,11 @@ private struct SecretBox: NSViewRepresentable {
 
 /// The hidden and the readable field in one place. Only the one in sight ever holds the text.
 final class SecretFieldPair: NSView {
-    private let hidden = QuietSecureField(), plain = QuietField()
+    private let secure: NSTextField = QuietSecureField(), plain: NSTextField = QuietField()
     private var isPlain = false
     private var hasTakenFocus = false
-    var fields: [NSTextField] { [hidden, plain] }
-    private var current: NSTextField { isPlain ? plain : hidden }
+    var fields: [NSTextField] { [secure, plain] }
+    private var current: NSTextField { isPlain ? plain : secure }
 
     init() {
         super.init(frame: .zero)
