@@ -9,13 +9,16 @@ public struct SpokenSegment: Codable, Sendable, Equatable {
     public var track: RecordingTrack
     /// "You", "Caller", "Caller 1" and so on. The user can rename them.
     public var speaker: String
+    /// What the other model heard, when two were used.
+    public var otherText: String?
 
-    public init(start: TimeInterval, end: TimeInterval, text: String, track: RecordingTrack, speaker: String) {
+    public init(start: TimeInterval, end: TimeInterval, text: String, track: RecordingTrack, speaker: String, otherText: String? = nil) {
         self.start = start
         self.end = end
         self.text = text
         self.track = track
         self.speaker = speaker
+        self.otherText = otherText
     }
 }
 

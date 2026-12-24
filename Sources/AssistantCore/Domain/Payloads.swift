@@ -191,6 +191,27 @@ public struct FoundRequests: Codable, Sendable, Hashable {
     public var requests: [Item]
 }
 
+/// What the AI would change in a stretch of a transcript. `MishearingCheck` decides what's used.
+public struct CorrectionOutput: Codable, Sendable, Hashable {
+    public struct Change: Codable, Sendable, Hashable {
+        /// Words copied from the line.
+        public var heard: String
+        public var meant: String
+        public var sure: Bool
+        public var why: String
+    }
+    public struct Fix: Codable, Sendable, Hashable {
+        public var line: Int
+        public var changes: [Change]
+    }
+    public struct Unclear: Codable, Sendable, Hashable {
+        public var line: Int
+        public var why: String
+    }
+    public var fixes: [Fix]
+    public var unclear: [Unclear]
+}
+
 public struct ChangeOutput: Codable, Sendable, Hashable {
     public struct Command: Codable, Sendable, Hashable {
         public var command: String

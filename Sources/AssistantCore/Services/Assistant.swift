@@ -11,6 +11,7 @@ public final class Assistant: Sendable {
     let databases: DatabaseFlow
     let chatFlow: ChatFlow
     let meetingFlow: MeetingFlow
+    let correctionFlow: CorrectionFlow
     let changeFlow: ChangeFlow
     let setupFlow: SetupFlow
     let scoring: Scoring
@@ -42,6 +43,7 @@ public final class Assistant: Sendable {
         flow = RequestFlow(store: store, paths: paths, databases: databases)
         chatFlow = ChatFlow(store: store, paths: paths, flow: flow)
         meetingFlow = MeetingFlow(store: store, paths: paths, flow: flow)
+        correctionFlow = CorrectionFlow(store: store, paths: paths, flow: flow, meetings: meetingFlow)
         changeFlow = ChangeFlow(store: store, paths: paths, flow: flow, center: center, live: live)
         setupFlow = SetupFlow(store: store, paths: paths, flow: flow)
         scoring = Scoring(store: store, paths: paths, flow: flow)
@@ -322,7 +324,7 @@ public final class Assistant: Sendable {
     public func stopChat(_ chat: RowID) async throws { if let run = try store.openRun(of: chat) { await center.stop(run.id) } }
     /// The draft of the project's guide, while the AI is writing it.
     public func stopSetup(_ project: RowID) async throws { try await stopChat(project) }
-    /// The search for requests in a meeting. A meeting can have several of them.
+    /// The correction of a meeting's text, or the search for requests in it. A meeting can have several runs at once.
     public func stopFinding(in meeting: RowID) async throws {
         for run in try store.runs(of: meeting) where run.state.isOpen { await center.stop(run.id) }
     }
@@ -391,6 +393,7 @@ private final class ResultRouter: RunResultHandler, @unchecked Sendable {
         case .change: fits(ChangeOutput.self) ?? ChangeFlow.problem(with: (try? JSON.decode(ChangeOutput.self, from: answer))?.commandsNeeded ?? [])
         case .setup: fits(SetupOutput.self) ?? ChangeFlow.problem(with: (try? JSON.decode(SetupOutput.self, from: answer))?.checkCommands ?? [])
         case .findRequests: fits(FoundRequests.self)
+        case .correct: fits(CorrectionOutput.self)
         case .score: fits(InvestigateOutput.self)
         case .chat: nil
         default: assistant?.flow.problem(with: answer, of: run)
@@ -414,12 +417,14 @@ private final class ResultRouter: RunResultHandler, @unchecked Sendable {
                 try? assistant.store.update(ended)
             }
         }
+        if run.stage == .correct, let meeting = run.meetingID { await assistant.history.forgetCorrection(of: meeting) }
     }
 
     private func deliver(_ run: Run, _ outcome: RunOutcome, to assistant: Assistant) throws {
         switch run.stage {
         case .chat: try assistant.chatFlow.finish(run, outcome, soFar: assistant.live.snapshot()[run.id]?.text)
         case .findRequests: try assistant.meetingFlow.finish(run, outcome)
+        case .correct: try assistant.correctionFlow.finish(run, outcome)
         case .setup: try assistant.setupFlow.finish(run, outcome)
         case .score: try assistant.scoring.finish(run, outcome)
         case .change: try assistant.changeFlow.finish(run, outcome)

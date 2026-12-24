@@ -68,7 +68,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// Set once the user has read what Codex can't be held to.
     public var acceptedCodexLimits = false
     public var meetingOffer: MeetingOffer = .ask
-    public var speechModelID = "hinglish"
+    public var speechModelID = "best"
+    /// The speech model in use before the default changed, so the app can say what's new. Nil once that's been dealt with.
+    public var speechModelBefore: String?
+    /// Lets the AI put misheard words of a meeting right.
+    public var correctsMeetings = true
     public var ignoredMeetingApps: [String] = []
     public var senders: [String] = []
 
@@ -93,6 +97,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         acceptedCodexLimits = read(.acceptedCodexLimits, base.acceptedCodexLimits)
         meetingOffer = read(.meetingOffer, base.meetingOffer)
         speechModelID = read(.speechModelID, base.speechModelID)
+        speechModelBefore = read(.speechModelBefore, base.speechModelBefore)
+        correctsMeetings = read(.correctsMeetings, base.correctsMeetings)
         ignoredMeetingApps = read(.ignoredMeetingApps, base.ignoredMeetingApps)
         senders = read(.senders, base.senders)
     }

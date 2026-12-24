@@ -243,7 +243,7 @@ final class SpeechModelStoreTests: FolderTestCase {
     }
 
     func testTheCatalogueIsComplete() {
-        XCTAssertEqual(SpeechModel.all.map(\.id), ["hinglish", "multilingual", "small"])
+        XCTAssertEqual(SpeechModel.all.map(\.id), ["best", "hinglish", "multilingual", "small"])
         for model in SpeechModel.all + [.speakers, .tiny] {
             XCTAssertFalse(model.sources.isEmpty)
             XCTAssertGreaterThan(model.downloadSize, 1_000_000)

@@ -42,6 +42,8 @@ public struct RunSpec: Codable, Sendable, Hashable {
     var lookupRoundsLeft: Int?
     /// The look-ups saved for this run come first, and their rows go into the prompt.
     var waitsForLookups: Bool?
+    /// The lines of a meeting that this run may correct.
+    var batch: CorrectionBatch?
 
     public init(access: Access, conversation: ConversationMode, workingFolder: String, extraFolders: [String] = [],
                 prompt: String, rebuildPrompt: String? = nil, rules: String, schema: String?, model: String? = nil, maxTurns: Int,
@@ -52,6 +54,15 @@ public struct RunSpec: Codable, Sendable, Hashable {
         self.model = model; self.maxTurns = maxTurns; self.timeout = timeout; self.quietTimeout = quietTimeout
         self.blockedFiles = blockedFiles; self.images = images
     }
+}
+
+/// A stretch of a transcript. The numbers go on from one batch to the next, so a line has the same one in the whole conversation.
+struct CorrectionBatch: Codable, Sendable, Hashable {
+    /// Counts from 0 in one conversation.
+    var position: Int
+    /// The number the first line has in the prompt.
+    var first: Int
+    var lines: [RowID]
 }
 
 extension RunSpec {

@@ -23,10 +23,13 @@ public struct TranscriptionOptions: Sendable, Equatable {
     public var languages: [String]
     /// Labels each caller, when the speaker model is downloaded.
     public var separatesSpeakers: Bool
+    /// Names and words that may be said, the most useful first.
+    public var words: [String]
 
-    public init(languages: [String] = ["en", "hi"], separatesSpeakers: Bool = true) {
+    public init(languages: [String] = ["en", "hi"], separatesSpeakers: Bool = true, words: [String] = []) {
         self.languages = languages
         self.separatesSpeakers = separatesSpeakers
+        self.words = words
     }
 }
 

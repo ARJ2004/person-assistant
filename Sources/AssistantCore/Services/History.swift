@@ -157,10 +157,17 @@ struct History: Sendable {
 
     func deleteMeeting(_ id: RowID) async throws {
         try await stopRuns(of: id)
+        try await forgetConversations(of: id)
         removeRunFolders(of: id)
         try? FileManager.default.removeItem(at: paths.meeting(id))
         try store.deleteMeetingRow(id)
         emptyWriteAheadFile()
+    }
+
+    /// A correction's conversation holds the whole text of the call, and nothing continues it once the last batch is back.
+    func forgetCorrection(of meeting: RowID) async {
+        guard let runs = try? store.runs(of: meeting), !runs.contains(where: { $0.stage == .correct && $0.state.isOpen }) else { return }
+        try? await forgetConversations(of: meeting)
     }
 
     /// The project's own folder isn't touched (PRJ-1).
@@ -189,7 +196,7 @@ struct History: Sendable {
         try? FileManager.default.removeItem(at: knowledge.localGuide(of: id))
         try? FileManager.default.removeItem(at: knowledge.codeMap(of: id))
         try store.write {
-            try store.database.run("DELETE FROM setting WHERE key = ?", [.text(SetupFlow.key(id))])
+            for key in [SetupFlow.key(id), SpeechWords.key(id)] { try store.database.run("DELETE FROM setting WHERE key = ?", [.text(key)]) }
             try store.database.run("DELETE FROM project WHERE id = ?", [.text(id)])
         }
         emptyWriteAheadFile()

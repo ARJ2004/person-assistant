@@ -5,6 +5,8 @@ public struct Project: Codable, Sendable, Identifiable, Hashable {
     public var name: String
     /// Names and words clients use, for the suggestion made on this Mac.
     public var words: String
+    /// Names and words people say in calls, the most useful first. They help the speech model and the correction after it.
+    public var speechWords: [String]
     /// Nil follows the app's own setting.
     public var engine: EngineID?
     public var guidePath: String?
@@ -19,13 +21,13 @@ public struct Project: Codable, Sendable, Identifiable, Hashable {
     public var createdAt: Date
 
     public init(
-        id: RowID = newID(), name: String, words: String = "", engine: EngineID? = nil,
+        id: RowID = newID(), name: String, words: String = "", speechWords: [String] = [], engine: EngineID? = nil,
         guidePath: String? = nil, replyLanguage: ReplyLanguage = .english,
         skipBriefForQuestions: Bool = true, editor: CodeEditor? = nil,
         blockedFiles: [String] = Project.defaultBlockedFiles, checkCommands: [String] = [],
         archivedAt: Date? = nil, createdAt: Date = Date()
     ) {
-        self.id = id; self.name = name; self.words = words; self.engine = engine
+        self.id = id; self.name = name; self.words = words; self.speechWords = speechWords; self.engine = engine
         self.guidePath = guidePath; self.replyLanguage = replyLanguage
         self.skipBriefForQuestions = skipBriefForQuestions; self.editor = editor
         self.blockedFiles = blockedFiles; self.checkCommands = checkCommands
@@ -249,7 +251,7 @@ public struct ChatMessage: Codable, Sendable, Identifiable, Hashable {
 
 public struct Meeting: Codable, Sendable, Identifiable, Hashable {
     public enum State: String, Codable, Sendable {
-        case recording, recorded, transcribing, ready, finding, sorted, failed
+        case recording, recorded, transcribing, ready, correcting, finding, sorted, failed
     }
     public var id: RowID
     public var title: String
@@ -262,6 +264,44 @@ public struct Meeting: Codable, Sendable, Identifiable, Hashable {
     public var problem: String?
     public var startedAt: Date
     public var endedAt: Date?
+    /// What the text was made with. Nil for text from before 0.2.0.
+    public var textSetup: TextSetup?
+    /// Set while the text is being made again, and when that went wrong. The text that's there stays until the new one is complete.
+    public var textAgain: TextAgain?
+    /// How the correction of this text went. Nil when it wasn't tried.
+    public var correction: CorrectionNote?
+}
+
+/// How a meeting's text was made, so the app can offer to make an older one again.
+public struct TextSetup: Codable, Sendable, Hashable {
+    /// Goes up when the way from sound to text gets better with the same model.
+    public static let current = 2
+    public var model: String
+    public var version: Int
+    public init(model: String, version: Int = TextSetup.current) { self.model = model; self.version = version }
+}
+
+public struct TextAgain: Codable, Sendable, Hashable {
+    public var askedAt: Date
+    /// Nil while it's waiting or going on.
+    public var problem: String?
+}
+
+public struct CorrectionNote: Codable, Sendable, Hashable {
+    /// One for each project of the meeting, because each sees only its own lines.
+    public struct Part: Codable, Sendable, Hashable {
+        public var project: RowID
+        /// The first line that hasn't been read yet. Nil when all of them were.
+        public var next: RowID?
+        public var problem: String?
+    }
+    public var engine: EngineID
+    public var parts: [Part]
+    /// The state the meeting goes back to. Nil when the search for requests comes next.
+    var returnsTo: Meeting.State?
+    /// The user put every line back.
+    public var isPutBack = false
+    public var problem: String? { parts.compactMap(\.problem).first }
 }
 
 public struct Segment: Codable, Sendable, Identifiable, Hashable {
@@ -275,10 +315,30 @@ public struct Segment: Codable, Sendable, Identifiable, Hashable {
     public var projectID: RowID?
     /// The user has checked the names, amounts and numbers.
     public var confirmed: Bool
+    /// What the other speech model heard here, when two were used.
+    public var otherText: String?
+    /// The line as it was first heard. Nil when it was never corrected.
+    public var heardText: String?
+    /// Who changed the line last. Nil when it's as it was heard.
+    public var fix: Fix?
+    /// Set when the AI couldn't tell what was said: why, or what it might be. Empty when it gave no reason.
+    public var unclear: String?
+
+    public enum Fix: String, Codable, Sendable {
+        case assistant, user
+        /// The user put it back to what was heard. The AI leaves it alone from then on.
+        case putBack = "put_back"
+    }
+    /// What the user has changed, checked or put back is never touched.
+    public var isSettled: Bool { confirmed || fix == .user || fix == .putBack }
 }
 
 public struct HeardRequest: Codable, Sendable, Identifiable, Hashable {
-    public enum State: String, Codable, Sendable { case open, kept, dropped, merged }
+    public enum State: String, Codable, Sendable {
+        case open, kept, dropped, merged
+        /// A new search is on. It takes this one's place, or gives it back when it fails.
+        case replaced
+    }
     public var id: RowID
     public var meetingID: RowID
     public var projectID: RowID

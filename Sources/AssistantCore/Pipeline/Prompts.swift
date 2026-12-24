@@ -345,9 +345,13 @@ struct Prompts: Sendable {
 
     // MARK: Meetings and changes
 
-    func findRequests(_ segments: [Segment], meeting: Meeting, project: Project, onlyPart: Bool) -> String {
-        let lines = segments.enumerated().map { "\($0.offset + 1). \($0.element.speaker): \($0.element.text)" }
-        return """
+    /// `taken` are requests from this meeting that the user has already kept.
+    func findRequests(_ segments: [Segment], meeting: Meeting, project: Project, onlyPart: Bool, taken: [HeardRequest] = []) -> String {
+        let lines = segments.enumerated().map { "\($0.offset + 1). \($0.element.speaker)\($0.element.unclear == nil ? "" : " (unclear)"): \($0.element.text)" }
+        let hasUnclear = segments.contains { $0.unclear != nil }
+        let known = Self.section("Already taken from this meeting", taken.isEmpty ? "" : "Don't list these again, also when the words are a little different now.\n"
+                                 + Self.marked("transcript", Self.bullets(taken.map { "\($0.title): \"\($0.quote)\"" })))
+        return Self.join(["""
         # Task
         Below is what was said in a client meeting about \(project.name)\(onlyPart ? ". Only this project's part is shown" : ""). \
         List each thing the client asked to have changed, added, corrected or looked into. Speech was turned into text by a \
@@ -356,10 +360,8 @@ struct Prompts: Sendable {
         For each: a short title in English, a summary of one or two sentences, the exact words that ask for it copied from one \
         line, and that line's number. Leave out small talk, things already agreed as done, and the developer's own ideas unless \
         the client agreed to them. If the same thing is asked for twice, list it once. If nothing was asked for, return an empty list.
-
-        # Transcript
-        \(Self.marked("transcript", lines.joined(separator: "\n")))
-        """
+        """, hasUnclear ? "A line marked (unclear) may hold wrong words, so don't build a request on it alone." : nil, known,
+        "# Transcript\n" + Self.marked("transcript", lines.joined(separator: "\n"))])
     }
 
     static let changeRules = """

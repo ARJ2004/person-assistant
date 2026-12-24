@@ -6,40 +6,52 @@ struct MeetingFlow: Sendable {
     let paths: AppPaths
     let flow: RequestFlow
 
-    /// At least one run for each project, with only that project's part of the transcript (PRJ-5).
+    /// A meeting that's ready to be read by the AI, with each project's own part (PRJ-5).
+    func parts(of id: RowID) throws -> (meeting: Meeting, parts: [(project: Project, lines: [Segment])]) {
+        guard let meeting = try store.meeting(id) else { throw AssistantError("That meeting no longer exists.") }
+        guard !meeting.projectIDs.isEmpty else { throw AssistantError("Choose the project this meeting was about.") }
+        let segments = try store.segments(of: id)
+        guard !segments.isEmpty else { throw AssistantError("There's no text to look through yet.") }
+        guard try !store.runs(of: id).contains(where: { $0.state.isOpen }) else {
+            throw AssistantError(meeting.state == .correcting ? "The app is still correcting this text." : "The app is already looking for requests in this meeting.")
+        }
+        guard meeting.textAgain == nil || meeting.textAgain?.problem != nil else {
+            throw AssistantError("The text of this meeting is being made again. Requests are looked for after that.")
+        }
+        // Text that's marked for a project this meeting no longer belongs to goes to nobody.
+        let parts = try meeting.projectIDs.compactMap { try store.project($0) }
+            .map { (project: $0, lines: Self.part(of: segments, for: $0.id, isShared: meeting.projectIDs.count > 1)) }.filter { !$0.lines.isEmpty }
+        guard !parts.isEmpty else { throw AssistantError("Mark which part of the meeting belongs to which project first.") }
+        return (meeting, parts)
+    }
+
+    /// At least one run for each project, with only that project's part of the transcript.
     func findRequests(in id: RowID) throws {
         try store.write {
-            guard var meeting = try store.meeting(id) else { throw AssistantError("That meeting no longer exists.") }
-            guard !meeting.projectIDs.isEmpty else { throw AssistantError("Choose the project this meeting was about.") }
-            let segments = try store.segments(of: id)
-            guard !segments.isEmpty else { throw AssistantError("There's no text to look through yet.") }
-            let isShared = meeting.projectIDs.count > 1
-            guard try !store.runs(of: id).contains(where: { $0.state.isOpen }) else {
-                throw AssistantError("The app is already looking for requests in this meeting.")
+            var (meeting, parts) = try parts(of: id)
+            // Looking again replaces what nobody has decided on, once there's an answer.
+            let heard = try store.heardRequests(of: id)
+            for var old in heard where old.state == .open {
+                old.state = .replaced
+                try store.save(old)
             }
-            // Text that's marked for a project this meeting no longer belongs to goes to nobody.
-            let parts = try meeting.projectIDs.compactMap { try store.project($0) }
-                .map { ($0, Self.part(of: segments, for: $0.id, isShared: isShared)) }.filter { !$0.1.isEmpty }
-            guard !parts.isEmpty else { throw AssistantError("Mark which part of the meeting belongs to which project first.") }
-            // Looking again replaces what nobody has decided on.
-            for heard in try store.heardRequests(of: id) where heard.state == .open {
-                var dropped = heard
-                dropped.state = .dropped
-                try store.save(dropped)
-            }
-            for (project, piece) in parts.flatMap({ part in Self.pieces(of: part.1).map { (part.0, $0) } }) {
-                let prompt = Prompts(store: store, paths: paths)
-                    .findRequests(piece, meeting: meeting, project: project, onlyPart: isShared)
-                try store.insert(Run(
-                    id: newID(), meetingID: id, projectID: project.id, engine: flow.engine(for: project), stage: .findRequests,
-                    attempt: 1, state: .queued, priority: 1,
-                    spec: RunSpec(access: .nothing, conversation: .oneOff, workingFolder: paths.empty.path, prompt: prompt,
-                                  rules: Prompts.rules, schema: Schemas.findRequests, maxTurns: 6, timeout: 900),
-                    queuedAt: Date()))
+            for (project, lines) in parts {
+                let taken = heard.filter { $0.projectID == project.id && ($0.state == .kept || $0.state == .merged) }
+                for piece in Self.pieces(of: lines) {
+                    let prompt = Prompts(store: store, paths: paths)
+                        .findRequests(piece, meeting: meeting, project: project, onlyPart: meeting.projectIDs.count > 1, taken: taken)
+                    try store.insert(Run(
+                        id: newID(), meetingID: id, projectID: project.id, engine: flow.engine(for: project), stage: .findRequests,
+                        attempt: 1, state: .queued, priority: 1,
+                        spec: RunSpec(access: .nothing, conversation: .oneOff, workingFolder: paths.empty.path, prompt: prompt,
+                                      rules: Prompts.rules, schema: Schemas.findRequests, maxTurns: 6, timeout: 900),
+                        queuedAt: Date()))
+                }
             }
             meeting.state = .finding
             meeting.problem = nil
             try store.save(meeting)
+            try openItem(for: meeting)
         }
     }
 
@@ -75,10 +87,16 @@ struct MeetingFlow: Sendable {
             switch outcome {
             case .answer(let text):
                 let part = Self.part(of: try store.segments(of: id), for: projectID, isShared: meeting.projectIDs.count > 1)
-                let words = part.map { Self.plain($0.text) }
-                for item in try JSON.decode(FoundRequests.self, from: text).requests {
+                let words = part.map { Self.plain($0.text) }, found = try JSON.decode(FoundRequests.self, from: text).requests
+                let heard = try store.allHeardRequests(of: id).filter { $0.projectID == projectID }
+                for old in heard where old.state == .replaced { try store.deleteHeard(old.id) }
+                for item in found {
                     // A quote that isn't really in the transcript is dropped.
                     guard let segment = Self.segment(for: item, in: part, words: words) else { continue }
+                    let same = heard.filter { Self.isSame(item, at: segment, as: $0) }
+                    if same.contains(where: { $0.state == .kept || $0.state == .merged }) { continue }
+                    // Listed once more, so the one that was dropped before doesn't stay beside it.
+                    for old in same where old.state == .dropped { try store.deleteHeard(old.id) }
                     try store.save(HeardRequest(
                         id: newID(), meetingID: id, projectID: projectID, title: String(item.title.prefix(100)),
                         summary: item.summary, quote: item.quote, speaker: segment.speaker, start: segment.start, state: .open))
@@ -88,6 +106,11 @@ struct MeetingFlow: Sendable {
             }
             if try !store.runs(of: id).contains(where: { $0.state.isOpen }) {
                 meeting.state = meeting.problem == nil ? .sorted : .ready
+                // Nothing took their place, so they're still waiting.
+                for var old in try store.allHeardRequests(of: id) where old.state == .replaced {
+                    old.state = .open
+                    try store.save(old)
+                }
                 try openItem(for: meeting)
             }
             try store.save(meeting)
@@ -96,7 +119,7 @@ struct MeetingFlow: Sendable {
 
     private static let letters = CharacterSet.alphanumerics.union(.nonBaseCharacters)
     /// Only letters and digits, so that commas and capitals don't count.
-    private static func plain(_ text: String) -> String {
+    static func plain(_ text: String) -> String {
         var result = String.UnicodeScalarView()
         result.append(contentsOf: text.lowercased().unicodeScalars.filter(letters.contains))
         return String(result)
@@ -113,7 +136,28 @@ struct MeetingFlow: Sendable {
         return words.firstIndex { $0.contains(wanted) }.map { segments[$0] }
     }
 
-    private func openItem(for meeting: Meeting) throws {
+    /// True when the user has already decided on this request. After the text was made again, the words can differ a little.
+    static func isSame(_ item: FoundRequests.Item, at segment: Segment, as known: HeardRequest) -> Bool {
+        if plain(item.quote) == plain(known.quote) { return true }
+        guard known.start >= segment.start - 5, known.start <= segment.end + 5 else { return false }
+        func words(_ text: String) -> Set<String> { Set(WordDiff.keys(of: text).filter { $0.count > 2 }) }
+        func areAlike(_ one: Set<String>, _ other: Set<String>) -> Bool {
+            let least = min(one.count, other.count)
+            return least > 0 && Double(one.intersection(other).count) >= Double(least) * 0.5
+        }
+        return areAlike(words(item.quote), words(known.quote)) || areAlike(words(item.title), words(known.title))
+    }
+
+    /// Keeps the quotes of heard requests true to a line whose words changed.
+    func follow(_ old: Segment, to new: Segment) throws {
+        for var heard in try store.allHeardRequests(of: old.meetingID) where heard.start == old.start && heard.speaker == old.speaker {
+            guard !Self.plain(new.text).contains(Self.plain(heard.quote)) else { continue }
+            heard.quote = WordDiff.quote(heard.quote, from: old.text, to: new.text) ?? new.text
+            try store.save(heard)
+        }
+    }
+
+    func openItem(for meeting: Meeting) throws {
         let open = try store.heardRequests(of: meeting.id).filter { $0.state == .open }
         guard !open.isEmpty else { return try store.close(dedupeKey: "heard:\(meeting.id)") }
         try store.open(AttentionItem(

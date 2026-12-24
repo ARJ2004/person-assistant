@@ -49,17 +49,17 @@ public struct Store: Sendable {
     func save(_ project: Project) throws {
         try write {
             try database.run("""
-                INSERT INTO project (id, name, words, engine, guide_path, reply_language, skip_brief_for_questions,
+                INSERT INTO project (id, name, words, speech_words_json, engine, guide_path, reply_language, skip_brief_for_questions,
                   editor, blocked_json, checks_json, archived_at, created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT (id) DO UPDATE SET name = excluded.name, words = excluded.words,
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT (id) DO UPDATE SET name = excluded.name, words = excluded.words, speech_words_json = excluded.speech_words_json,
                   engine = excluded.engine, guide_path = excluded.guide_path,
                   reply_language = excluded.reply_language,
                   skip_brief_for_questions = excluded.skip_brief_for_questions, editor = excluded.editor,
                   blocked_json = excluded.blocked_json, checks_json = excluded.checks_json,
                   archived_at = excluded.archived_at
                 """, [
-                .text(project.id), .text(project.name), .text(project.words), DBValue(project.engine?.rawValue),
+                .text(project.id), .text(project.name), .text(project.words), .text(try JSON.encode(project.speechWords)), DBValue(project.engine?.rawValue),
                 DBValue(project.guidePath), .text(project.replyLanguage.rawValue),
                 DBValue(project.skipBriefForQuestions), DBValue(project.editor?.rawValue),
                 .text(try JSON.encode(project.blockedFiles)), .text(try JSON.encode(project.checkCommands)),
@@ -79,7 +79,7 @@ public struct Store: Sendable {
     private static func project(_ row: DBRow) throws -> Project {
         Project(
             id: try row.text("id"), name: try row.text("name"), words: try row.text("words"),
-            engine: row.value("engine"), guidePath: row.string("guide_path"),
+            speechWords: try row.json("speech_words_json") ?? [], engine: row.value("engine"), guidePath: row.string("guide_path"),
             replyLanguage: row.value("reply_language") ?? .english,
             skipBriefForQuestions: row.bool("skip_brief_for_questions"), editor: row.value("editor"),
             blockedFiles: try row.json("blocked_json") ?? [], checkCommands: try row.json("checks_json") ?? [],

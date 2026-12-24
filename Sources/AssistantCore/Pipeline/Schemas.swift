@@ -148,6 +148,24 @@ enum Schemas {
         ]))]))
     }
 
+    static var correct: String {
+        text(object([
+            "fixes": list(object([
+                "line": ["type": "integer", "description": "The number at the start of the line"],
+                "changes": list(object([
+                    "heard": string("The words as they stand in the line, copied exactly, and no more than have to change"),
+                    "meant": string("What was really said, with the same number of words or nearly so"),
+                    "sure": ["type": "boolean", "description": "False when it's a guess"],
+                    "why": string("At most ten words")
+                ]), min: 1, max: 20)
+            ]), max: 200),
+            "unclear": list(object([
+                "line": ["type": "integer", "description": "The number at the start of the line"],
+                "why": string("What can't be made out, in at most ten plain words")
+            ]), max: 200)
+        ]))
+    }
+
     static var change: String {
         text(object([
             "summary": string("What changed, in two or three sentences"),

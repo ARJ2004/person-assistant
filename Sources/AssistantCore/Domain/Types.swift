@@ -98,6 +98,8 @@ public enum Stage: String, Codable, Sendable {
     case change
     case chat
     case findRequests = "find_requests"
+    /// Puts misheard words of a meeting's text right.
+    case correct = "correct_transcript"
     case setup
     case score
 }

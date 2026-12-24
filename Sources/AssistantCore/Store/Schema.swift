@@ -2,7 +2,7 @@ import Foundation
 
 /// Numbered steps. A step is never edited once it has been released: add a new one.
 enum Schema {
-    static let steps: [String] = [first, databases]
+    static let steps: [String] = [first, databases, speech]
 
     static func migrate(_ database: Database, backupFolder: URL?, steps: [String] = Schema.steps) throws {
         let current = try database.query("PRAGMA user_version").first?.int("user_version") ?? 0
@@ -20,6 +20,21 @@ enum Schema {
             }
         }
     }
+
+    /// Version 0.2.0. Corrections of a meeting's text, the words a project expects in calls, and the new speech model for those
+    /// who never picked another one than the old default.
+    private static let speech = """
+    ALTER TABLE segment ADD COLUMN other_text TEXT;
+    ALTER TABLE segment ADD COLUMN heard_text TEXT;
+    ALTER TABLE segment ADD COLUMN fix TEXT;
+    ALTER TABLE segment ADD COLUMN unclear TEXT;
+    ALTER TABLE project ADD COLUMN speech_words_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE meeting ADD COLUMN text_setup_json TEXT;
+    ALTER TABLE meeting ADD COLUMN text_again_json TEXT;
+    ALTER TABLE meeting ADD COLUMN correction_json TEXT;
+    UPDATE setting SET value_json = json_set(value_json, '$.speechModelID', 'best', '$.speechModelBefore', 'hinglish')
+      WHERE key = 'app' AND json_valid(value_json) AND COALESCE(json_extract(value_json, '$.speechModelID'), 'hinglish') = 'hinglish';
+    """
 
     /// Version 0.2.0. What's safe to show about a project's database, and every look-up with its rows.
     private static let databases = """

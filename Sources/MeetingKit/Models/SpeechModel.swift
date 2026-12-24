@@ -38,7 +38,21 @@ struct ModelSource: Hashable, Sendable {
 
 extension SpeechModel {
     /// The models to offer, best first for mixed Hindi and English.
-    public static let all: [SpeechModel] = [hinglish, multilingual, small]
+    public static let all: [SpeechModel] = [best, hinglish, multilingual, small]
+
+    /// Contract stub. The real one comes with the speech engine.
+    public static let best = SpeechModel(
+        id: "best",
+        name: "Best for calls in English and Hindi",
+        summary: "Two models work together: one for English, one for Hindi and mixed speech.",
+        downloadSize: multilingual.downloadSize + hinglish.downloadSize,
+        credit: "The two models listed below.",
+        language: .detected,
+        sources: multilingual.sources + hinglish.sources
+    )
+
+    /// The models it's made of. Itself for a single one.
+    public var parts: [SpeechModel] { self == .best ? [.multilingual, .hinglish] : [self] }
 
     public static let hinglish = SpeechModel(
         id: "hinglish",

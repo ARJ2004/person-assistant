@@ -32,7 +32,7 @@ struct ProjectKnowledge: Sendable {
     }
 
     /// The first 100 KB, which is more than is ever used.
-    private static func start(of file: URL) -> String? {
+    static func start(of file: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
         let limit = 100_000, data = (try? handle.read(upToCount: limit)) ?? Data()
