@@ -4,16 +4,22 @@ Measured on December 24, 2026, on open recordings of real speech. The app's defa
 
 ## What changed
 
-The default before was one model, Whisper-Hindi2Hinglish-Prime. On English with an Indian accent it left out more than half of the words and wrote "nan" for whole stretches. "Before" and "now" are on the same sound, in the half of the recordings that wasn't used to choose anything.
+The default before was one model, Whisper-Hindi2Hinglish-Prime. On the first half of the recordings it left out more than half of the English words and wrote "nan" for whole stretches. "Before" and "now" are on the same sound, in the half of the recordings that wasn't used to choose anything.
 
 | Word errors, in percent. Lower is better | Before | Now |
 | --- | --- | --- |
-| Meeting, first part: English talk, then mixed sentences (227 words) | 22.9 | **14.1** |
-| Meeting, second part: MEETING2WORDS | 35.1 | **MEETING2** |
-| Mixed sentences alone (157 words) | 31.8 | **28.7** |
-| Hindi alone (83 words) | 13.3 | **9.6** |
+| **Meeting of four minutes, all 468 words** | **29.0** | **20.4** |
+| English talk in it (173 words) | 30.1 | 20.8 |
+| Mixed sentences in it (199 words) | 28.1 | 24.6 |
+| Hindi in it (83 words) | 28.9 | 9.6 |
+| Words of the meeting that are missing | 13.4 | 5.3 |
+| Letters of the meeting that are wrong | 23.6 | 15.3 |
+| Mixed sentences alone (157 words) | 31.8 | 28.7 |
+| Hindi alone (83 words) | 13.3 | 9.6 |
 
-"Now" is the app's whole way: written to its sound files, cut up, given to both models, filtered and joined. "Before" is the old model with the old way of cutting, without a filter.
+"Now" is the app's whole way: written to its sound files, cut up, given to both models, filtered and joined. "Before" is the old model with the old way of cutting, without the filter, which drops "nan" since then. The gain on mixed sentences is small, and could partly be chance.
+
+The first run of "now" gave 20.0 for the meeting. A test with made-up voices then showed that a caller's sentence got lost after a pause of two seconds, so the longest pause inside a stretch went from 2 to 1.5 seconds, as it was before. The table is from after that change.
 
 ## How it decides
 
@@ -57,7 +63,7 @@ On three minutes of English talk, with the 1.6 GB model:
 
 Differences of a point or two are chance here. So padding, level and 32 kbit/s stay as they were. The last three rows are on other speakers than the first two.
 
-Words to expect are passed on, because the risk that worried us didn't show: none of the twelve words that nobody said was written, on the English call and in a sentence full of made-up terms. A gain isn't shown either. The words said were ones that the model knew already. At most 60 tokens are used, since WhisperKit counts the prompt and the answer together. Retries and their limits stayed at the values from before and weren't compared.
+Words to expect are passed on, because the risk that worried us didn't show: none of the words that nobody said was written, neither the twelve on the English call nor three in a made-up sentence by a Mac's voice. A gain isn't shown either. The words said were ones that the model knew already. In the made-up sentence, the list changed "chalan" to "challan". They go to the general model only. At most 60 tokens are used, since WhisperKit counts the prompt and the answer together. Retries and their limits stayed at the values from before and weren't compared.
 
 ## What this doesn't show
 
@@ -67,7 +73,7 @@ Words to expect are passed on, because the risk that worried us didn't show: non
 - The Hinglish models may know some of it. Apex was trained on "open-source and proprietary" recordings that its makers don't name, and FLEURS, Common Voice and MUCS are open. OpenAI doesn't list Whisper's recordings either.
 - The Hindi numbers are rough. Hindi in either script is first written in English letters by a simple scheme, and words that sound nearly alike count as the same. A wrong ending can pass, and "File" written in Hindi letters can fail against "file". Don't compare them with numbers from elsewhere.
 - Apex sometimes skips part of a long Hindi stretch.
-- The Macs of GitHub have no Neural Engine, so nothing here says how fast it is on a real one. There, the first pass took about seven times as long as the sound.
+- The Macs of GitHub have no Neural Engine, so nothing here says how fast it is on a real one. There, both passes together took 8 to 14 times as long as the sound. Time it on a Mac before promising anything.
 
 ## Other models
 
