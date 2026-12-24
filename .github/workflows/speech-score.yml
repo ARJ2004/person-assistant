@@ -43,11 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { half: b, model: best, passes: "app+calls=meeting+until=126.5" }
-          - { half: b, model: best, passes: "app+calls=meeting+from=126.5+until=244.5" }
-          - { half: b, model: best, passes: "app+calls=hindi+until=110" }
-          - { half: b, model: best, passes: "app+calls=mixed+until=110" }
-          - { half: b, model: hinglish-apex, passes: "en+pause=1.5+calls=hindi,mixed+until=150" }
+          - { half: b, model: tiny, passes: "" }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4
@@ -76,7 +72,7 @@ jobs:
         run: |
           set -o pipefail
           sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
-          swift test --skip-build --filter SpeechScoreTests 2>&1 | grep -E "SCORE|error:|Test Case"
+RUN_SPEECH_TESTS=1 swift test --skip-build --filter "RealSpeechTests/(testLooks|testTellsTwo)" 2>&1 | grep -E "SPEECH|error:|Test Case"
       - name: What it heard
         if: always()
         run: |

@@ -157,6 +157,36 @@ final class RealSpeechTests: FolderTestCase {
         assertHears(["report", "customer", "monday"], in: segments.filter { $0.track == .call })
     }
 
+    func testLooksIntoTheLostLine() async throws {
+        let store = store()
+        try await download(.tiny, into: store)
+        let gap = Tone.silence(seconds: 2)
+        let audio = try say("Good morning. I wanted to talk about the order list. It takes a long time to open.", voice: "Samantha") + gap
+            + say("Yes, we saw the same thing yesterday. The search box is also not working for old orders.", voice: "Rishi") + gap
+        let pieces = try result(call: audio).callPieces
+        for round in 0..<3 {
+            let engine = try await WhisperEngine(model: .tiny, folder: store.location(of: .tiny))
+            var chunker = SpeechChunker(), runs = LanguageRuns(), offset = 0.0, chunks: [SpeechChunk] = [], found: [LanguageRuns.Run] = []
+            for piece in pieces {
+                let samples = try AudioReader.samples(of: piece)
+                chunks += chunker.add(samples, at: piece.startOffset); offset = piece.end
+            }
+            chunks += chunker.finish()
+            for chunk in chunks {
+                let guess = try await engine.language(of: chunk.samples, among: ["en", "hi"])
+                report("round \(round) piece \(chunk.start) \(chunk.duration) \(guess) takes \(runs.takes(chunk)) end \(offset)")
+                if let run = runs.add(chunk, runs.takes(chunk) ? nil : guess) { found.append(run) }
+            }
+            if let run = runs.finish() { found.append(run) }
+            for run in found {
+                for languages in [[run.guess?.code ?? "en"], ["en"]] {
+                    let raw = try await engine.transcribe(run.chunk.samples, languages: languages, words: [])
+                    report("  run \(run.chunk.start) \(run.chunk.duration) \(languages) \(raw)")
+                }
+            }
+        }
+    }
+
     func testNoiseBecomesNothing() async throws {
         let store = store()
         try await download(.tiny, into: store)
