@@ -212,12 +212,12 @@ public actor Transcriber {
         for index in tracks.indices where heard[index].stretches.contains(where: \.needsSecond) {
             // The same sound with the same languages is cut the same way, so none of it has to stay in memory.
             let guesses = heard[index].guesses
-            var piece = 0, next = 0
+            var asked = 0, next = 0
             try await forEachRun(
                 in: tracks[index],
                 language: { _ in
-                    defer { piece += 1 }
-                    return guesses.indices.contains(piece) ? guesses[piece] : nil
+                    defer { asked += 1 }
+                    return guesses.indices.contains(asked) ? guesses[asked] : nil
                 },
                 body: { run in
                     defer { next += 1 }
@@ -268,14 +268,14 @@ public actor Transcriber {
             }
             for chunk in chunks {
                 try Task.checkCancellation()
-                if let run = runs.add(chunk, try await language(chunk)) { try await body(run) }
+                if let run = runs.add(chunk, runs.takes(chunk) ? nil : try await language(chunk)) { try await body(run) }
                 onTime(finished + min(max(0, chunk.start - piece.startOffset), piece.duration))
             }
             finished += piece.duration
             onTime(finished)
         }
         for chunk in chunker.finish() {
-            if let run = runs.add(chunk, try await language(chunk)) { try await body(run) }
+            if let run = runs.add(chunk, runs.takes(chunk) ? nil : try await language(chunk)) { try await body(run) }
         }
         if let run = runs.finish() { try await body(run) }
     }
@@ -326,7 +326,7 @@ private struct Track {
 
 /// What was heard on one side.
 private struct Heard {
-    /// The language of each piece, in order.
+    /// The language of each piece that was asked for, in order.
     var guesses: [LanguageGuess?] = []
     var stretches: [Stretch] = []
 }

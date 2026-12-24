@@ -54,9 +54,8 @@ enum DatabaseWords {
     }
     static let writeDetail = "The app reads only, in a read-only session. A user that can't write at all is safer still."
 
-    /// Columns the app leaves out in every project, by what their names hold.
-    static let alwaysHidden = ["password", "secret", "token", "otp", "pin", "api_key", "private_key", "hash", "salt", "aadhaar", "aadhar", "pan",
-                               "card", "cvv", "account_number", "ifsc"]
+    /// Which columns are left out in every project. The words are the ones that the look-ups themselves go by.
+    static let alwaysHidden = "What's in a column with one of these words in its name never leaves the database: \(HiddenColumns.names.joined(separator: ", "))."
 }
 
 extension Lookup {

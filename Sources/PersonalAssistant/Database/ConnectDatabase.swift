@@ -3,58 +3,30 @@ import SwiftUI
 
 /// Asks for the connection string of a project's database. Always the same size, and what's inside scrolls.
 struct ConnectDatabaseSheet: View {
-    let ask: DatabaseAsk
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    /// Only here and in the field. Never in what's kept of unfinished typing.
-    @State private var text = ""
-    @State private var isShown = false
-    @State private var sshHost = ""
-    @State private var usesSSH = false
-    @State private var phase = ConnectDatabaseForm.Phase.asking
-    @State private var problem: String?
-    @State private var work: Task<Void, Never>?
+    @State private var sheet: ConnectModel
+
+    init(ask: DatabaseAsk) { _sheet = State(initialValue: ConnectModel(ask)) }
 
     var body: some View {
+        let ask = sheet.ask, project = model.project(ask.project)
         ConnectDatabaseForm(
-            project: model.project(ask.project)?.name ?? "this project", guesses: model.databaseGuesses[ask.project],
-            subscription: model.engine(of: model.project(ask.project)).subscriptionName, isChange: ask.isChange, canLookAgain: ask.request != nil,
-            phase: phase, problem: problem, text: $text, isShown: $isShown, sshHost: $sshHost, usesSSH: $usesSSH, actions: actions)
-            .task { await model.findDatabase(of: ask.project, again: true) }
-            .onDisappear {
-                work?.cancel()
-                text = ""
-            }
-            .interactiveDismissDisabled(phase == .connecting || phase == .stopping)
+            project: project?.name ?? "this project", guesses: model.databaseGuesses[ask.project],
+            subscription: model.engine(of: project).subscriptionName, isChange: ask.isChange, canLookAgain: ask.request != nil,
+            phase: sheet.phase, problem: sheet.problem, text: $sheet.text, isShown: $sheet.isShown, sshHost: $sheet.sshHost, usesSSH: $sheet.usesSSH, actions: actions)
+            .task { await sheet.begin(model) }
+            .onDisappear { sheet.end() }
+            .interactiveDismissDisabled(sheet.phase == .connecting || sheet.phase == .stopping)
     }
 
     private var actions: ConnectDatabaseForm.Actions {
-        .init(connect: connect, stop: { phase = .stopping; work?.cancel() }, close: { dismiss() },
-              decline: { model.declineDatabase(of: ask.project); dismiss() },
+        .init(connect: { sheet.connect(model) }, stop: { sheet.stop() }, close: { dismiss() },
+              decline: { model.declineDatabase(of: sheet.ask.project); dismiss() },
               lookAgain: {
-                  if let request = ask.request { model.perform { try await model.assistant.investigateWithDatabase(request) } }
+                  if let request = sheet.ask.request { model.investigateWithDatabase(request) }
                   dismiss()
               })
-    }
-
-    private func connect() {
-        let string = text.trimmingCharacters(in: .whitespacesAndNewlines), host = sshHost.trimmingCharacters(in: .whitespaces)
-        guard phase == .asking, !string.isEmpty else { return }
-        phase = .connecting
-        problem = nil
-        work = Task {
-            do {
-                let link = try await model.assistant.connectDatabase(string, sshHost: usesSSH && !host.isEmpty ? host : nil, for: ask.project)
-                text = ""
-                isShown = false
-                phase = .connected(link, script: link.canWrite == true ? model.assistant.readOnlyUserScript(for: link) : "")
-                model.refresh()
-            } catch {
-                // Pressing Cancel isn't a fault.
-                if !Task.isCancelled { problem = error.localizedDescription }
-                phase = .asking
-            }
-        }
     }
 }
 
@@ -215,7 +187,7 @@ private struct DatabaseConnected: View {
                 Text(DatabaseWords.writeDetail).font(.control).lineSpacing(2).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
                 if !script.isEmpty {
                     Text("To make one, an administrator of the database runs this. Then connect with the new user.").font(.control).fixedSize(horizontal: false, vertical: true)
-                    ReadOnlyScript(text: script)
+                    ReadOnlyScript(text: script, maxHeight: 112)
                 }
             }.waitingPanel()
         }
@@ -225,9 +197,10 @@ private struct DatabaseConnected: View {
 /// The script that makes a user who can only read, for a person to run.
 struct ReadOnlyScript: View {
     let text: String
+    var maxHeight: CGFloat = 190
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CodeBox(text: text, maxHeight: 170).clipShape(RoundedRectangle(cornerRadius: 6))
+            CodeBox(text: text, maxHeight: maxHeight).clipShape(RoundedRectangle(cornerRadius: 6))
             CopyButton("Copy script", text: text)
         }
     }

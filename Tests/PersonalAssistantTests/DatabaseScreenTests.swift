@@ -92,23 +92,23 @@ final class DatabaseScreenTests: AssistantTestCase {
 
     func testAnItemOpensTheSheetAndHoldsUpNoRequest() throws {
         let ids = try DemoData.fill(assistant), model = AppModel(assistant: assistant)
-        try assistant.store.open(AttentionItem(id: "db", requestID: ids.working, projectID: ids.portal, kind: .database, need: "Connect the database", why: "Seen in package.json",
+        try assistant.store.open(AttentionItem(id: "db", requestID: ids.preparing, projectID: ids.hr, kind: .database, need: "Connect the database", why: "Seen in composer.json",
                                                blocksWork: false, payload: "{}", dedupeKey: "database", createdAt: Date()))
         model.refresh()
-        XCTAssertTrue(model.working.contains { $0.id == ids.working }, "It doesn't wait for the database")
+        XCTAssertTrue(model.working.contains { $0.id == ids.preparing }, "It doesn't wait for the database")
         let row = try XCTUnwrap(HomePage(model, project: nil).waiting.first { $0.id == "db" })
         XCTAssertEqual(row.title, "Connect the database")
-        guard case .database(ids.portal) = row.action else { return XCTFail("It has no Connect button") }
+        guard case .database(ids.hr) = row.action else { return XCTFail("It has no Connect button") }
         model.open(row.item)
-        XCTAssertEqual(model.askingDatabase, DatabaseAsk(project: ids.portal))
+        XCTAssertEqual(model.askingDatabase, DatabaseAsk(project: ids.hr))
         XCTAssertEqual(model.screen, .home)
 
         // With one that's connected, the item is about a problem.
         model.askingDatabase = nil
-        model.databasePreview = DatabasePreview(ids)
+        try assistant.store.save(DatabaseLink(projectID: ids.hr, kind: .mysql, host: "db.example.com", port: 3306, database: "hr", problem: "Nothing answers."))
         model.open(row.item)
         XCTAssertNil(model.askingDatabase)
-        XCTAssertEqual(model.screen, .projectSettings(ids.portal))
+        XCTAssertEqual(model.screen, .projectSettings(ids.hr))
     }
 
     func testTheReportSaysWhenNobodyLooked() throws {
@@ -127,12 +127,18 @@ final class DatabaseScreenTests: AssistantTestCase {
         XCTAssertEqual(found.others.count, 1)
     }
 
-    func testMadeUpDatabasesNeverReachTheRealApp() throws {
+    func testTheScreensShowWhatIsSavedAndNothingElse() throws {
         let model = AppModel(assistant: assistant), project = newID()
         try assistant.store.save(Project(id: project, name: "Orders Portal"))
-        XCTAssertNil(model.databasePreview)
         XCTAssertNil(model.databaseLink(of: project))
         XCTAssertFalse(model.isDatabaseDeclined(project))
+        XCTAssertEqual(model.lookups(ofRequest: project), [])
+
+        let ids = try DemoData.fill(assistant)
+        XCTAssertEqual(model.databaseLink(of: ids.portal)?.database, "orders_portal")
+        XCTAssertEqual(model.lookups(ofRequest: ids.report).map(\.label), ["L1", "L2", "L3"])
+        XCTAssertEqual(model.lookups(ofChat: ids.chat).map(\.label), ["L1"])
+        XCTAssertNil(model.databaseLink(of: ids.hr))
     }
 }
 

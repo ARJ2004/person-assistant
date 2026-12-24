@@ -78,7 +78,7 @@ struct NoticeRow<Actions: View>: View {
                     Text(verbatim: detail).font(.control).lineSpacing(2).foregroundStyle(Theme.second).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                WrappingRow { actions }.padding(.top, 6)
+                if Actions.self != EmptyView.self { WrappingRow { actions }.padding(.top, 6) }
             }
             Spacer(minLength: 0)
         }

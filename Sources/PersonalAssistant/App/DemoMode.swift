@@ -27,8 +27,6 @@ final class DemoMode {
     }
 
     func begin(_ model: AppModel, quickPaste: QuickPasteController) {
-        model.databasePreview = ids.map(DatabasePreview.init)
-        model.refresh()
         if let rehearsal = Rehearsal.fromArguments() { return rehearsal.begin(model) }
         guard let pictures, let ids else { return }
         try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
@@ -58,16 +56,17 @@ final class DemoMode {
                 }
             }
             NSApp.appearance = NSAppearance(named: .aqua)
-            await takeNarrow(window, model, screens, project: ids.portal, to: pictures)
+            await takeNarrow(window, model, screens, ids, to: pictures)
             quickPaste.show(draft: ShellPictures.draft(model))
             try? await Task.sleep(for: .milliseconds(700))
             if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
             quickPaste.hide()
-            for (title, view, height) in [("tall-report", AnyView(RequestView(requestID: ids.report)), 4300.0), ("tall-meeting", AnyView(MeetingView(meetingID: ids.meeting)), 1300),
-                                          ("tall-change", AnyView(RequestView(requestID: ids.change)), 1500)] {
+            for (title, view, height) in [("tall-report", AnyView(RequestView(requestID: ids.report)), 4300.0), ("tall-report-dark", AnyView(RequestView(requestID: ids.report)), 4300),
+                                          ("tall-meeting", AnyView(MeetingView(meetingID: ids.meeting)), 1300), ("tall-change", AnyView(RequestView(requestID: ids.change)), 1500)] {
                 let frame = NSRect(x: 0, y: 0, width: 1048, height: height)
                 let tall = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
                 tall.isReleasedWhenClosed = false
+                if title.hasSuffix("-dark") { tall.appearance = NSAppearance(named: .darkAqua) }
                 tall.contentView = NSHostingView(rootView: view.frame(width: 1048, height: height).environment(model))
                 tall.setFrame(frame, display: true)
                 tall.orderFrontRegardless()
@@ -96,7 +95,7 @@ final class DemoMode {
     }
 
     /// The smallest window, with Claude Code signed out, long titles and Hindi.
-    private func takeNarrow(_ window: NSWindow, _ model: AppModel, _ screens: [(String, Screen)], project: RowID, to pictures: URL) async {
+    private func takeNarrow(_ window: NSWindow, _ model: AppModel, _ screens: [(String, Screen)], _ ids: DemoData.Ids, to pictures: URL) async {
         let usual = window.frame
         window.setFrame(NSRect(x: 0, y: 0, width: 900, height: 640), display: true)
         let wanted = ["home", "questions", "brief", "report", "change", "stuck", "chat", "history", "project-settings"]
@@ -105,13 +104,13 @@ final class DemoMode {
             try? await Task.sleep(for: .milliseconds(600))
             Self.capture(window, to: pictures.appendingPathComponent("narrow-\(title).png"))
         }
-        model.askingDatabase = DatabaseAsk(project: project)
+        model.askingDatabase = DatabaseAsk(project: ids.hr)
         try? await Task.sleep(for: .milliseconds(900))
         if let sheet = window.attachedSheet { Self.capture(sheet, to: pictures.appendingPathComponent("narrow-database-sheet.png")) } else { print("demo: no sheet") }
         model.askingDatabase = nil
         try? await Task.sleep(for: .milliseconds(500))
         model.pretend(ShellPictures.signedOut, for: .claudeCode)
-        for (title, screen) in ShellPictures.longWords(model, project: project) + [("long-home", .home), ("signed-out-new-chat", .chat(nil))] {
+        for (title, screen) in ShellPictures.longWords(model, project: ids.portal) + [("long-home", .home), ("signed-out-new-chat", .chat(nil))] {
             model.screen = screen
             try? await Task.sleep(for: .milliseconds(600))
             Self.capture(window, to: pictures.appendingPathComponent("narrow-\(title).png"))

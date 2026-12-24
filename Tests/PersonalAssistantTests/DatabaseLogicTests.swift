@@ -30,6 +30,14 @@ final class DatabaseWordsTests: XCTestCase {
         XCTAssertEqual(DatabaseWords.name(of: DatabaseLink(projectID: "p", kind: .mysql, host: "db.example.com", database: "hr")), "hr on db.example.com")
     }
 
+    func testEveryWordThatHidesAColumnIsShownAndHides() {
+        let hidden = HiddenColumns()
+        for word in HiddenColumns.names {
+            XCTAssertTrue(DatabaseWords.alwaysHidden.contains(" \(word)"), word)
+            for name in [word, "customer_\(word)", word.replacingOccurrences(of: "_", with: ""), "\(word)_2"] { XCTAssertTrue(hidden.hides(name), name) }
+        }
+    }
+
     func testASentenceEndsOnce() {
         XCTAssertEqual("It stopped".closed, "It stopped.")
         XCTAssertEqual("It stopped.".closed, "It stopped.")

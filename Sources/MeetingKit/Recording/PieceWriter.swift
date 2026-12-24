@@ -7,7 +7,8 @@ import Foundation
 /// plays up to its last block. An .m4a would be lost whole, because its index is written at the end.
 /// Not thread-safe: its track's queue is the only one that uses it.
 final class PieceWriter {
-    static let bitRate: UInt32 = 64_000
+    /// Twice as much made no difference to the speech models (docs/SPEECH.md).
+    static let bitRate: UInt32 = 32_000
 
     private let folder: URL
     private let track: RecordingTrack
@@ -135,14 +136,10 @@ final class PieceWriter {
         guard ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &size, &converter) == noErr,
               let converter
         else { return }
-        // Not every version of the encoder goes this high at 16 kHz, so the next lower one is tried too.
-        let isSet = [bitRate, bitRate * 3 / 4].contains { rate in
-            var rate = rate
-            return AudioConverterSetProperty(
-                converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size), &rate
-            ) == noErr
-        }
-        guard isSet else { return }
+        var rate = bitRate
+        guard AudioConverterSetProperty(
+            converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size), &rate
+        ) == noErr else { return }
         // Tells the file that its converter has changed.
         var noConfiguration: UnsafeRawPointer?
         ExtAudioFileSetProperty(

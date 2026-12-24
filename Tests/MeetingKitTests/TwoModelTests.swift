@@ -85,15 +85,15 @@ final class TwoModelTests: FolderTestCase {
 
     func testEachStretchGetsItsModel() async throws {
         let progress = Collector<SpeechProgress>()
-        let result = try await transcriber().transcribe(recording(own: 300, call: [800, 200, 900]), model: .best) { progress.add($0) }
-        XCTAssertEqual(result.map(\.text), ["general 300", "hinglish 800", "general 200", "hinglish 900"])
-        XCTAssertEqual(result.map(\.otherText), [nil, "general 800", nil, "general 900"])
+        let result = try await transcriber().transcribe(recording(own: 300, call: [700, 200, 900]), model: .best) { progress.add($0) }
+        XCTAssertEqual(result.map(\.text), ["general 300", "hinglish 700", "general 200", "hinglish 900"])
+        XCTAssertEqual(result.map(\.otherText), [nil, "general 700", nil, "general 900"])
         XCTAssertEqual(result.map(\.speaker), ["You", "Caller", "Caller", "Caller"])
         for (segment, start) in zip(result, [4.0, 8, 15, 22]) { XCTAssertEqual(segment.start, start, accuracy: 0.1) }
         // The first is out of memory before the second comes in, and the second doesn't hear what is clearly English.
         XCTAssertEqual(calls.values, [
-            "multilingual loaded", "general 300 en ", "general 800 hi ", "general 200 en ", "general 900 hi ", "general unloaded",
-            "hinglish-apex loaded", "hinglish 800 en,hi ", "hinglish 900 en,hi "
+            "multilingual loaded", "general 300 en ", "general 700 hi ", "general 200 en ", "general 900 hi ", "general unloaded",
+            "hinglish-apex loaded", "hinglish 700 en,hi ", "hinglish 900 en,hi "
         ])
         let fractions = progress.values.map(\.fraction)
         XCTAssertEqual(fractions, fractions.sorted())
@@ -111,8 +111,8 @@ final class TwoModelTests: FolderTestCase {
 
     /// The answer comes in another language, half a breath after the question.
     func testALanguageSwitchWithoutALongPause() async throws {
-        let result = try await transcriber().transcribe(recording(own: 300, call: [200, 200, 800, 300], pause: 0.8), model: .best)
-        XCTAssertEqual(result.map(\.text), ["general 300", "general 200", "hinglish 800", "general 300"])
+        let result = try await transcriber().transcribe(recording(own: 300, call: [200, 200, 700, 300], pause: 0.8), model: .best)
+        XCTAssertEqual(result.map(\.text), ["general 300", "general 200", "hinglish 700", "general 300"])
         for (segment, start) in zip(result, [4.0, 8, 15.6, 19.4]) { XCTAssertEqual(segment.start, start, accuracy: 0.1) }
     }
 
@@ -123,27 +123,27 @@ final class TwoModelTests: FolderTestCase {
     }
 
     func testAHindiCallIsWrittenByTheHinglishModel() async throws {
-        let result = try await transcriber().transcribe(recording(own: 700, call: [800, 900]), model: .best)
-        XCTAssertEqual(result.map(\.text), ["hinglish 700", "hinglish 800", "hinglish 900"])
+        let result = try await transcriber().transcribe(recording(own: 600, call: [700, 900]), model: .best)
+        XCTAssertEqual(result.map(\.text), ["hinglish 600", "hinglish 700", "hinglish 900"])
     }
 
     func testTheOtherTextStandsInForNothing() async throws {
         hinglish.answer = { $0 == 900 ? "nan" : "hinglish \(Int($0))" }
-        general.answer = { $0 == 800 ? "" : "general \(Int($0))" }
-        let result = try await transcriber().transcribe(recording(own: 300, call: [900, 800]), model: .best)
-        XCTAssertEqual(result.map(\.text), ["general 300", "general 900", "hinglish 800"])
+        general.answer = { $0 == 700 ? "" : "general \(Int($0))" }
+        let result = try await transcriber().transcribe(recording(own: 300, call: [900, 700]), model: .best)
+        XCTAssertEqual(result.map(\.text), ["general 300", "general 900", "hinglish 700"])
         XCTAssertEqual(result.map(\.otherText), [nil, nil, nil])
     }
 
     func testWorksWithThePartThatIsHere() async throws {
-        let withHinglish = try await transcriber([.hinglish]).transcribe(recording(own: 300, call: [800]), model: .best)
-        XCTAssertEqual(withHinglish.map(\.text), ["hinglish 300", "hinglish 800"])
+        let withHinglish = try await transcriber([.hinglish]).transcribe(recording(own: 300, call: [700]), model: .best)
+        XCTAssertEqual(withHinglish.map(\.text), ["hinglish 300", "hinglish 700"])
         XCTAssertFalse(calls.values.contains("multilingual loaded"))
     }
 
     func testTheOlderModelHelpsUntilTheNewOneIsHere() async throws {
-        let result = try await transcriber([.hinglish, .multilingual]).transcribe(recording(own: 300, call: [800]), model: .best)
-        XCTAssertEqual(result.map(\.text), ["general 300", "hinglish 800"])
+        let result = try await transcriber([.hinglish, .multilingual]).transcribe(recording(own: 300, call: [700]), model: .best)
+        XCTAssertEqual(result.map(\.text), ["general 300", "hinglish 700"])
         XCTAssertTrue(calls.values.contains("hinglish loaded"))
     }
 
@@ -161,7 +161,7 @@ final class TwoModelTests: FolderTestCase {
     }
 
     func testStopsInTheSecondPass() async throws {
-        let transcriber = try transcriber(), recording = try recording(own: 700, call: [800, 900])
+        let transcriber = try transcriber(), recording = try recording(own: 600, call: [700, 900])
         let task = Collector<Task<[SpokenSegment], Error>>()
         hinglish.answer = { pitch in
             task.values.first?.cancel()

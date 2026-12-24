@@ -41,6 +41,17 @@ final class LanguageRunsTests: XCTestCase {
         XCTAssertEqual(runs([(0, 3, "hi"), (6, 1.4, "en")]).map(\.guess?.code), ["hi", "en"])
     }
 
+    func testAFewWordsNeedNoLanguage() {
+        var runs = LanguageRuns()
+        XCTAssertFalse(runs.takes(piece(0, 1)), "The first has nothing to join")
+        XCTAssertNil(runs.add(piece(0, 1), LanguageGuess(code: "hi", probability: 0.9)))
+        XCTAssertTrue(runs.takes(piece(1.5, 1.5)))
+        XCTAssertNil(runs.add(piece(1.5, 1.5), nil))
+        XCTAssertFalse(runs.takes(piece(3.5, 4)), "Long enough to be a switch")
+        XCTAssertFalse(runs.takes(piece(6, 1)), "Too late")
+        XCTAssertEqual(runs.finish()?.guess?.code, "hi")
+    }
+
     func testHalfSureEnglishIsNotEnglish() {
         XCTAssertTrue(LanguageGuess(code: "en", probability: 0.9995).isClearlyEnglish)
         XCTAssertFalse(LanguageGuess(code: "en", probability: 0.96).isClearlyEnglish)

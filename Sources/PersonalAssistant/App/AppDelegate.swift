@@ -24,7 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let paths = try demo.map { try AppPaths(root: $0.dataFolder) } ?? AppPaths.standard()
             try SingleInstance.claim(in: paths.root)
-            let assistant = try Assistant(paths: paths, databases: DatabaseReader())
+            let assistant = try Assistant(paths: paths, databases: DatabaseReader(),
+                                          secrets: demo == nil ? KeychainSecrets() : MemorySecrets())
             demo?.fill(assistant)
             model = AppModel(assistant: assistant)
         } catch { startProblem = error.localizedDescription }

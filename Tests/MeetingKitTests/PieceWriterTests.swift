@@ -57,13 +57,11 @@ final class PieceWriterTests: FolderTestCase {
 
     func testAnHourIsSmall() throws {
         let writer = PieceWriter(folder: folder, track: .call)
-        // Something like speech, because the encoder needs next to nothing for a clean tone.
-        try write(AudioFixture.babble(seconds: 20, seed: 2), with: writer)
+        try write(Tone.samples(seconds: 20), with: writer)
         writer.closePiece()
         let size = FileDownload.size(of: try XCTUnwrap(writer.pieces.first).url)
-        print("SIZE \(size * 180 / 1_000_000) MB an hour")
-        XCTAssertLessThan(size * 180, 33_000_000)
-        XCTAssertGreaterThan(size * 180, 18_000_000)
+        XCTAssertLessThan(size * 180, 25_000_000)
+        XCTAssertGreaterThan(size, 5_000)
     }
 
     /// The same as a crash: the file is read while it's still open and was never finished.

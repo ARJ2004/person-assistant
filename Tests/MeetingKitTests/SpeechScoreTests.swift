@@ -24,6 +24,8 @@ final class SpeechScoreTests: FolderTestCase {
         let sureness: Double
         let lines: [Line]
         let seconds: Double
+        /// Which part of the call this and the rows before it are about.
+        let from, until: Double
     }
 
     /// One way of asking, written as "en+pause=0.6+words".
@@ -110,7 +112,7 @@ final class SpeechScoreTests: FolderTestCase {
                             .init(start: $0.start + stretch.start, end: $0.end + stretch.start, text: $0.text, noSpeech: $0.noSpeech,
                                   confidence: $0.confidence, compression: $0.compression, loudness: $0.loudness)
                         },
-                        seconds: Date().timeIntervalSince(began)
+                        seconds: Date().timeIntervalSince(began), from: 0, until: stretch.end
                     )
                     try file.write(contentsOf: try JSONEncoder().encode(row) + Data("\n".utf8))
                 }
@@ -127,7 +129,8 @@ final class SpeechScoreTests: FolderTestCase {
         for pass in passes {
             for call in calls where pass.wants(call.name) {
                 var audio = try AudioReader.samples(of: samples.appendingPathComponent(call.file))
-                if let until = pass.number("until") { audio = Array(audio.prefix(Int(until * 16_000))) }
+                let from = pass.number("from") ?? 0, until = min(pass.number("until") ?? .infinity, Double(audio.count) / 16_000)
+                audio = Array(audio[Int(from * 16_000)..<Int(until * 16_000)])
                 let pieces = try recorded(audio, bitRate: pass.number("rate").map(UInt32.init) ?? PieceWriter.bitRate)
                 let words = pass.has("words") ? (call.words.said + call.words.never).sorted() : []
                 let started = Date()
@@ -135,15 +138,15 @@ final class SpeechScoreTests: FolderTestCase {
                     RecordingResult(micPieces: [], callPieces: pieces, duration: Double(audio.count) / 16_000), model: model,
                     options: TranscriptionOptions(separatesSpeakers: false, words: words)
                 ) { progress in
-                    if progress.stage == .preparingModel { print("SCORE loading at \(progress.fraction)") }
+                    if progress.stage == .preparingModel { print("SCORE loading at \(progress.fraction) after \(Int(Date().timeIntervalSince(started))) s") }
                 }
                 let seconds = Date().timeIntervalSince(started)
                 for (index, line) in heard.enumerated() {
                     let row = Row(
-                        model: model.id, pass: pass.name, call: call.name, start: line.start, end: line.end, language: "", sureness: 0,
-                        lines: [.init(start: line.start, end: line.end, text: line.text, other: line.otherText,
+                        model: model.id, pass: pass.name, call: call.name, start: line.start + from, end: line.end + from, language: "", sureness: 0,
+                        lines: [.init(start: line.start + from, end: line.end + from, text: line.text, other: line.otherText,
                                       noSpeech: 0, confidence: 0, compression: 0, loudness: 0)],
-                        seconds: index == 0 ? seconds : 0
+                        seconds: index == 0 ? seconds : 0, from: from, until: until
                     )
                     try file.write(contentsOf: try JSONEncoder().encode(row) + Data("\n".utf8))
                 }
