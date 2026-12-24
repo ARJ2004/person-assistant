@@ -27,6 +27,7 @@ final class DemoMode {
     }
 
     func begin(_ model: AppModel, quickPaste: QuickPasteController) {
+        if let rehearsal = Rehearsal.fromArguments() { return rehearsal.begin(model) }
         guard let pictures, let ids else { return }
         try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         let rare = try? DemoData.addRareStates(to: model.assistant, ids)

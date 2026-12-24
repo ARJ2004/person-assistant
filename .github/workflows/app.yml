@@ -79,6 +79,20 @@ jobs:
             [ ! -e "$path" ] || { echo "::error::$path is still there"; exit 1; }
           done
           [ -e "$data/saved" ] || { echo "::error::It touched the user's data"; exit 1; }
+      - name: Take over from the old name
+        run: |
+          old="/Applications/Person Assistant.app" support="$HOME/Library/Application Support"
+          rm -rf "$support/Personal Assistant"
+          mkdir -p "$old/Contents" "$support/Person Assistant/meetings/m1"
+          sed "s/personalassistant/personassistant/" Resources/Info.plist > "$old/Contents/Info.plist"
+          echo sound > "$support/Person Assistant/meetings/m1/mic-0001-000000000.aac"
+          Scripts/install.sh --no-open | tail -4
+          [ ! -e "$old" ] || { echo "::error::The old app is still there"; exit 1; }
+          open -g "/Applications/Personal Assistant.app"
+          sleep 8
+          pkill -x PersonalAssistant
+          for name in "Personal Assistant" "Person Assistant"; do grep -q sound "$support/$name/meetings/m1/mic-0001-000000000.aac"; done
+          [ -L "$support/Person Assistant" ]
       - name: Leave an open app alone
         run: |
           app="/Applications/Personal Assistant.app"

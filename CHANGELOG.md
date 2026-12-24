@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1, not released yet
+
+- Fixed: the app could close in the middle of a recording on a Mac with a Retina screen. The small recording window kept resizing itself without end. The recording up to then was saved.
+- The app is now called Personal Assistant. What was saved under the old name, Person Assistant, moves over by itself the first time it opens.
+
 ## 0.1.0, not released yet
 
 The first version.

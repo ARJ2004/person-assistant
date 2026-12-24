@@ -420,4 +420,43 @@ extension RecorderModel {
             trial = .done(.checked(RecordingCheck(microphone: .heard, call: .silent), hadSound: true))
         } else if kind == .offer { offered = MicApp(name: "Google Chrome", bundleID: "x", pid: 1) } else { recordingID = model?.meetings.first?.id }
     }
+
+    /// Plays a recording that isn't there, ten times a second, through everything that changes the size of what's
+    /// shown. A recording can be on for hours, and no window may ever trip over it.
+    func rehearse(for length: TimeInterval, eachTenth: @MainActor (Int) -> Void) async {
+        let reasons = [RecordingTrack.microphone: "The microphone was taken away.", .call: "macOS refused the sound of other apps. " + String(repeating: "Open System Settings to allow it. ", count: 4)]
+        let end = Date().addingTimeInterval(length)
+        recordingID = model?.meetings.first?.id
+        isPanelHidden = false
+        var step = 0
+        while Date() < end {
+            let part = step / 7 % 11, wave = Float(abs(sin(Double(step) / 3)))
+            hasCallEnded = part == 3 || part == 4
+            stopsAt = part == 4 ? Date().addingTimeInterval(9) : nil
+            if part == 9 { recordingID = nil; offered = MicApp(name: "Google Chrome", bundleID: "x", pid: 1) } else {
+                offered = nil
+                recordingID = model?.meetings.first?.id
+            }
+            isPanelHidden = part == 10
+            var next = RecorderStatus(phase: part == 6 ? .paused : .recording, elapsed: Double(step) * 0.9,
+                                      microphone: .init(state: .recording, level: wave, hasHeardSound: part != 2),
+                                      call: .init(state: .recording, level: 1 - wave, hasHeardSound: part != 1 && part != 2), silentTracks: [])
+            if part == 1 { next.silentTracks = [.call] }
+            if part == 2 { next.silentTracks = [.call, .microphone] }
+            if part == 7 { next.microphone.state = .unavailable(reasons[.microphone] ?? "") }
+            if part == 8 { next.call.state = .unavailable(reasons[.call] ?? "") }
+            status = next
+            addLevels(of: next)
+            updatePanel()
+            eachTenth(step)
+            step += 1
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        offered = nil
+        recordingID = nil
+        hasCallEnded = false
+        stopsAt = nil
+        status = RecorderStatus()
+        updatePanel()
+    }
 }

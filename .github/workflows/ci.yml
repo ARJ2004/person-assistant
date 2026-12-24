@@ -24,10 +24,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .build
-          key: build-${{ github.ref_name }}-${{ github.sha }}
+          key: build-${{ github.event.repository.name }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            build-${{ github.ref_name }}-
-            build-main-
+            build-${{ github.event.repository.name }}-${{ github.ref_name }}-
+            build-${{ github.event.repository.name }}-main-
       # Fails when Package.resolved doesn't fit Package.swift, so everyone builds with the versions tested here.
       - name: Build
         run: |
@@ -58,10 +58,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .build
-          key: flags-${{ github.ref_name }}-${{ github.sha }}
+          key: flags-${{ github.event.repository.name }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            flags-${{ github.ref_name }}-
-            flags-main-
+            flags-${{ github.event.repository.name }}-${{ github.ref_name }}-
+            flags-${{ github.event.repository.name }}-main-
       - name: Build the command line tool
         run: |
           set -o pipefail
@@ -82,10 +82,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .build
-          key: screens-${{ github.ref_name }}-${{ github.sha }}
+          key: screens-${{ github.event.repository.name }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            screens-${{ github.ref_name }}-
-            screens-main-
+            screens-${{ github.event.repository.name }}-${{ github.ref_name }}-
+            screens-${{ github.event.repository.name }}-main-
       - name: Build the app
         run: |
           set -o pipefail
@@ -107,6 +107,27 @@ jobs:
             base64 -b 4000 -i "${f%.png}.jpg"
             echo "PICTURE END"
           done
+  long-recording:
+    name: A recording on a Retina screen
+    # The newest macOS, because this is where a window that kept resizing itself once ended a real recording.
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: long-${{ github.event.repository.name }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            long-${{ github.event.repository.name }}-${{ github.ref_name }}-
+            long-${{ github.event.repository.name }}-main-
+      - name: Build
+        run: |
+          set -o pipefail
+          swift build --product PersonalAssistant 2>&1 | Scripts/ci-filter.sh
+          clang -fobjc-arc -framework AppKit -o "$RUNNER_TEMP/retina-screen" Scripts/retina-screen.m
+      - name: Play recordings
+        run: Scripts/rehearse.sh .build/debug/PersonalAssistant "$RUNNER_TEMP/retina-screen" 60
   speech:
     name: Speech on real models
     # Takes about ten minutes, so other branches don't wait for it.
@@ -121,10 +142,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .build
-          key: build-${{ github.ref_name }}-${{ github.sha }}
+          key: build-${{ github.event.repository.name }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            build-${{ github.ref_name }}-
-            build-main-
+            build-${{ github.event.repository.name }}-${{ github.ref_name }}-
+            build-${{ github.event.repository.name }}-main-
       - uses: actions/cache@v4
         with:
           path: .speech-models

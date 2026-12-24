@@ -64,7 +64,7 @@ struct RecordingPane: View {
             .padding(.horizontal, isNarrow ? 10 : 16).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
             if recorder.hasCallEnded { ended }
             ForEach(recorder.advice) { AdviceRow(advice: $0, isNarrow: isNarrow) }
-        }.background(Theme.panel)
+        }.padding(.bottom, Rehearsal.extraHeight).background(Theme.panel)
     }
 
     private var title: String {

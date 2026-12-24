@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import XCTest
 @testable import AssistantCore
@@ -97,6 +98,20 @@ final class TrialLineTests: XCTestCase {
         XCTAssertFalse(TrialLine.list(for: RecordingCheck(microphone: .heard, call: .silent), hadSound: false)[1].text.contains("Allow"),
                        "Silence proves nothing when nothing was played")
         XCTAssertTrue(TrialLine.list(for: RecordingCheck(microphone: .unavailable("Unplugged."), call: .heard), hadSound: true)[0].text.contains("Unplugged."))
+    }
+}
+
+/// SwiftUI resizing this window in the middle of drawing it once ended a real recording.
+@MainActor
+final class RecordingPanelTests: XCTestCase {
+    func testTheTopStaysWhereItIs() throws {
+        let now = NSRect(x: 100, y: 500, width: 348, height: 180)
+        XCTAssertEqual(RecordingPanelController.frame(now, height: 260), NSRect(x: 100, y: 420, width: 348, height: 260))
+        XCTAssertEqual(RecordingPanelController.frame(now, height: 116)?.maxY, 680)
+    }
+    func testAHeightThatIsAlreadyRightChangesNothing() {
+        let now = NSRect(x: 0, y: 0, width: 348, height: 181)
+        for height in [181, 180.3, 181.5] as [CGFloat] { XCTAssertNil(RecordingPanelController.frame(now, height: height)) }
     }
 }
 
