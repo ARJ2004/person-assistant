@@ -1,7 +1,7 @@
 import Foundation
 
 /// Keeps a capture going through device changes: it opens it again when a device changes, when
-/// opening fails, and when audio stops arriving.
+/// opening fails, when audio stops arriving, and when it has only ever been plain zeros.
 final class ReopeningSource: AudioSource, @unchecked Sendable {
     struct Timing {
         /// Devices settle in a few steps when headphones connect, so wait for the last one.
@@ -10,6 +10,10 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
         var stall: TimeInterval = 4
         var firstRetry: TimeInterval = 1
         var longestRetry: TimeInterval = 15
+        /// Only zeros since the start for this long can mean that the permission was off when the
+        /// device was opened. Nothing is lost by opening it again, and by now it may be on.
+        var unheard: TimeInterval?
+        var longestUnheard: TimeInterval = 120
     }
 
     private let capture: AudioCapture
@@ -21,6 +25,7 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
     private var retryDelay: TimeInterval
     private var reopening: DispatchWorkItem?
     private var stallTimer: DispatchSourceTimer?
+    private var unheardDelay: TimeInterval
     private let gate = Gate()
 
     /// Decides whether events are still wanted. A stopped or replaced capture has an old number.
@@ -29,6 +34,8 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
         private var current = 0
         private var isClosedForGood = false
         private var lastAudio: TimeInterval = 0
+        private var openedAt: TimeInterval = 0
+        private var hasHeardSound = false
 
         /// Gives nil after a stop.
         func open() -> Int? {
@@ -36,6 +43,7 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
                 guard !isClosedForGood else { return nil }
                 current += 1
                 lastAudio = ProcessInfo.processInfo.systemUptime
+                openedAt = lastAudio
                 return current
             }
         }
@@ -56,6 +64,15 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
             }
         }
 
+        func heard(_ chunk: AudioChunk) {
+            lock.withLock { if !hasHeardSound, chunk.hasSound { hasHeardSound = true } }
+        }
+
+        /// How long this opening has given nothing but zeros. Nil once there was ever any sound.
+        var unheardFor: TimeInterval? {
+            lock.withLock { hasHeardSound ? nil : ProcessInfo.processInfo.systemUptime - openedAt }
+        }
+
         var quietFor: TimeInterval {
             lock.withLock { ProcessInfo.processInfo.systemUptime - lastAudio }
         }
@@ -65,6 +82,7 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
         self.capture = capture
         self.timing = timing
         retryDelay = timing.firstRetry
+        unheardDelay = timing.unheard ?? 0
         queue = DispatchQueue(label: "MeetingKit.source.\(name)", qos: .userInitiated)
         capture.onDeviceChange = { [weak self] in self?.deviceChanged() }
     }
@@ -117,7 +135,10 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
         guard let handler, let number = gate.open() else { return }
         let gate = gate
         do {
-            try capture.open { chunk in gate.pass(number) { handler(.audio(chunk)) } }
+            try capture.open { chunk in
+                gate.heard(chunk)
+                gate.pass(number) { handler(.audio(chunk)) }
+            }
             isLost = false
             gate.pass(number) { handler(.started) }
         } catch {
@@ -142,11 +163,13 @@ final class ReopeningSource: AudioSource, @unchecked Sendable {
     private func checkForStall() {
         guard handler != nil, !isLost, reopening == nil else { return }
         let quiet = gate.quietFor
-        if quiet < timing.stall / 2 {
-            retryDelay = timing.firstRetry
-        } else if quiet >= max(timing.stall, retryDelay) {
+        if quiet < timing.stall / 2 { retryDelay = timing.firstRetry }
+        if quiet >= max(timing.stall, retryDelay) {
             // Wait longer each time, in case this device just doesn't send anything.
             retryDelay = min(max(retryDelay, timing.stall) * 2, max(timing.longestRetry, timing.stall))
+            reopen(after: 0)
+        } else if timing.unheard != nil, let unheard = gate.unheardFor, unheard >= unheardDelay {
+            unheardDelay = min(unheardDelay * 2, timing.longestUnheard)
             reopen(after: 0)
         }
     }

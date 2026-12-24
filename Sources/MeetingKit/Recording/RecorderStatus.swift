@@ -45,11 +45,14 @@ public struct TrackStatus: Sendable, Equatable {
     /// False until this track has had any sound at all. For the call track, that usually means the
     /// system audio permission is off, since macOS gives silence and no error.
     public var hasHeardSound: Bool
+    /// Seconds of recording since the last sound, or since the start when there was none.
+    public var quietFor: TimeInterval
 
-    public init(state: State = .off, level: Float = 0, hasHeardSound: Bool = false) {
+    public init(state: State = .off, level: Float = 0, hasHeardSound: Bool = false, quietFor: TimeInterval = 0) {
         self.state = state
         self.level = level
         self.hasHeardSound = hasHeardSound
+        self.quietFor = quietFor
     }
 }
 

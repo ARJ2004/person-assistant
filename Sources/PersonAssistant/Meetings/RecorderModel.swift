@@ -21,6 +21,8 @@ final class RecorderModel {
     /// When a recording that started by itself stops by itself.
     private(set) var stopsAt: Date?
     private(set) var isStopping = false
+    /// The ten-second try, while it runs and until its result is closed.
+    private(set) var trial: RecordingTrial?
 
     @ObservationIgnored private let tools: RecorderTools
     @ObservationIgnored private var calls = CallWatch()
@@ -32,11 +34,19 @@ final class RecorderModel {
     @ObservationIgnored private var stopping: Task<Void, Never>?
     @ObservationIgnored private var isPanelHidden = false
     @ObservationIgnored private var hasShownAdvice = false
+    /// Only a recording that started by itself may stop by itself.
+    @ObservationIgnored private var isByItself = false
+    /// The user was asked once whether a long silence is the end.
+    @ObservationIgnored private var hasAskedAboutQuiet = false
+    @ObservationIgnored private var trying: Task<Void, Never>?
 
     private struct Watched: Equatable { var mode: AppSettings.MeetingOffer, ignored: [String] }
     static let meterLength = 16
     /// A call app lets go of the microphone for a moment when a device changes, so an end is only believed after this.
     @ObservationIgnored var patience: Duration = .seconds(20)
+    /// Some apps keep the microphone after a call. This long without a sound from it, the user is asked.
+    static let longQuiet: TimeInterval = 600
+    @ObservationIgnored var trialLength: Duration = .seconds(10)
 
     init(assistant: Assistant, tools: RecorderTools? = nil) {
         self.assistant = assistant
@@ -56,6 +66,7 @@ final class RecorderModel {
 
     /// Called once, after the core is open.
     func launch() {
+        RecordingTrial.removeLeftovers()
         speech.refresh()
         followSettings()
         Task {
@@ -67,6 +78,7 @@ final class RecorderModel {
     func stopForQuit() async {
         watching?.cancel()
         keeper = nil
+        await endTrial()
         // First the recording: its files are closed and its length saved before anything else can take time.
         await stop(thenRead: false)
         await speech.stopForQuit()
@@ -133,7 +145,7 @@ final class RecorderModel {
             offered = app
             isPanelHidden = false
         case .withdraw: withdraw()
-        case .start(let app): start(app: app)
+        case .start(let app): start(app: app, byItself: true)
         case .adopt(let app): recordedApp = app
         case .ended: callEnded()
         case .backAgain: keepRecording()
@@ -157,15 +169,26 @@ final class RecorderModel {
 
     private func callEnded() {
         hasCallEnded = true
+        hasAskedAboutQuiet = false
         isPanelHidden = false
-        guard watched?.mode == .automatic else { return }
-        stopsAt = Date().addingTimeInterval(Double(patience.components.seconds))
+        guard isByItself, watched?.mode == .automatic else { return }
         stopping?.cancel()
         stopping = Task { [weak self, patience] in
-            try? await Task.sleep(for: patience)
-            guard !Task.isCancelled, let self, self.hasCallEnded else { return }
-            await self.stop()
+            var wait = patience
+            while wait > .zero {
+                self?.stopsAt = Date().addingTimeInterval(wait / .seconds(1))
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled, let self, self.hasCallEnded else { return }
+                wait = patience - self.callQuiet
+            }
+            await self?.stop()
         }
+    }
+    /// How long the call has been silent. Some apps let go of the microphone while the user is muted, and as long
+    /// as others are heard, the call goes on.
+    private var callQuiet: Duration {
+        let call = status.call
+        return status.phase == .recording && call.state == .recording && call.hasHeardSound ? .seconds(call.quietFor) : patience
     }
     /// The call goes on, or the user wants to record what comes after it.
     func keepRecording() {
@@ -177,13 +200,14 @@ final class RecorderModel {
 
     // MARK: Recording
 
-    func start(app: MicApp? = nil) {
+    func start(app: MicApp? = nil, byItself: Bool = false) {
         guard recordingID == nil else { return }
         let app = app ?? offered ?? calls.onlyApp
         offered = nil
         do {
             let meeting = try assistant.beginMeeting(title: MeetingNames.title(app: app?.name), appName: app?.name ?? "", projects: [])
             record(into: meeting, of: app)
+            isByItself = byItself
         } catch { model?.problem = "Recording couldn't start. \(error.localizedDescription)" }
     }
 
@@ -202,6 +226,8 @@ final class RecorderModel {
         recordingID = meeting.id
         recordedApp = app
         hasCallEnded = false
+        isByItself = false
+        hasAskedAboutQuiet = false
         stopsAt = nil
         isStopping = false
         isPanelHidden = false
@@ -209,7 +235,12 @@ final class RecorderModel {
         levels = [:]
         status = RecorderStatus(phase: .starting)
         let capture = tools.capture, url = assistant.paths.absolute(folder)
+        // A call can start during a try. The try gives way to it.
+        let trial = trying
+        trial?.cancel()
+        self.trial = nil
         following = Task { [weak self] in
+            await trial?.value
             for await status in await capture.statusUpdates() {
                 guard !Task.isCancelled else { return }
                 self?.show(status)
@@ -217,6 +248,8 @@ final class RecorderModel {
         }
         updatePanel()
         Task {
+            await trial?.value
+            guard recordingID == meeting.id, !isStopping else { return }
             do { try await capture.start(folder: url, captureCallAudio: true) } catch is CancellationError {
                 // Stopped while it was starting. The stop puts everything right.
             } catch {
@@ -225,19 +258,38 @@ final class RecorderModel {
         }
     }
 
+    private func addLevels(of next: RecorderStatus) {
+        for (track, level) in [(RecordingTrack.microphone, next.microphone.level), (.call, next.call.level)] {
+            levels[track] = ((levels[track] ?? []) + [level]).suffix(Self.meterLength)
+        }
+    }
+
     private func show(_ next: RecorderStatus) {
         // The recorder is idle before it starts and after it stops. Neither is news here.
         guard isBusy, next.phase != .idle else { return }
         status = next
         if next.phase == .recording {
-            for (track, level) in [(RecordingTrack.microphone, next.microphone.level), (.call, next.call.level)] {
-                levels[track] = ((levels[track] ?? []) + [level]).suffix(Self.meterLength)
-            }
+            addLevels(of: next)
+            watchQuiet(next.call)
         }
         if !hasShownAdvice, !advice.isEmpty {
             hasShownAdvice = true
             isPanelHidden = false
             updatePanel()
+        }
+    }
+
+    /// Asks about the end when the call has been silent for very long, and takes it back when it isn't any more.
+    private func watchQuiet(_ call: TrackStatus) {
+        guard call.state == .recording, call.hasHeardSound else { return }
+        if !hasAskedAboutQuiet, !hasCallEnded, call.quietFor >= Self.longQuiet {
+            hasAskedAboutQuiet = true
+            hasCallEnded = true
+            isPanelHidden = false
+            updatePanel()
+        } else if hasAskedAboutQuiet, call.quietFor < 5 {
+            hasAskedAboutQuiet = false
+            hasCallEnded = false
         }
     }
 
@@ -259,6 +311,9 @@ final class RecorderModel {
             $0.problem = problem ?? (result.isEmpty ? "Nothing was recorded." : nil)
         }
         following?.cancel()
+        // Stopped in the middle of a call: that call isn't started or offered again.
+        let isOver = hasCallEnded
+        for app in calls.using where !isOver || app.bundleID == recordedApp?.bundleID { calls.dismiss(app) }
         recordingID = nil
         recordedApp = nil
         hasCallEnded = false
@@ -270,6 +325,52 @@ final class RecorderModel {
             // A problem on the way doesn't make the sound that was saved any worse.
             speech.toText(id)
         }
+        if thenRead, isOver { takeNextCall() }
+    }
+
+    /// Another call can have started during the recording that just ended.
+    private func takeNextCall() {
+        guard let next = calls.unanswered else { return }
+        switch watched?.mode ?? .off {
+        case .automatic: start(app: next, byItself: true)
+        case .ask:
+            offered = next
+            isPanelHidden = false
+            updatePanel()
+        case .off: break
+        }
+    }
+
+    // MARK: Trying it out
+
+    /// Records for ten seconds the way a meeting is recorded, says what was heard, and leaves nothing behind.
+    func tryRecording() {
+        guard recordingID == nil, trying == nil else { return }
+        trial = .starting
+        levels = [:]
+        status = RecorderStatus(phase: .starting)
+        trying = Task { [weak self, tools, trialLength] in
+            let result = await RecordingTrial.run(with: tools, for: trialLength) { status in self?.showTrial(status) }
+            guard let self else { return }
+            trying = nil
+            guard recordingID == nil else { return }
+            trial = result.map { .done($0) }
+            status = RecorderStatus()
+            levels = [:]
+        }
+    }
+    func closeTrial() { if case .done = trial { trial = nil } }
+    func stopTrial() { trying?.cancel() }
+    private func endTrial() async {
+        trying?.cancel()
+        await trying?.value
+    }
+
+    private func showTrial(_ next: RecorderStatus) {
+        guard recordingID == nil, trying != nil, next.phase != .idle else { return }
+        status = next
+        addLevels(of: next)
+        trial = next.phase == .starting || next.call.state == .starting ? .starting : .listening
     }
 
     // MARK: Adding a file
@@ -303,7 +404,7 @@ final class RecorderModel {
 }
 
 extension RecorderModel {
-    enum Pretend: String, CaseIterable { case offer, recording, silent, ended }
+    enum Pretend: String, CaseIterable { case offer, recording, silent, ended, trial }
     /// Shows a recording that isn't there, for the pictures of the demo.
     func pretend(_ kind: Pretend) {
         offered = nil
@@ -314,6 +415,9 @@ extension RecorderModel {
         levels = [.microphone: waves, .call: isSilent ? waves.map { _ in 0 } : waves.reversed()]
         status = RecorderStatus(phase: .recording, elapsed: 724, microphone: .init(state: .recording, level: 0.4, hasHeardSound: true),
                                 call: .init(state: .recording, level: 0, hasHeardSound: !isSilent), silentTracks: isSilent ? [.call] : [])
-        if kind == .offer { offered = MicApp(name: "Google Chrome", bundleID: "x", pid: 1) } else { recordingID = model?.meetings.first?.id }
+        trial = nil
+        if kind == .trial {
+            trial = .done(.checked(RecordingCheck(microphone: .heard, call: .silent), hadSound: true))
+        } else if kind == .offer { offered = MicApp(name: "Google Chrome", bundleID: "x", pid: 1) } else { recordingID = model?.meetings.first?.id }
     }
 }

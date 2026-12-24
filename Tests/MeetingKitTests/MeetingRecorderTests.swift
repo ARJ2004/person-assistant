@@ -5,11 +5,14 @@ import XCTest
 private final class FakeSource: AudioSource, @unchecked Sendable {
     private let level: Float
     private let failure: String?
+    /// Seconds until a source that failed gets through after all.
+    private let recovery: Double?
     private let speed: Double
     private let queue = DispatchQueue(label: "fake source")
     private var timer: DispatchSourceTimer?
 
-    init(level: Float = 0.3, failure: String? = nil, speed: Double = 1) {
+    init(level: Float = 0.3, failure: String? = nil, recovery: Double? = nil, speed: Double = 1) {
+        self.recovery = recovery
         self.level = level
         self.failure = failure
         self.speed = speed
@@ -17,15 +20,22 @@ private final class FakeSource: AudioSource, @unchecked Sendable {
 
     func start(_ handler: @escaping @Sendable (AudioSourceEvent) -> Void) {
         queue.async { [self] in
-            if let failure { return handler(.lost(failure)) }
-            handler(.started)
-            let block = Tone.samples(seconds: 0.05, rate: 48_000, frequency: 440, level: level)
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now() + 0.05 / speed, repeating: 0.05 / speed)
-            timer.setEventHandler { handler(.audio(AudioChunk(samples: block, sampleRate: 48_000))) }
-            timer.resume()
-            self.timer = timer
+            if let failure {
+                handler(.lost(failure))
+                guard let recovery else { return }
+                queue.asyncAfter(deadline: .now() + recovery) { self.play(handler) }
+            } else { play(handler) }
         }
+    }
+
+    private func play(_ handler: @escaping @Sendable (AudioSourceEvent) -> Void) {
+        handler(.started)
+        let block = Tone.samples(seconds: 0.05, rate: 48_000, frequency: 440, level: level)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 0.05 / speed, repeating: 0.05 / speed)
+        timer.setEventHandler { handler(.audio(AudioChunk(samples: block, sampleRate: 48_000))) }
+        timer.resume()
+        self.timer = timer
     }
 
     func stop() {
@@ -51,7 +61,8 @@ final class MeetingRecorderTests: FolderTestCase {
             pieceLength: 60,
             statusInterval: 0.02,
             microphoneTimeout: 5,
-            callTimeout: 5
+            callTimeout: 5,
+            secondChance: 1
         )
     }
 
@@ -113,6 +124,33 @@ final class MeetingRecorderTests: FolderTestCase {
         }
         let phase = await broken.currentStatus.phase
         XCTAssertEqual(phase, .idle)
+    }
+
+    func testWaitsForDevicesThatComeBackAfterAMoment() async throws {
+        let recorder = MeetingRecorder(environment: environment(
+            microphone: FakeSource(failure: "Connecting", recovery: 0.4), call: FakeSource(failure: "Connecting too")
+        ))
+        try await recorder.start(folder: folder, captureCallAudio: true)
+        let status = await recorder.currentStatus
+        XCTAssertEqual(status.microphone.state, .recording)
+        XCTAssertEqual(status.call.state, .unavailable("Connecting too"))
+        await eventually { await recorder.currentStatus.elapsed > 0.8 }
+        let result = await recorder.stop()
+        XCTAssertEqual(result.micPieces.count, 1)
+    }
+
+    func testAShortTrySaysWhatEachTrackGave() async throws {
+        let recorder = MeetingRecorder(environment: environment(call: FakeSource(level: 0)))
+        try await recorder.start(folder: folder, captureCallAudio: true)
+        await eventually { await recorder.currentStatus.elapsed > 0.6 }
+        let status = await recorder.currentStatus
+        let result = await recorder.stop()
+        XCTAssertEqual(RecordingCheck(of: result, status: status), RecordingCheck(microphone: .heard, call: .silent))
+        let lost = RecorderStatus(phase: .recording, call: TrackStatus(state: .unavailable("Gone")))
+        XCTAssertEqual(RecordingCheck(of: result, status: lost).call, .unavailable("Gone"))
+        var nothing = result
+        nothing.micPieces = []
+        guard case .unavailable = RecordingCheck(of: nothing, status: status).microphone else { return XCTFail("Nothing arrived") }
     }
 
     func testRefusesASecondStartAndAUsedFolder() async throws {

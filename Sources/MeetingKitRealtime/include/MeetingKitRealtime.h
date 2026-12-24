@@ -51,6 +51,10 @@ OSStatus MKTapReaderIOProc(AudioObjectID device,
                            const AudioTimeStamp *outputTime,
                            void *_Nullable reader);
 
+/// Turns off every input stream of a device but the last, for one IO procedure. A headset's own
+/// microphone sits in the same aggregate device as the tap, and it isn't wanted here.
+OSStatus MKUseOnlyLastInputStream(AudioObjectID device, AudioDeviceIOProcID procedure, uint32_t streams);
+
 #ifdef __OBJC__
 /// Runs the block and returns the reason of an Objective-C exception, or nil. AVAudioEngine raises
 /// one when a device disappears at the wrong moment, and Swift can't catch it.

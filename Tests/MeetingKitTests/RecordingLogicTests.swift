@@ -82,6 +82,43 @@ final class RecordingLogicTests: XCTestCase {
         XCTAssertThrowsError(try Resampler(inputRate: .nan))
     }
 
+    /// Blocks as a device would send them, each a tenth of a second long by the clock.
+    private func rates(claimed: Double, real: Double, seconds: Double, from start: Double = 0, _ meter: inout RateMeter) -> [Double] {
+        (0..<Int(seconds * 10)).map { index in
+            let jitter = index % 3 == 0 ? 0.012 : 0
+            return meter.rate(claimed: claimed, frames: Int(real / 10), at: start + Double(index) / 10 + jitter)
+        }
+    }
+
+    func testARateThatIsRightIsLeftAlone() {
+        for rate in [16_000.0, 24_000, 44_100, 48_000, 96_000] {
+            var meter = RateMeter()
+            XCTAssertEqual(Set(rates(claimed: rate, real: rate, seconds: 30, &meter)), [rate])
+        }
+    }
+
+    func testAWrongRateIsNoticedWithinSeconds() {
+        for (claimed, real) in [(48_000.0, 24_000.0), (48_000, 16_000), (48_000, 44_100), (44_100, 48_000), (24_000, 48_000)] {
+            var meter = RateMeter()
+            let used = rates(claimed: claimed, real: real, seconds: 8, &meter)
+            XCTAssertEqual(used.first, claimed)
+            XCTAssertEqual(used.last, real)
+            XCTAssertEqual(Set(used), [claimed, real])
+            meter.interrupt()
+            XCTAssertEqual(rates(claimed: claimed, real: real, seconds: 1, from: 60, &meter).last, real, "Known after a pause")
+            XCTAssertEqual(rates(claimed: real, real: real, seconds: 8, from: 90, &meter).last, real, "And forgotten once macOS is right")
+        }
+    }
+
+    func testDropoutsAreNotARate() {
+        var meter = RateMeter()
+        var used: Set<Double> = []
+        for index in 0..<300 where index % 7 != 0 {
+            used.insert(meter.rate(claimed: 48_000, frames: 4_800, at: Double(index) / 10))
+        }
+        XCTAssertEqual(used, [48_000])
+    }
+
     func testStatusCodesReadAsWords() {
         XCTAssertEqual(AudioStatusError.describe(0x2164_6174), "'!dat'")
         XCTAssertEqual(AudioStatusError.describe(-50), "code -50")
@@ -189,6 +226,25 @@ final class ReopeningSourceTests: XCTestCase {
         await eventually { capture.closes >= 1 }
         capture.send(1)
         XCTAssertEqual(events.values, [])
+    }
+
+    func testOpensAgainWhileThereWereOnlyZeros() async {
+        let capture = FakeCapture()
+        let timing = ReopeningSource.Timing(settle: 0.01, stall: 0.2, firstRetry: 0.05, longestRetry: 60, unheard: 0.3)
+        let source = ReopeningSource(capture, name: "test", timing: timing)
+        source.start { _ in }
+        let zeros = Task { while !Task.isCancelled { capture.send(0); try? await Task.sleep(nanoseconds: 10_000_000) } }
+        await eventually { capture.opens >= 2 }
+        zeros.cancel()
+        // Allowed at last: from the first sound on, silence is just silence.
+        capture.send(0.1)
+        let more = Task { while !Task.isCancelled { capture.send(0); try? await Task.sleep(nanoseconds: 10_000_000) } }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        let opens = capture.opens
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(capture.opens, opens)
+        more.cancel()
+        source.stop()
     }
 
     func testOpensAgainWhenAudioStops() async {

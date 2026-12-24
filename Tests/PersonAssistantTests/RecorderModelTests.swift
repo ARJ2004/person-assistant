@@ -8,11 +8,19 @@ private actor FakeCapture: MeetingCapture {
     var startProblem: Error?
     let write: @Sendable (URL) throws -> RecordingResult
     private var folder: URL?
-    init(startProblem: Error? = nil, write: @escaping @Sendable (URL) throws -> RecordingResult) { self.startProblem = startProblem; self.write = write }
+    private(set) var folders: [URL] = []
+    private let status: Status
+    init(startProblem: Error? = nil, status: Status = Status(), write: @escaping @Sendable (URL) throws -> RecordingResult) {
+        self.startProblem = startProblem
+        self.status = status
+        self.write = write
+    }
 
     func start(folder: URL, captureCallAudio: Bool) async throws {
         if let startProblem { throw startProblem }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         self.folder = folder
+        folders.append(folder)
     }
     func fix() { startProblem = nil }
     func stop() async -> RecordingResult {
@@ -22,7 +30,27 @@ private actor FakeCapture: MeetingCapture {
     func pause() async {}
     func resume() async {}
     func statusUpdates() async -> AsyncStream<RecorderStatus> {
-        AsyncStream { $0.yield(RecorderStatus(phase: .recording, elapsed: 3)) }
+        let status = status
+        return AsyncStream { continuation in
+            continuation.yield(status.value)
+            status.changed = { continuation.yield($0) }
+        }
+    }
+}
+
+/// What the fake recorder says about itself.
+private final class Status: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: RecorderStatus
+    var changed: (@Sendable (RecorderStatus) -> Void)?
+    init(_ value: RecorderStatus = RecorderStatus(phase: .recording, elapsed: 3)) { stored = value }
+    var value: RecorderStatus {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue }; changed?(newValue) }
+    }
+    static func call(quietFor time: TimeInterval) -> RecorderStatus {
+        RecorderStatus(phase: .recording, elapsed: 900, microphone: .init(state: .recording, hasHeardSound: true),
+                       call: .init(state: .recording, hasHeardSound: true, quietFor: time))
     }
 }
 
@@ -41,10 +69,10 @@ final class RecorderModelTests: AssistantTestCase {
     private var events: AsyncStream<MicEvent>.Continuation?
     private var ignored: Set<String> = []
 
-    private func make(_ capture: FakeCapture? = nil) throws -> RecorderModel {
+    private func make(_ capture: FakeCapture? = nil, status: Status = Status()) throws -> RecorderModel {
         let hasModel = hasModel, speechFails = speechFails
         let recording = try writeRecording(to: root.appendingPathComponent("fixture"), pieces: [(.microphone, at: 0, seconds: 2), (.call, at: 0, seconds: 2)])
-        let capture = capture ?? FakeCapture { folder in
+        let capture = capture ?? FakeCapture(status: status) { folder in
             for piece in recording.micPieces + recording.callPieces {
                 try FileManager.default.copyItem(at: piece.url, to: folder.appendingPathComponent(piece.url.lastPathComponent))
             }
@@ -61,7 +89,7 @@ final class RecorderModelTests: AssistantTestCase {
                 return [SpokenSegment(start: 0, end: 1, text: "Move 12 orders", track: .call, speaker: "Caller"),
                         SpokenSegment(start: 1, end: 2, text: "Okay", track: .microphone, speaker: "You")]
             },
-            unload: {}, showPanel: { _, _ in }))
+            unload: {}, playTestSound: { true }, showPanel: { _, _ in }))
     }
     private func onlyMeeting() throws -> Meeting { try XCTUnwrap(assistant.store.meetings().first) }
     private func audio(of meeting: Meeting) throws -> URL { assistant.paths.absolute(try XCTUnwrap(meeting.audioFolder)) }
@@ -195,6 +223,116 @@ final class RecorderModelTests: AssistantTestCase {
         events?.yield(.stopped(browser))
         await eventually { !recorder.isBusy }
         try await eventually { try onlyMeeting().state == .ready }
+    }
+
+    private func automatic(_ recorder: RecorderModel) throws -> AppModel {
+        var settings = AppSettings()
+        settings.meetingOffer = .automatic
+        try assistant.store.saveSetting("app", settings)
+        let model = AppModel(assistant: assistant)
+        recorder.model = model
+        recorder.patience = .milliseconds(150)
+        recorder.launch()
+        return model
+    }
+
+    /// A muted user's app can let go of the microphone while the others talk on.
+    func testAnAutomaticRecordingGoesOnWhileTheCallIsHeard() async throws {
+        let status = Status(Status.call(quietFor: 0)), recorder = try make(status: status)
+        let model = try automatic(recorder)
+        events?.yield(.started(browser))
+        await eventually { recorder.isBusy && recorder.status.call.hasHeardSound }
+        events?.yield(.stopped(browser))
+        await eventually { recorder.hasCallEnded }
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(recorder.isBusy, "Others are still talking")
+        status.value = Status.call(quietFor: 5)
+        await eventually { !recorder.isBusy }
+        withExtendedLifetime(model) {}
+    }
+
+    func testARecordingByHandIsNeverStoppedByItself() async throws {
+        let recorder = try make(), model = try automatic(recorder)
+        recorder.start()
+        events?.yield(.started(browser))
+        events?.yield(.stopped(browser))
+        await eventually { recorder.hasCallEnded }
+        XCTAssertNil(recorder.stopsAt)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(recorder.isBusy, "A short voice message in another app doesn't end a meeting in a room")
+        await recorder.stop()
+        withExtendedLifetime(model) {}
+    }
+
+    func testStoppingInTheMiddleOfACallDoesNotStartItAgain() async throws {
+        let recorder = try make(), model = try automatic(recorder)
+        events?.yield(.started(browser))
+        await eventually { recorder.isBusy }
+        await recorder.stop()
+        events?.yield(.started(browser))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(recorder.isBusy)
+        XCTAssertNil(recorder.offered)
+        withExtendedLifetime(model) {}
+    }
+
+    func testACallThatStartedDuringAnotherIsRecordedNext() async throws {
+        let recorder = try make(), model = try automatic(recorder)
+        events?.yield(.started(browser))
+        await eventually { recorder.isBusy }
+        let first = recorder.recordingID
+        events?.yield(.started(MicApp(name: "Other", bundleID: "other", pid: 2)))
+        events?.yield(.stopped(browser))
+        await eventually { recorder.recordingID != nil && recorder.recordingID != first }
+        XCTAssertEqual(recorder.meeting?.title, "Call in Other")
+        await recorder.stop()
+        withExtendedLifetime(model) {}
+    }
+
+    func testAVeryLongSilenceIsAskedAboutOnce() async throws {
+        let status = Status(Status.call(quietFor: 0)), recorder = try make(status: status)
+        recorder.start()
+        await eventually { recorder.status.call.hasHeardSound }
+        status.value = Status.call(quietFor: RecorderModel.longQuiet)
+        await eventually { recorder.hasCallEnded }
+        XCTAssertNil(recorder.stopsAt, "Only asked")
+        recorder.keepRecording()
+        status.value = Status.call(quietFor: RecorderModel.longQuiet + 1)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(recorder.hasCallEnded)
+        await recorder.stop()
+    }
+
+    func testATrySaysWhatWasHeardAndLeavesNothing() async throws {
+        let status = Status(Status.call(quietFor: 0)), recording = try writeRecording(to: root.appendingPathComponent("try"), pieces: [(.microphone, at: 0, seconds: 1)])
+        let capture = FakeCapture(status: status) { _ in recording }
+        let recorder = try make(capture)
+        recorder.trialLength = .milliseconds(100)
+        recorder.tryRecording()
+        XCTAssertTrue(recorder.isTrying)
+        await eventually { !recorder.isTrying }
+        guard case .done(.checked(let check, hadSound: true)) = recorder.trial else { return XCTFail("\(String(describing: recorder.trial))") }
+        XCTAssertEqual(check.microphone, .heard)
+        guard case .unavailable = check.call else { return XCTFail("No file, so not recorded") }
+        XCTAssertTrue(try assistant.store.meetings().isEmpty)
+        let used = await capture.folders
+        XCTAssertEqual(used.count, 1)
+        XCTAssertFalse(used.contains { FileManager.default.fileExists(atPath: $0.path) })
+        recorder.closeTrial()
+        XCTAssertNil(recorder.trial)
+    }
+
+    func testARealCallCutsATryShort() async throws {
+        let recorder = try make()
+        recorder.trialLength = .seconds(30)
+        recorder.tryRecording()
+        try await Task.sleep(for: .milliseconds(100))
+        recorder.start()
+        XCTAssertNil(recorder.trial)
+        try await Task.sleep(for: .milliseconds(200))
+        await recorder.stop()
+        try await eventually { try onlyMeeting().state == .ready }
+        XCTAssertFalse(recorder.isTrying)
     }
 
     func testAnAudioFileBecomesAMeeting() async throws {

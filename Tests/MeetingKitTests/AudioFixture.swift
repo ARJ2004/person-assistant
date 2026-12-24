@@ -38,6 +38,26 @@ enum AudioFixture {
         }
     }
 
+    /// Noise that gets loud and quiet like syllables do. The same seed gives the same "speech".
+    static func babble(seconds: Double, seed: UInt64) -> [Float] {
+        var state = seed &* 0x9E37_79B9_7F4A_7C15 | 1
+        func random() -> Double {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Double(state % 1_000_000) / 1_000_000
+        }
+        var result: [Float] = []
+        let wanted = Int(seconds * 16_000)
+        while result.count < wanted {
+            let length = Int((0.08 + 0.2 * random()) * 16_000), level = 0.15 + 0.5 * random()
+            for index in 0..<length {
+                let shape = sin(Double.pi * Double(index) / Double(length))
+                result.append(Float((random() * 2 - 1) * level * shape * shape))
+            }
+            result += [Float](repeating: 0, count: Int(random() * 0.2 * 16_000))
+        }
+        return Array(result.prefix(wanted))
+    }
+
     // MARK: Ogg Opus
 
     struct OpusPackets {

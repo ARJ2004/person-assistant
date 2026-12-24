@@ -156,6 +156,21 @@ final class TranscriptMergerTests: XCTestCase {
         XCTAssertEqual(merged.map(\.text), ["Hello", "Hi there", "Sure", "One more"])
     }
 
+    func testWordsAndSoundTogetherTellAnEcho() {
+        let call = [line("Report ka total galat aa raha hai", 10, 14, .call)]
+        let garbled = line("Repot the total glut are high", 10, 14, .microphone)
+        XCTAssertFalse(TranscriptMerger.isEcho(garbled, of: call))
+        XCTAssertTrue(TranscriptMerger.isEcho(garbled, of: call, likeness: 0.93))
+        XCTAssertFalse(TranscriptMerger.isEcho(garbled, of: call, likeness: 0.8))
+        let repeated = line("Report ka total galat hai", 14, 16, .microphone)
+        XCTAssertTrue(TranscriptMerger.isEcho(repeated, of: call))
+        XCTAssertFalse(TranscriptMerger.isEcho(repeated, of: call, likeness: 0.1), "The user said it back")
+        let short = line("Report total", 10, 11, .microphone)
+        XCTAssertFalse(TranscriptMerger.isEcho(short, of: call, likeness: 0.8))
+        XCTAssertTrue(TranscriptMerger.isEcho(short, of: call, likeness: 0.95))
+        XCTAssertFalse(TranscriptMerger.isEcho(garbled, of: [], likeness: 0.95), "With no line on the call, it would be lost")
+    }
+
     func testDropsTheCallHeardThroughTheSpeakers() {
         let call = [line("Can you add the export button to the orders page", 10, 14, .call)]
         let merged = TranscriptMerger.merge(
@@ -188,5 +203,45 @@ final class TranscriptMergerTests: XCTestCase {
         let turns = [SpeakerTurn(start: 0, end: 9, speaker: 0), SpeakerTurn(start: 3, end: 3.4, speaker: 1)]
         XCTAssertEqual(TranscriptMerger.label(segments, with: turns), segments)
         XCTAssertEqual(TranscriptMerger.label(segments, with: []), segments)
+    }
+}
+
+final class EchoFinderTests: XCTestCase {
+    private func likeness(_ microphone: [Float], _ call: [Float], from start: Double, to end: Double) -> Double {
+        var finder = EchoFinder()
+        // In uneven blocks, as they come from a file.
+        for (samples, isOwn) in [(microphone, true), (call, false)] {
+            var offset = 0
+            while offset < samples.count {
+                let next = min(samples.count, offset + 1_777)
+                let block = Array(samples[offset..<next]), time = Double(offset) / 16_000
+                if isOwn { finder.microphone.add(block, at: time) } else { finder.call.add(block, at: time) }
+                offset = next
+            }
+        }
+        return finder.likeness(from: start, to: end) ?? -1
+    }
+
+    func testAnEchoFollowsTheCall() {
+        let call = AudioFixture.babble(seconds: 12, seed: 5)
+        for delay in [0.0, 0.12, 0.45] {
+            let echo = Tone.silence(seconds: delay) + call.map { $0 * 0.1 }
+            XCTAssertGreaterThan(likeness(echo, call, from: 3, to: 6), 0.9, "\(delay)")
+        }
+    }
+
+    func testAnotherVoiceDoesNot() {
+        for seed in 20..<32 {
+            let call = AudioFixture.babble(seconds: 10, seed: UInt64(seed)), own = AudioFixture.babble(seconds: 10, seed: UInt64(seed) + 500)
+            XCTAssertLessThan(likeness(own, call, from: 2, to: 5), 0.75, "\(seed)")
+            let both = zip(own, call).map { $0 + $1 * 0.2 }
+            XCTAssertLessThan(likeness(both, call, from: 2, to: 5), 0.88, "The user talks over an echo")
+        }
+    }
+
+    func testTooLittleToTell() {
+        let finder = EchoFinder()
+        XCTAssertNil(finder.likeness(from: 0, to: 5))
+        XCTAssertEqual(likeness(AudioFixture.babble(seconds: 5, seed: 1), Tone.silence(seconds: 5), from: 1, to: 4), -1, "A silent call has no echo")
     }
 }

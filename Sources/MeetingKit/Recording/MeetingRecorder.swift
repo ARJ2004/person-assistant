@@ -17,16 +17,20 @@ public actor MeetingRecorder {
         var microphoneTimeout: TimeInterval
         /// Long, because macOS may be asking the user for permission.
         var callTimeout: TimeInterval
+        /// When neither track starts at once, how long both keep trying before the recording fails.
+        /// Headphones that are just connecting can take both away for a few seconds.
+        var secondChance: TimeInterval
 
         static let live = Environment(
             microphone: { ReopeningSource(MicrophoneCapture(), name: "microphone") },
-            call: { ReopeningSource(CallCapture(), name: "call") },
+            call: { ReopeningSource(CallCapture(), name: "call", timing: .init(unheard: 20)) },
             askForMicrophone: { try await MicrophonePermission.request() },
             now: { ProcessInfo.processInfo.systemUptime },
             pieceLength: 60,
             statusInterval: 0.125,
             microphoneTimeout: 10,
-            callTimeout: 120
+            callTimeout: 120,
+            secondChance: 10
         )
     }
 
@@ -174,17 +178,28 @@ public actor MeetingRecorder {
             if microphoneOutcome != .recording {
                 let outcome = await track.outcome(within: environment.callTimeout)
                 guard attempt == mine else { throw CancellationError() }
-                if case .unavailable(let reason) = outcome {
+                if case .unavailable(let reason) = outcome, try await !startsAfterAll(attempt: mine) {
                     throw refusal ?? RecorderError.nothingToRecord(reason)
                 }
             }
-        } else if case .unavailable(let reason) = microphoneOutcome {
+        } else if case .unavailable(let reason) = microphoneOutcome, try await !startsAfterAll(attempt: mine) {
             throw RecorderError.nothingToRecord(reason)
         }
 
         phase = .recording
         publish()
         startStatusUpdates()
+    }
+
+    /// The sources keep trying by themselves, so this only waits for one of them to get through.
+    private func startsAfterAll(attempt mine: Int) async throws -> Bool {
+        let end = environment.now() + environment.secondChance
+        while environment.now() < end {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            guard attempt == mine else { throw CancellationError() }
+            if [microphone, call].contains(where: { $0?.snapshot().status.state == .recording }) { return true }
+        }
+        return false
     }
 
     private func makeTrack(_ track: RecordingTrack, _ source: AudioSource, _ folder: URL) -> TrackRecorder {

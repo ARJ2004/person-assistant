@@ -38,6 +38,8 @@ struct RecorderTools: Sendable {
     var download: @Sendable (SpeechModel, @escaping @Sendable (ModelDownloadProgress) -> Void) async throws -> Void
     var transcribe: @Sendable (MeetingAudio, SpeechModel, @escaping @Sendable (SpeechProgress) -> Void) async throws -> [SpokenSegment]
     var unload: @Sendable () async -> Void
+    /// Plays a short sound from outside this app, whose own sounds are never recorded. False when it couldn't.
+    var playTestSound: @Sendable () async -> Bool = { await TestSound.play() }
     /// Shows or hides the small window over other apps.
     var showPanel: @MainActor @Sendable (RecorderModel, Bool) -> Void
 
