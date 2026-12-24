@@ -1,0 +1,26 @@
+name: Score speech to text
+on:
+  push:
+    branches: ["score/speech"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  samples:
+    name: Samples
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        half: [a, b]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        id: kept
+        with:
+          path: .speech-samples/${{ matrix.half }}
+          key: speech-samples-${{ matrix.half }}-${{ hashFiles('Scripts/speech-samples.py') }}
+          enableCrossOsArchive: true
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: python3 -I Scripts/speech-samples.py .speech-samples/${{ matrix.half }} ${{ matrix.half }}
+      - run: ls -la .speech-samples/${{ matrix.half }}; python3 -c "import json;d=json.load(open('.speech-samples/${{ matrix.half }}/samples.json'));[print(c['name'],c['words'],[ (l['set'],l['text']) for l in c['lines'][:12]]) for c in d['calls']]"
