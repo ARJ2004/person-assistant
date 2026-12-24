@@ -125,7 +125,7 @@ final class SQLiteSession: DatabaseSession, @unchecked Sendable {
         guard let statement else { throw DatabaseProblem(.query, "The query is empty.") }
         let count = sqlite3_column_count(statement)
         let columns = (0..<count).map { ReadResult.Column(name: sqlite3_column_name(statement, $0).map { String(cString: $0) } ?? "") }
-        for (column, reads) in Dictionary(grouping: watch.hidden.reads, by: { $0.lowercased() }) where reads.count > columns.filter { $0.name.lowercased() == column }.count {
+        for (column, reads) in Dictionary(grouping: watch.hidden.reads, by: { $0.lowercased() }) where reads.count > columns.filter({ $0.name.lowercased() == column }).count {
             throw DatabaseProblem(.query, "The query uses \(column), which the app hides, for more than bringing it back. Leave it out.")
         }
         var rows: [[String?]] = []

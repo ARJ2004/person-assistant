@@ -517,7 +517,7 @@ A chat belongs to one project, and can be about one request. It keeps the id of 
 
 ### 5.9 Look-ups in the project's database
 
-**Finding and connecting.** `DatabaseFinder` reads the files that name a database: package lists, settings for frameworks, example settings, compose files and migrations. It never opens a real `.env`. When a project uses a database the app can read and none is connected, the first step that could use it raises one item. Nothing waits for it. `ConnectionText` reads the string in its usual forms.
+**Finding and connecting.** `DatabaseFinder` reads the files that name a database: package lists, settings for frameworks, example settings, compose files and migrations. It never opens a real `.env`. When a project uses a database the app can read and none is connected, the first step that could use it raises one item. Nothing waits for it. `ConnectionText` reads the string in its usual forms. What it says about encryption is taken at its word: a value the app doesn't know is refused, and never read as "off". Without a wish, the app encrypts when the server can. Whether the connection is encrypted is kept at each test, shown when connecting and in the settings, and warned about when it isn't and the server isn't this Mac or reached through SSH.
 
 **A round.** Gather, investigate (with "Ask more" and "Ask for a change"), check and chat can end a turn with up to five queries, four times in a step. No other step can: the schema has no place for them and `DatabaseFlow` refuses the rest.
 
@@ -532,21 +532,33 @@ The AI also gets a file with the tables, columns, types and foreign keys, made b
 
 | Layer | PostgreSQL | MySQL and MariaDB | SQLite |
 | --- | --- | --- | --- |
-| The app's own look at the text | One statement: SELECT, WITH, SHOW or EXPLAIN without ANALYZE. No locks, no function that writes, waits, reads files or goes online | The same | The same |
+| The app's own look at the text | One statement: SELECT, WITH, SHOW or EXPLAIN without ANALYZE. No locks. Only functions on a list of the server's own that just read | The same | The same |
 | How it's sent | As a query inside another query, which takes nothing but a SELECT, and never two statements | Two statements were never agreed with the server | One statement for each call |
 | The session | `default_transaction_read_only`, except through PgBouncer, which refuses it | `SET SESSION TRANSACTION READ ONLY` | The file is opened for reading only |
 | The transaction | `BEGIN READ ONLY`, always rolled back | The same | An authorizer allows only reading |
 | Time | `statement_timeout`, for that transaction alone | `max_execution_time` or `max_statement_time` | A check every 2,000 steps |
 
-Limits: 15 seconds, 50 rows, 500 characters of a value, 20,000 of a result. One connection for each project, closed after two idle minutes. A stop also ends the statement on the server, over a second connection. Quitting waits a few seconds at most, whatever the network does.
+Limits: 15 seconds, 50 rows, 500 characters of a value, 20,000 of a result. One connection for each project, closed after two idle minutes. A stop also ends the statement on the server, over a second connection. Behind a pooler, or an address that stands for several servers, the number of a connection may be someone else's by then. So each statement carries a random mark in a comment, and only a statement that the server shows with that mark is ended. Quitting waits a few seconds at most, whatever the network does.
 
-**Hidden columns.** `HiddenColumns` knows names such as `password`, `otp`, `card_number` and `aadhaar`, and the project can add its own. A query that names one is refused. The settings show the whole list. `SELECT *` gives "(hidden)" for it, going by the column's own name in the table and not by the one the query gave it. Whole rows and JSON made of a row are refused when the table has one.
+**The look at the text.** `SQLText` cuts a query into tokens as the server would, `QueryShape` finds its tables and their other names, and `QueryCheck` decides. The rule for all three: what could be read in two ways is refused. Examples are two texts side by side, a number that runs on into a word, a dot that doesn't stand between two names, variables, and a FROM the app can't follow. Functions are on a list of what's allowed (`KnownFunctions`), so the project's own functions, and those of extensions, don't run. Only the server's tables that describe the database can be read, and not those with other people's queries, samples of values or accounts.
+
+This layer is a strong filter and not a wall. A user who may only read is the wall, so the app warns when the user it was given can write, or when it can't tell, with a script for one that can't beside it.
+
+**Hidden columns.** `HiddenColumns` knows names such as `password`, `otp`, `card_number` and `aadhaar`, and the project can add its own. A query that names one is refused. The settings show the whole list. `SELECT *` gives "(hidden)" for it, going by the column's own name in the table and not by the one the query gave it. Whole rows and JSON made of a row are refused when the table has one, and so are new names for all its columns, `*` in a part of the query, NATURAL JOIN, and a WITH that takes a table's name.
+
+Where one column says what's in another, as in a table of settings, a history of changed fields or `jsonb_each`, both have to be read side by side under their own names. Then the value is hidden when the name is a secret's. A field of JSON is taken out by a name written as it is, and never all fields at once.
+
+In SQLite a hidden column reads as nothing, which is right for `SELECT *`. In a view or a condition it would quietly change which rows come back, so there the look-up fails and says why. A view of PostgreSQL or MySQL that shows a hidden column under another name isn't noticed. Add that name to the project's list.
 
 **Values** are the text the database itself makes of them, so a number isn't rounded and a time isn't moved. Bytes come as hexadecimal.
 
-**Evidence.** A claim can name a look-up and quote a value or a row. The app compares the quote with the saved rows. The check run sees the same rows, and can ask for more.
+**Evidence.** A claim can name a look-up and quote a value or a row. The app compares the quote with the saved rows. Only whole values count, one or several side by side in a row, so "paid" isn't found in "unpaid". The check run sees the same rows, and can ask for more.
 
 **Look again** runs a report's queries once more and shows what's different. Nothing is saved over.
+
+**How old rows are.** Each look-up keeps when it ran and which database it asked. The AI sees the time with the rows, and the report and the export show it for each. When another database is connected later, rows of the earlier one are marked, on the screen, in the export and for the AI.
+
+**Through SSH.** The app starts `ssh` itself and keeps a note of which process it is. Closing a connection ends it, also one that's still opening. After a crash or a forced quit, the next launch ends what the notes still stand for, but only when the process also began at the time in its note.
 
 ### 5.10 Project setup, skills, map and scores
 
@@ -588,6 +600,7 @@ A copy of the database is made before a migration. A database from a newer versi
   runs/<id>/                  prompt.md rules.md settings.json stream.jsonl stderr.log process
   guides/                     guides kept on this Mac, and code maps
   databases/<project>/        the list of tables for the AI. No rows, and nothing about the connection
+  tunnels/                    which ssh processes the app has running
   meetings/<id>/              recordings
   models/                     speech models
   worktrees/<id>/             working copies of changes
@@ -606,7 +619,9 @@ Deleting a request stops its runs, removes working copies, deletes its conversat
 
 Removing a project or disconnecting its database also deletes the connection string from the Keychain. Look-ups that were already made stay with their request or chat until that's deleted.
 
-Export gives one Markdown file with the words, questions, brief, report, follow-ups and decisions.
+A project that's removed while a connection to its database is being tried keeps none: the save looks for the project again, and takes the string back out of the Keychain.
+
+Export gives one Markdown file with the words, questions, brief, report, follow-ups and decisions. Rows, reasons and findings from a database are escaped, so a link, a picture or HTML in them is only text, and a query can't end its own block.
 
 ## 7. Several at once
 
@@ -636,10 +651,11 @@ Export gives one Markdown file with the words, questions, brief, report, follow-
 | T12 | An approval used for something else | A decision holds the hash of the report that was shown. A command's approval holds the hash of its exact words | |
 | T13 | A command that was allowed does harm | The user reads it first. It gets no keys from the app's environment. It runs in the copy | **It isn't in a sandbox.** It runs with the user's rights, on code the AI edited. The same goes for the project's checks |
 | T14 | Another program on the Mac reads the data | Only this user can | Programs of the same user can. FileVault covers a lost Mac |
-| T15 | A look-up changes the database, or slows it down | The layers and limits in 5.9, each tested on its own on real servers | A function of the database's own that reaches outside of it. A user who may only read closes that, and the app says when the user can also write |
+| T15 | A look-up changes the database, or slows it down | The layers and limits in 5.9, each tested on its own on real servers | A fault in the app's own check together with a function that reaches outside of the transaction, such as `dblink`. A user who may only read closes that, and the app warns when the user can also write |
 | T16 | The connection string gets out | It's in the Keychain only. Prompts, arguments, files, logs and errors never hold it: a test looks for it in all of them. The AI doesn't get the host or the user either | A password typed into the code itself, which the AI can read there |
-| T17 | Personal data in rows goes to the AI service | Hidden columns, few rows, precise queries | Names, amounts and notes do go there. The README says so |
-| T18 | Instructions hidden in a row | The same as T1 | The same as T1 |
+| T17 | Personal data in rows goes to the AI service | Hidden columns, few rows, precise queries | Names, amounts and notes do go there. So does a secret under a name that doesn't say so, such as one in a note or in a view. The README says so |
+| T18 | Instructions hidden in a row | The same as T1. In the export, rows are escaped | The same as T1 |
+| T19 | Someone on the way reads the connection | Encryption as the string asks, and whenever the server can. An unknown wish is refused | A server without encryption. The app warns, and connects |
 
 ### 8.2 What each step may do
 
@@ -691,6 +707,7 @@ They need no sign-in, no network and no permission.
 | Restarts and races | The same, with the app quit, crashed, stopped and cancelled at each step | `RestartTests`, `RaceTests`, `TroubleTests` |
 | Changes | Real Git repositories in temporary folders | `ChangeTests` |
 | Look-ups | A made-up database, with `fake-claude` asking: every step, restarts, stops, refused queries, no connection, four rounds, and a search for the password in everything that's sent or saved | `LookupTests`, `QueryCheckTests`, `ConnectionTextTests`, `DatabaseFinderTests` |
+| The look at a query's text | Lists of queries that got past it once or could, for each kind of database, and about a hundred ordinary ones that have to pass | `QueryAttackTests` |
 | Real databases | PostgreSQL, MySQL, MariaDB, PgBouncer and SSH, which [`test-databases.sh`](../Scripts/test-databases.sh) starts on CI, and SQLite. As a user who may write, so that only the app's own layers protect the data | `Tests/DatabaseKitTests` |
 | Correcting a meeting | The whole path with `fake-claude`: bad answers, hidden instructions, a plan limit, stops, a quit and a crash in the middle, two projects, and a database from an earlier version. The checks on their own, with made-up mishearings | `CorrectionTests`, `MishearingCheckTests` |
 | Codex | Its events and arguments, from its documentation | `CodexTests` |

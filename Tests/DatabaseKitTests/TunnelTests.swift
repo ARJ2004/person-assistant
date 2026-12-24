@@ -4,7 +4,8 @@ import XCTest
 
 /// The process that stands for ssh here never lets anything through.
 final class TunnelTests: XCTestCase {
-    private var folder: URL!, notes: URL { folder.appendingPathComponent("notes") }
+    private var folder: URL!
+    private var notes: URL { folder.appendingPathComponent("notes") }
     private let mark = "71.\(Int.random(in: 100_000...999_999))"
 
     override func setUpWithError() throws {

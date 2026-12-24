@@ -15,16 +15,18 @@ final class QueryAttackTests: XCTestCase {
             table("settings", "id", "name", "value"), table("history", "id", "record_id", "field", "old_value", "new_value", "changed_at"),
             table("payments", "id", "invoice_id", "amount", "paid_at"), table("customers", "id", "name", "city")]))
     }
-    private func each(_ text: String, _ look: (String) -> Void) {
+    private func queries(_ text: String) -> [String] {
         let list = text.components(separatedBy: "\n;;\n")
         XCTAssertGreaterThan(list.count, 5)
-        list.forEach(look)
+        return list
     }
     private func refuses(_ text: String, _ kind: DatabaseKind, line: UInt = #line) {
-        each(text) { sql in XCTAssertThrowsError(try check(kind).clean(sql), "\(kind) let through: \(sql)", line: line) { XCTAssertTrue($0 is QueryRefusal, "\($0)", line: line) } }
+        for sql in queries(text) {
+            XCTAssertThrowsError(try check(kind).clean(sql), "\(kind) let through: \(sql)", line: line) { XCTAssertTrue($0 is QueryRefusal, "\($0)", line: line) }
+        }
     }
     private func allows(_ text: String, _ kind: DatabaseKind, line: UInt = #line) {
-        each(text) { sql in XCTAssertNoThrow(try check(kind).clean(sql), "\(kind) refused: \(sql)", line: line) }
+        for sql in queries(text) { XCTAssertNoThrow(try check(kind).clean(sql), "\(kind) refused: \(sql)", line: line) }
     }
 
     func testWhatPostgreSQLMustNotBeAsked() {
