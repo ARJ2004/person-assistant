@@ -165,8 +165,9 @@ struct CorrectionFlow: Sendable {
     // MARK: Using an answer
 
     private func use(_ output: CorrectionOutput, of batch: CorrectionBatch, words: [String], in meeting: RowID) throws {
-        let check = MishearingCheck(expected: words), known = Set(batch.lines)
-        let lines = Dictionary(try store.segments(of: meeting).filter { known.contains($0.id) && !$0.isSettled }.map { ($0.id, $0) }) { $1 }
+        let all = try store.segments(of: meeting), people = Set(all.map(\.speaker).filter { !MeetingText.isGivenByApp($0) })
+        let check = MishearingCheck(expected: words, people: Array(people)), known = Set(batch.lines)
+        let lines = Dictionary(all.filter { known.contains($0.id) && !$0.isSettled }.map { ($0.id, $0) }) { $1 }
         // Only a line of this batch can be meant, and the first word on it counts.
         func line(_ number: Int) -> Segment? {
             guard number >= batch.first, number - batch.first < batch.lines.count else { return nil }
@@ -186,6 +187,9 @@ struct CorrectionFlow: Sendable {
             // What the AI isn't sure of, or may not change by itself, is the user's to settle.
             if let maybe = checked.refused.first(where: { $0.why == .unsure || $0.why == .meaning })?.meant {
                 result[line.id]?.unclear = Self.short("Could be \"\(maybe)\"")
+            } else if let first = checked.toCheck.first {
+                // Two programs heard two things, and it matters which one was said.
+                result[line.id]?.unclear = Self.short("First heard as \"\(first)\"")
             }
         }
         for (id, line) in result where line != lines[id] {

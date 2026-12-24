@@ -53,10 +53,10 @@ final class AppModel {
     @ObservationIgnored private var savesLeft = 0
     @ObservationIgnored var onAttention: (([AttentionItem]) -> Void)?
 
-    init(assistant: Assistant) {
+    init(assistant: Assistant, tools: RecorderTools? = nil) {
         self.assistant = assistant
         settings = assistant.store.appSettings()
-        recorder = RecorderModel(assistant: assistant)
+        recorder = RecorderModel(assistant: assistant, tools: tools)
         recorder.model = self
         assistant.store.database.observe { [weak self] in Task { @MainActor in self?.scheduleRefresh() } }
         assistant.live.observe { [weak self] in Task { @MainActor in self?.refreshLive() } }

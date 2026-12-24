@@ -69,21 +69,22 @@ extension Assistant {
     }
 
     /// Remembers that the text is to be made again, so a quit or a crash on the way doesn't forget it. The old text stays as it is.
-    public func beginTextAgain(of id: RowID) throws {
+    /// - Parameter model: the id of a speech model that has to be downloaded first, when that's the reason to do it again.
+    public func beginTextAgain(of id: RowID, waitingFor model: String? = nil) throws {
         try store.write {
             guard var meeting = try store.meeting(id) else { throw AssistantError("That meeting no longer exists.") }
             guard meeting.audioFolder != nil else { throw AssistantError("The sound of this meeting was deleted, so its text can't be made again.") }
             guard try !store.runs(of: id).contains(where: { $0.state.isOpen }) else {
                 throw AssistantError("The app is still working on this text. Wait for that, or stop it first.")
             }
-            meeting.textAgain = TextAgain(askedAt: Date())
+            meeting.textAgain = TextAgain(askedAt: Date(), waitsFor: model)
             try store.save(meeting)
         }
     }
     /// It ended without a new text: because the user stopped it, or because of a problem.
     public func endTextAgain(of id: RowID, problem: String?) throws {
         guard var meeting = try store.meeting(id), let again = meeting.textAgain else { return }
-        meeting.textAgain = problem.map { TextAgain(askedAt: again.askedAt, problem: $0) }
+        meeting.textAgain = problem.map { TextAgain(askedAt: again.askedAt, problem: $0, waitsFor: again.waitsFor) }
         try store.save(meeting)
     }
 

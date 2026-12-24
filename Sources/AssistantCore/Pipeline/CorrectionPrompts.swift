@@ -10,7 +10,9 @@ extension Prompts {
     - You can only read and search files. You can't run commands, change anything or go online.
     - An invented clean sentence is worse than a clumsy true one, because requests are later taken from these lines. When you can't \
     tell what was said, leave the line alone and list it as unclear.
-    - Never change a number, an amount, a date, a "not", or who spoke. If one of them sounds wrong, list the line as unclear.
+    - Never change a number, an amount, a date, a "not", a status such as approved, open or paid, how many are meant, who is meant, or who \
+    spoke. If one of them sounds wrong, list the line as unclear. Only a second version of the line that has other words there is a reason to change it.
+    - Two people with names that sound alike stay two people. Never put one in the place of the other because it seems likelier.
     - Never repeat passwords, keys, tokens or other secrets.
     """
 

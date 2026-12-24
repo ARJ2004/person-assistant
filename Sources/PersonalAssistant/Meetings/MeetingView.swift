@@ -24,6 +24,8 @@ struct MeetingScreen: View {
     @State private var picked: MeetingTab?
     @State private var player = MeetingPlayer()
     @State private var asksAgain = false
+    /// The better model is wanted, not only another try.
+    @State private var wantsBetter = false
 
     init(meetingID: RowID, tab: MeetingTab? = nil, opened: Set<RowID> = []) {
         self.meetingID = meetingID
@@ -36,7 +38,7 @@ struct MeetingScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             if let meeting {
-                MeetingHeader(meeting: meeting, toSort: toSort, hasText: !segments.isEmpty, tab: tab(meeting), pick: { picked = $0 }, player: player, makeTextAgain: makeTextAgain)
+                MeetingHeader(meeting: meeting, toSort: toSort, hasText: !segments.isEmpty, tab: tab(meeting), pick: { picked = $0 }, player: player) { makeTextAgain(better: false) }
                 ScrollViewReader { reader in content(meeting, reader) }
                 if player.isOpen { MeetingPlayerBar(player: player) }
             } else if isGone {
@@ -57,7 +59,7 @@ struct MeetingScreen: View {
             if !Task.isCancelled { toCheck = found }
         }
         .confirmationDialog("Turn it into text again?", isPresented: $asksAgain) {
-            Button("Turn it into text again") { model.recorder.speech.textAgain(meetingID) }
+            Button("Turn it into text again") { model.recorder.speech.textAgain(meetingID, better: wantsBetter) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The new text replaces \(TranscriptMarks.byUser(segments) == 1 ? "one line" : "\(TranscriptMarks.byUser(segments)) lines") you corrected or checked. "
@@ -66,8 +68,9 @@ struct MeetingScreen: View {
     }
 
     /// Only the user's own work is worth a question. Everything else is made anew or carried over.
-    private func makeTextAgain() {
-        if TranscriptMarks.byUser(segments) > 0 { asksAgain = true } else { model.recorder.speech.textAgain(meetingID) }
+    private func makeTextAgain(better: Bool) {
+        wantsBetter = better
+        if TranscriptMarks.byUser(segments) > 0 { asksAgain = true } else { model.recorder.speech.textAgain(meetingID, better: better) }
     }
 
     private struct CheckKey: Hashable { var segments: [Segment], heard: [HeardRequest] }
@@ -96,14 +99,14 @@ struct MeetingScreen: View {
         let playFrom: ((Double) -> Void)? = meeting.audioFolder == nil ? nil : { play($0) }
         if tab(meeting) == .transcript, !segments.isEmpty {
             VStack(spacing: 0) {
-                VStack(spacing: 10) { MeetingStage(meeting: meeting, hasText: true, heard: heard, watch: watch, makeTextAgain: makeTextAgain) }.padding(.horizontal, 36).padding(.top, 16)
+                VStack(spacing: 10) { MeetingStage(meeting: meeting, hasText: true, heard: heard, watch: watch, corrected: meeting.corrected(of: segments), makeTextAgain: makeTextAgain) }.padding(.horizontal, 36).padding(.top, 16)
                 TranscriptView(meeting: meeting, segments: segments, play: playFrom, opened: opened)
             }
         } else {
             ScrollView {
                 MainAndAside(asideWidth: 300) {
                     VStack(alignment: .leading, spacing: 14) {
-                        MeetingStage(meeting: meeting, hasText: !segments.isEmpty, heard: heard, watch: watch, makeTextAgain: makeTextAgain)
+                        MeetingStage(meeting: meeting, hasText: !segments.isEmpty, heard: heard, watch: watch, corrected: meeting.corrected(of: segments), makeTextAgain: makeTextAgain)
                         if !heard.isEmpty { HeardList(meeting: meeting, heard: heard, segments: segments, play: playFrom) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 26) {
@@ -131,7 +134,7 @@ struct MeetingScreen: View {
             }
             let unclear = segments.filter { $0.unclear != nil }.count
             if unclear > 0 {
-                Text("\(Counted.of(unclear, "line")) couldn't be made out. \(unclear == 1 ? "It has" : "They have") a mark in the transcript.").font(.control)
+                Text("\(Counted.of(unclear, "line")) \(unclear == 1 ? "needs" : "need") your ear. \(unclear == 1 ? "It has" : "They have") a mark in the transcript.").font(.control)
                     .foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
             }
             Button("Open the whole transcript") { picked = .transcript }.buttonStyle(.small)

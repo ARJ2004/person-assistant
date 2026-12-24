@@ -14,6 +14,8 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
         var damages = 0
         var status = 200
         var hangs = false
+        /// Send this many bytes in place of a file.
+        var sends: [String: Int] = [:]
     }
 
     private static let lock = NSLock()
@@ -39,6 +41,7 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
         guard let name = url.path.components(separatedBy: "/resolve/").last?.split(separator: "/", maxSplits: 1).last,
               var body = state.files[String(name)]
         else { return respond(404, Data()) }
+        if let count = state.sends[String(name)] { return respond(200, Data(count: count)) }
         if state.hangs {
             // Less than this can sit in URLSession's own buffer.
             send(200, [:], body.prefix(20_000))
@@ -211,6 +214,37 @@ final class SpeechModelStoreTests: FolderTestCase {
         XCTAssertTrue(store.isInstalled(model))
     }
 
+    /// A real disk of 2 MB that something else fills up while the model comes in.
+    func testADiskThatGetsFullSaysWhatItNeeds() async throws {
+        let image = folder.appendingPathComponent("small.dmg"), disk = folder.appendingPathComponent("disk", isDirectory: true)
+        func hdiutil(_ arguments: String...) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, arguments.joined(separator: " "))
+        }
+        try hdiutil("create", "-size", "2m", "-fs", "HFS+", "-volname", "small", "-ov", image.path)
+        try hdiutil("attach", image.path, "-mountpoint", disk.path, "-nobrowse")
+        defer { try? hdiutil("detach", disk.path, "-force") }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let store = SpeechModelStore(folder: disk.appendingPathComponent("models"), configuration: configuration, retryPause: 0.01)
+        // The list promises little, so the look at the free space finds nothing wrong.
+        FakeServer.change { $0.sends = ["variant/Encoder.mlmodelc/weights/weight.bin": 4_000_000] }
+        do {
+            try await store.download(model)
+            XCTFail("It went on without room")
+        } catch {
+            guard case ModelStoreError.noSpace = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(error.localizedDescription.contains("free space"), error.localizedDescription)
+        }
+        XCTAssertFalse(store.isInstalled(model))
+        XCTAssertTrue(store.hasStarted(model))
+    }
+
     func testDeleteRemovesEverything() async throws {
         try await store.download(model)
         try await store.delete(model)
@@ -288,6 +322,8 @@ final class SpeechModelStoreTests: FolderTestCase {
     func testTheCatalogueIsComplete() {
         XCTAssertEqual(SpeechModel.all.map(\.id), ["best", "multilingual", "small", "hinglish"])
         XCTAssertEqual(SpeechModel.best.parts, [.multilingual, .apex])
+        XCTAssertTrue(SpeechModel.best.parts.allSatisfy { $0.share != nil })
+        XCTAssertNil(SpeechModel.multilingual.share)
         XCTAssertEqual(SpeechModel.small.parts, [.small])
         for model in (SpeechModel.all + [.speakers, .tiny]).flatMap(\.parts) {
             XCTAssertFalse(model.sources.isEmpty)

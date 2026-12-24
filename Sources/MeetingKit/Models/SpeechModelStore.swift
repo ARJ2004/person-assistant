@@ -14,7 +14,7 @@ public enum ModelStoreError: LocalizedError, Equatable {
         case .alreadyDownloading:
             "This model is already being downloaded."
         case .noSpace(let needed):
-            "There isn't enough free space. The model needs \(ByteCountFormatter.string(fromByteCount: needed, countStyle: .file))."
+            "There isn't enough free space on this Mac. The download needs \(ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)) more. Free some space, then try again. What has arrived is kept."
         case .server(let status):
             "The model server didn't answer as expected (\(status)). Try again in a while."
         case .changedOnServer:
@@ -87,6 +87,11 @@ public actor SpeechModelStore {
         }
     }
 
+    /// True when a download was stopped in the middle, and the next one goes on from there.
+    public nonisolated func hasStarted(_ model: SpeechModel) -> Bool {
+        !isOnDisk(model) && FileManager.default.fileExists(atPath: stagingFolder(of: model).path)
+    }
+
     /// Downloads a model, or what is missing of one that is made of several.
     /// Cancel the task to stop: what has arrived is kept for the next try.
     public func download(
@@ -126,7 +131,11 @@ public actor SpeechModelStore {
 
         let meter = ProgressMeter(total: total, report: progress)
         for file in files {
-            try await fetch(file, into: staging, meter: meter)
+            do { try await fetch(file, into: staging, meter: meter) } catch where Self.isDiskFull(error) {
+                // Something else took the space in the meantime.
+                let present = files.reduce(Int64(0)) { $0 + bytesPresent(of: $1, in: staging) }
+                throw ModelStoreError.noSpace(needed: Self.room(for: max(0, total - present) + roomForMore))
+            }
             meter.finishFile(size: file.size)
         }
 
@@ -173,9 +182,18 @@ public actor SpeechModelStore {
     private func checkSpace(for bytes: Int64) throws {
         let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         guard let free = values?.volumeAvailableCapacityForImportantUsage, free > 0 else { return }
-        // Room for the system's own compiled copy of the model too.
-        let needed = bytes + bytes / 2
+        let needed = Self.room(for: bytes)
         if free < needed { throw ModelStoreError.noSpace(needed: needed) }
+    }
+
+    /// With room for the system's own compiled copy of the model.
+    private static func room(for bytes: Int64) -> Int64 { bytes + bytes / 2 }
+
+    static func isDiskFull(_ error: Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, error.code == NSFileWriteOutOfSpaceError { return true }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(ENOSPC) { return true }
+        return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map(isDiskFull) ?? false
     }
 
     private func bytesPresent(of file: ModelFile, in staging: URL) -> Int64 {

@@ -8,8 +8,10 @@ struct MeetingStage: View {
     let hasText: Bool
     let heard: [HeardRequest]
     let watch: RunWatch?
-    /// Asks first when that would replace the user's own corrections.
-    let makeTextAgain: () -> Void
+    /// Lines the AI has read while it corrects them.
+    var corrected: (read: Int, all: Int)?
+    /// Asks first when that would replace the user's own corrections. True waits for the better model and downloads it.
+    let makeTextAgain: (_ better: Bool) -> Void
 
     private var speech: SpeechWork { model.recorder.speech }
 
@@ -23,7 +25,7 @@ struct MeetingStage: View {
             case .failed: failed
             case .recorded: recorded
             case .ready: ready
-            case .correcting: reading("Correcting misheard words" + (meeting.correction?.isBeforeSearch == false ? "" : " before requests are looked for"))
+            case .correcting: reading("Correcting misheard words" + (meeting.correction?.isBeforeSearch == false ? "" : " before requests are looked for"), linesRead)
             case .finding: reading("Looking for requests in what was said")
             case .sorted: sorted
             }
@@ -31,7 +33,8 @@ struct MeetingStage: View {
     }
 
     private func working(_ job: SpeechWork.Job) -> some View {
-        NoticeRow(text: job.words, detail: hasText ? "This happens on this Mac. The text you have stays until the new one is complete." : "This happens on this Mac. You can do something else.", symbol: "text.viewfinder") {
+        NoticeRow(text: job.words, detail: (job.isPreparing ? "The first time, macOS fits the model to this Mac, and the bar stands still. " : "This happens on this Mac. ")
+                  + (hasText ? "The text you have stays until the new one is complete." : "You can do something else."), symbol: "text.viewfinder") {
             if let fraction = job.fraction {
                 ProgressView(value: fraction).frame(width: 240).accessibilityLabel(job.words)
                 Text("\(Int(fraction * 100))%").font(.control).monospacedDigit()
@@ -40,18 +43,26 @@ struct MeetingStage: View {
         }
     }
 
+    /// One button does it all: the download, when it's still needed, and then the new text.
     private var older: some View {
-        NoticeRow(text: "This text was made with an older setup",
-                  detail: "The app now hears English and Hindi better, and puts misheard words right. The sound is still here, so the text can be made again.", symbol: "waveform") {
-            Button("Turn it into text again", action: makeTextAgain).buttonStyle(.small)
+        let isComing = if case .running = speech.download { true } else { false }
+        return NoticeRow(text: "This text can get better",
+                         detail: "The app now hears English and Hindi better, and puts misheard words right. The sound is still here, so the text can be made again. "
+                             + (speech.missing.isEmpty ? "" : isComing ? "It starts when the download is done. " : "That needs a download first. \(speech.whatToDownload) ")
+                             + "Requests you kept stay.", symbol: "waveform") {
+            Button(speech.missing.isEmpty || isComing ? "Turn it into text again" : "Download \(speech.downloadSize) and turn it into text again") { makeTextAgain(true) }.buttonStyle(.small)
         }
     }
 
     @ViewBuilder private func textAgain(_ again: TextAgain) -> some View {
         if let problem = again.problem {
             NoticeRow(text: "The text couldn't be made again", detail: "\(problem) The text you have is unchanged.", symbol: "exclamationmark.triangle", isRisk: true) {
-                Button("Try again", action: makeTextAgain).buttonStyle(.small).disabled(meeting.audioFolder == nil || !speech.isModelReady)
+                Button("Try again") { makeTextAgain(again.waitsFor != nil) }.buttonStyle(.small).disabled(meeting.audioFolder == nil || !speech.isModelReady)
                 Button("Keep this text") { speech.forgetTextAgain(meeting.id) }.buttonStyle(.quiet)
+            }
+        } else if speech.isWaitingForDownload(meeting) {
+            NoticeRow(text: "The text will be made again after the download", detail: "\(speech.whatToDownload) The text you have stays until the new one is complete.", symbol: "arrow.down.circle") {
+                SpeechDownloadSteps { Button("Keep this text") { speech.forgetTextAgain(meeting.id) }.buttonStyle(.quiet) }
             }
         } else {
             NoticeRow(text: "The text will be made again", detail: speech.isModelReady ? "It starts in a moment." : "That waits for the speech model. You can download it on the Meetings screen.",
@@ -107,9 +118,17 @@ struct MeetingStage: View {
         }
     }
 
-    private func reading(_ words: String) -> some View {
+    private var linesRead: String? {
+        guard let corrected, corrected.all > 0 else { return nil }
+        return "\(corrected.read) of \(Counted.of(corrected.all, "line")) read"
+    }
+
+    private func reading(_ words: String, _ detail: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(words).font(.readingStrong).foregroundStyle(Theme.ink)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(words).font(.readingStrong).foregroundStyle(Theme.ink)
+                if let detail { Text(detail).font(.control).monospacedDigit().foregroundStyle(Theme.second) }
+            }
             if let watch { LiveLine(live: model.current(watch)) { model.perform { try await stopFinding() } } }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).ledgerPanel()
     }

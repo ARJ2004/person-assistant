@@ -35,6 +35,10 @@ struct RecorderTools: Sendable {
     /// Tells when other apps use the microphone. The object keeps the watching alive.
     var watch: @Sendable (_ ignored: Set<String>) -> (events: AsyncStream<MicEvent>, keeper: AnyObject)
     var isInstalled: @Sendable (SpeechModel) -> Bool
+    /// What can do a model's work now: its parts that are here, and an older model in the place of one that isn't.
+    var ready: @Sendable (SpeechModel) -> [SpeechModel]
+    /// True when part of a model has arrived, but not all of it.
+    var hasStarted: @Sendable (SpeechModel) -> Bool = { _ in false }
     var download: @Sendable (SpeechModel, @escaping @Sendable (ModelDownloadProgress) -> Void) async throws -> Void
     /// The words are names and terms that may be said.
     var transcribe: @Sendable (MeetingAudio, SpeechModel, _ words: [String], @escaping @Sendable (SpeechProgress) -> Void) async throws -> [SpokenSegment]
@@ -56,6 +60,8 @@ struct RecorderTools: Sendable {
                 return (watcher.start(), watcher)
             },
             isInstalled: { store.isInstalled($0) },
+            ready: { store.ready(for: $0) },
+            hasStarted: { store.hasStarted($0) },
             download: { try await store.download($0, progress: $1) },
             transcribe: { audio, model, words, progress in
                 let options = TranscriptionOptions(words: words)

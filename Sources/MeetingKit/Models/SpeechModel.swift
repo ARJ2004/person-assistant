@@ -13,6 +13,8 @@ public struct SpeechModel: Identifiable, Hashable, Sendable {
 
     let language: Language
     let sources: [ModelSource]
+    /// What it hears best, when it's one of two that work together. Nil for the rest.
+    public internal(set) var share: String?
     /// The models this one is made of, when it's more than one.
     var madeOf: [SpeechModel] = []
     /// Models that did this one's work before it. They go on doing it until this one is downloaded.
@@ -56,8 +58,14 @@ extension SpeechModel {
         credit: "\(multilingual.credit) \(apex.credit)",
         language: .detected,
         sources: [],
-        madeOf: [multilingual, apex]
+        madeOf: [hears("English", multilingual), hears("Hindi and mixed sentences", apex)]
     )
+
+    private static func hears(_ share: String, _ model: SpeechModel) -> SpeechModel {
+        var model = model
+        model.share = share
+        return model
+    }
 
     /// The half of `best` that hears Hindi, and Hindi and English in one sentence.
     static let apex = SpeechModel(
@@ -85,7 +93,7 @@ extension SpeechModel {
     public static let hinglish = SpeechModel(
         id: "hinglish",
         name: "Hindi and English mixed, older",
-        summary: "What the app used before. It misses much of what is said in English. Delete it once the best one is here.",
+        summary: "What the app used before. It misses much of what is said in English.",
         downloadSize: 893_000_000,
         credit: "Whisper-Hindi2Hinglish-Prime by Oriserve, converted by nitinh. Apache 2.0.",
         language: .fixed("en"),

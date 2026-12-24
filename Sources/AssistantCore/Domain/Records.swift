@@ -270,6 +270,17 @@ public struct Meeting: Codable, Sendable, Identifiable, Hashable {
     public var textAgain: TextAgain?
     /// How the correction of this text went. Nil when it wasn't tried.
     public var correction: CorrectionNote?
+
+    /// How many of the lines the AI has read while it corrects them. Nil when there's nothing to count.
+    public func corrected(of lines: [Segment]) -> (read: Int, all: Int)? {
+        var read = 0, all = 0
+        for part in correction?.parts ?? [] {
+            let own = MeetingFlow.part(of: lines, for: part.project, isShared: projectIDs.count > 1)
+            all += own.count
+            read += part.next.map { next in own.firstIndex { $0.id == next } ?? 0 } ?? own.count
+        }
+        return all > 0 ? (read, all) : nil
+    }
 }
 
 /// How a meeting's text was made, so the app can offer to make an older one again.
@@ -285,6 +296,8 @@ public struct TextAgain: Codable, Sendable, Hashable {
     public var askedAt: Date
     /// Nil while it's waiting or going on.
     public var problem: String?
+    /// The speech model it was asked for, when that one still had to be downloaded.
+    public var waitsFor: String?
 }
 
 public struct CorrectionNote: Codable, Sendable, Hashable {

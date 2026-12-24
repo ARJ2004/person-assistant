@@ -71,6 +71,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var speechModelID = "best"
     /// The speech model in use before the default changed, so the app can say what's new. Nil once that's been dealt with.
     public var speechModelBefore: String?
+    /// The user asked for the chosen speech model, and it isn't all here yet. A download that a quit cut off goes on at the next launch.
+    public var isGettingSpeechModel = false
     /// Lets the AI put misheard words of a meeting right.
     public var correctsMeetings = true
     public var ignoredMeetingApps: [String] = []
@@ -98,6 +100,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         meetingOffer = read(.meetingOffer, base.meetingOffer)
         speechModelID = read(.speechModelID, base.speechModelID)
         speechModelBefore = read(.speechModelBefore, base.speechModelBefore)
+        isGettingSpeechModel = read(.isGettingSpeechModel, base.isGettingSpeechModel)
         correctsMeetings = read(.correctsMeetings, base.correctsMeetings)
         ignoredMeetingApps = read(.ignoredMeetingApps, base.ignoredMeetingApps)
         senders = read(.senders, base.senders)

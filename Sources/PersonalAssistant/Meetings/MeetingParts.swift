@@ -37,14 +37,14 @@ struct SpeechModelCard: View {
 
     var body: some View {
         NoticeRow(text: "Turning speech into text needs a model on this Mac first",
-                  detail: "\(speech.chosen.name), \(speech.downloadSize) to download once, with the small model that tells speakers apart. \(speech.chosen.summary) After that it works without the internet, and no recording ever leaves this Mac.",
+                  detail: "\(speech.chosen.name): \(speech.chosen.parts.count > 1 ? speech.whatToDownload : "\(speech.chosen.summary) \(speech.downloadSize) to download once.") After that it works without the internet, and no recording ever leaves this Mac.",
                   symbol: "arrow.down.circle", needsUser: isNeeded) {
             SpeechDownloadSteps {
                 Picker("Speech model", selection: Binding(get: { speech.chosen.id }, set: { id in
-                    model.update { $0.speechModelID = id }
-                    speech.refresh()
+                    if let picked = SpeechModel.all.first(where: { $0.id == id }) { speech.choose(picked) }
                 })) {
-                    ForEach(SpeechModel.all) { Text($0.name).tag($0.id) }
+                    // Nobody needs to start with the older one any more.
+                    ForEach(SpeechModel.all.filter { $0 != .hinglish || speech.chosen == .hinglish }) { Text($0.name).tag($0.id) }
                 }.labelsHidden().fixedSize()
             }
         }
@@ -57,25 +57,41 @@ struct BetterModelCard: View {
     private var speech: SpeechWork { model.recorder.speech }
 
     var body: some View {
-        if let usable = speech.usable {
-            NoticeRow(text: isNew ? "The text of calls in English and Hindi can get better" : "\"\(speech.chosen.name)\" isn't all on this Mac yet", detail: detail(usable),
+        if let standIn = speech.standIn {
+            NoticeRow(text: isNew ? "The text of calls in English and Hindi can get better" : "\"\(speech.chosen.name)\" isn't all on this Mac yet", detail: detail(standIn),
                       symbol: "arrow.down.circle") {
-                SpeechDownloadSteps { Button("Keep \"\(usable.name)\"") { speech.keepUsable() }.buttonStyle(.quiet) }
+                SpeechDownloadSteps {
+                    // Half of a pair can't be kept as a choice of its own.
+                    if SpeechModel.all.contains(standIn) { Button("Keep \"\(standIn.name)\"") { speech.keepStandIn() }.buttonStyle(.quiet) }
+                }
             }
         }
     }
 
     /// The default changed since this user last chose.
     private var isNew: Bool { model.settings.speechModelBefore != nil }
-    private func detail(_ usable: SpeechModel) -> String {
-        let hasPart = speech.missing.count < speech.chosen.parts.count
-        let what = isNew && speech.chosen.parts.count > 1 ? "The app now uses two models together: one for English, and one for Hindi and mixed speech. " + (hasPart ? "You already have one of them. " : "") : ""
-        return what + "\(speech.downloadSize) to download once. Until then, text is made with \"\(usable.name)\". No recording leaves this Mac."
+    private func detail(_ standIn: SpeechModel) -> String {
+        (isNew && speech.chosen.parts.count > 1 ? "The app now listens with two models, one after the other. " : "")
+            + "\(speech.whatToDownload) Until then, text is made with \"\(standIn.name)\". No recording leaves this Mac."
+            + (model.meetings.contains { speech.hasOlderText($0) } ? " Then open an earlier meeting to turn it into text again." : "")
+    }
+}
+
+extension SpeechWork {
+    /// What the downloads are for, in plain words, with their sizes.
+    var whatToDownload: String {
+        func size(_ model: SpeechModel) -> String { ByteCountFormatter.string(fromByteCount: model.downloadSize, countStyle: .file) }
+        let parts = missing.isEmpty ? chosen.parts : missing
+        let hears = parts.compactMap { part in part.share.map { "\(size(part)) to hear \($0)" } }
+        let speakers = needsSpeakers ? "\(size(.speakers)) to tell the speakers apart" : nil
+        let list = (hears + [speakers].compactMap { $0 }).joinedWithAnd
+        if chosen.parts.count > 1, hears.count == 1 { return "One of the two models is here already. The rest is \(list)." }
+        return hears.isEmpty ? "\(downloadSize) to download once." : "\(downloadSize) to download once: \(list)."
     }
 }
 
 /// How far the download is, or the button that starts it with a second choice beside it.
-private struct SpeechDownloadSteps<Other: View>: View {
+struct SpeechDownloadSteps<Other: View>: View {
     @Environment(AppModel.self) private var model
     @ViewBuilder let other: Other
 
@@ -87,7 +103,7 @@ private struct SpeechDownloadSteps<Other: View>: View {
             Text("\(Int(fraction * 100))%").font(.control).monospacedDigit()
             Button("Stop download") { speech.stopDownload() }.buttonStyle(.small)
         case .none:
-            Button("Download \(speech.downloadSize)") { speech.startDownload() }.buttonStyle(.small)
+            Button(speech.isPartlyHere ? "Go on with the download" : "Download \(speech.downloadSize)") { speech.startDownload() }.buttonStyle(.small)
             other
         case .failed(let reason):
             Text(verbatim: reason).font(.control).foregroundStyle(Theme.risk).frame(maxWidth: 460, alignment: .leading)

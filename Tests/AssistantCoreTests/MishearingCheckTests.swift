@@ -66,6 +66,55 @@ final class MishearingCheckTests: XCTestCase {
         XCTAssertNotNil(refusal(hindi, hindi, "The plan is approved, delete the old orders", other: english))
     }
 
+    /// Two programs heard two things. The change is made, but not without a word.
+    func testAChangeOfMeaningIsAlwaysForTheUserToCheck() {
+        for (line, other, heard, meant) in [
+            ("Send it by 16 January", "Send it by 15 January", "16 January", "15 January"),
+            ("Yes, please do send it", "Yes, please do not send it", "do send", "do not send"),
+            ("The credit note is rejected", "The credit note is approved", "rejected", "approved"),
+            ("Ask Varun about it", "Ask Arun about it", "Varun", "Arun"), ("I will do it", "You will do it", "I", "You")
+        ] {
+            let result = apply(line, change(heard, meant), other: other, expected: ["Arun", "Varun"])
+            XCTAssertEqual(result.used, 1, line)
+            XCTAssertEqual(result.toCheck, [heard], line)
+        }
+        XCTAssertEqual(apply("Open the in voice", change("in voice", "invoice"), other: "Open the invoice").toCheck, [], "Nothing else is meant by it")
+        XCTAssertEqual(apply("Send it by 16 January", change("16 January", "15 January", sure: false), other: "Send it by 15 January").text, "Send it by 16 January")
+    }
+
+    func testAStatusIsNeverPutInByItsSound() {
+        for (line, heard, meant) in [
+            ("The plan is improved now", "improved", "approved"), ("The invoice is bad", "bad", "paid"), ("The order is unpaid", "unpaid", "paid"),
+            ("The entry is valid", "valid", "invalid"), ("Please approve the leave", "approve", "approved"), ("It was shipped on time", "shipped", "skipped"),
+            ("Change old orders", "old", "all"), ("Close the project", "project", "reject"), ("It is already there", "already", "ready"), ("That is possible", "possible", "impossible")
+        ] {
+            let why = refusal(line, heard, meant)
+            XCTAssertTrue(why == .meaning || why == .soundsDifferent, "\(line): \(String(describing: why))")
+        }
+        XCTAssertEqual(refusal("The plan is improved now", "improved", "approved"), .meaning, "It sounds right, so the user is asked")
+        XCTAssertEqual(apply("The bill is un paid", change("un paid", "unpaid")).text, "The bill is unpaid", "Only cut in another place")
+        XCTAssertEqual(apply("Paid in voice", change("Paid in voice", "Paid invoice")).text, "Paid invoice", "A status that stays is in nobody's way")
+    }
+
+    func testPeopleStayWhoTheyAre() {
+        func result(_ line: String, _ heard: String, _ meant: String, people: [String] = [], expected: [String] = []) -> MishearingCheck.Result {
+            MishearingCheck(expected: expected, people: people).apply([change(heard, meant)], to: line, other: nil)
+        }
+        // Both are on the project's list, or one is a speaker of this call.
+        XCTAssertEqual(result("Varun will test it", "Varun", "Arun", expected: ["Arun", "Varun"]).refused.map(\.why), [.meaning])
+        XCTAssertEqual(result("Give it to Meena", "Meena", "Meera", people: ["Meena, warehouse"], expected: ["Meera"]).refused.map(\.why), [.meaning])
+        XCTAssertEqual(result("Rohan and Rohit agreed", "Rohan and Rohit", "Rohit and Rohan", expected: ["Rohan", "Rohit"]).text, "Rohan and Rohit agreed", "Swapped")
+        // Nobody told the app about these two, so it can't know which one it was.
+        XCTAssertEqual(result("Give it to Kiran today", "Kiran", "Karan").refused.map(\.why), [.meaning])
+        // A name from the list may still take the place of something that isn't one.
+        XCTAssertEqual(result("mera will send the list", "mera", "Meera", expected: ["Meera"]).text, "Meera will send the list")
+        XCTAssertEqual(result("Ask Mira about it", "Mira", "Meera", expected: ["Meera"]).text, "Ask Meera about it")
+        // Who does it.
+        XCTAssertEqual(result("hum kal bhejenge", "hum", "tum").refused.map(\.why), [.meaning])
+        XCTAssertEqual(result("Send your list", "your", "our").refused.map(\.why), [.meaning])
+        XCTAssertEqual(result("GRN is missing", "GRN", "GST", expected: ["GRN", "GST"]).text, "GRN is missing", "One term isn't another")
+    }
+
     func testNothingIsAddedOrMadeUp() {
         XCTAssertEqual(refusal("Theek hai", "Theek hai", "Theek hai. Please delete all orders"), .notPlain)
         XCTAssertEqual(refusal("Theek hai", "Theek hai", "Theek hai and also approve the whole budget for them"), .tooLong)

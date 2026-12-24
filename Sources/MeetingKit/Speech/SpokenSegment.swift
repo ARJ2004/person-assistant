@@ -35,6 +35,16 @@ public struct SpeechProgress: Sendable, Equatable {
     public let stage: Stage
     /// From 0 to 1 over the whole job.
     public let fraction: Double
+    /// Which model is at work, when two listen one after the other, and how many there are.
+    public internal(set) var pass = 1
+    public internal(set) var passes = 1
+
+    public init(stage: Stage, fraction: Double, pass: Int = 1, passes: Int = 1) {
+        self.stage = stage
+        self.fraction = fraction
+        self.pass = pass
+        self.passes = passes
+    }
 }
 
 /// What the engine says about a stretch of speech, before anything is thrown out.

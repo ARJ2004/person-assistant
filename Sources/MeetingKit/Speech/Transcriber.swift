@@ -41,6 +41,7 @@ public actor Transcriber {
     private let makeSeparator: @Sendable (URL) async throws -> SpeakerSeparator
     private var loaded: (model: SpeechModel, engine: SpeechEngine)?
     private var isBusy = false
+    private let isSmallMac: Bool
     /// The whole track has to be in memory to tell speakers apart. Four hours take about 920 MB.
     private static let longestSeparation: TimeInterval = 4 * 3_600
     private static let smallMac: UInt64 = 12 * 1_024 * 1_024 * 1_024
@@ -56,11 +57,13 @@ public actor Transcriber {
     init(
         store: SpeechModelStore,
         makeEngine: @escaping @Sendable (SpeechModel, URL) async throws -> SpeechEngine,
-        makeSeparator: @escaping @Sendable (URL) async throws -> SpeakerSeparator
+        makeSeparator: @escaping @Sendable (URL) async throws -> SpeakerSeparator,
+        memory: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) {
         self.store = store
         self.makeEngine = makeEngine
         self.makeSeparator = makeSeparator
+        isSmallMac = memory < Self.smallMac
     }
 
     /// Transcribes both tracks of a recording and puts them in order. Cancel the task to stop.
@@ -78,7 +81,7 @@ public actor Transcriber {
             ]
             let heard = try await listen(to: &tracks, model: model, options: options, progress: progress)
             var call = heard[1]
-            if options.separatesSpeakers {
+            if options.separatesSpeakers, store.isInstalled(.speakers) {
                 progress(SpeechProgress(stage: .separatingSpeakers, fraction: SpeechMeter.end))
                 call = try await labelled(call, pieces: recording.callPieces)
             }
@@ -124,7 +127,7 @@ public actor Transcriber {
     }
 
     private func engine(
-        for model: SpeechModel, at fraction: Double, progress: @Sendable (SpeechProgress) -> Void
+        for model: SpeechModel, named name: String, at fraction: Double, progress: @Sendable (SpeechProgress) -> Void
     ) async throws -> SpeechEngine {
         if let loaded, loaded.model == model { return loaded.engine }
         progress(SpeechProgress(stage: .preparingModel, fraction: fraction))
@@ -139,7 +142,7 @@ public actor Transcriber {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw TranscriptionError.modelBroken(model.name)
+            throw TranscriptionError.modelBroken(name)
         }
         loaded = (model, engine)
         return engine
@@ -159,9 +162,12 @@ public actor Transcriber {
         let mayBeHindi = options.languages.isEmpty || options.languages.contains(StretchChoice.hindi)
         let second = parts.count > 1 && mayBeHindi ? parts[1] : nil
 
+        // Problems name a model the way settings list it. One that is only half of another isn't listed.
+        func shown(_ part: SpeechModel) -> String { model.parts.contains(part) ? model.name : part.name }
+        let passes = second == nil ? 1 : 2, firstPass = Self.numbered(1, of: passes, progress)
         let length = tracks.flatMap(\.pieces).reduce(0) { $0 + $1.duration }
-        let meter = SpeechMeter(from: 0, to: second == nil ? SpeechMeter.end : SpeechMeter.firstPass, total: length, report: progress)
-        let engine = try await engine(for: first, at: 0, progress: progress)
+        let meter = SpeechMeter(from: 0, to: second == nil ? SpeechMeter.end : SpeechMeter.firstPass, total: length, report: firstPass)
+        let engine = try await engine(for: first, named: shown(first), at: 0, progress: firstPass)
         // A model with one language, or a call in one, leaves nothing to find out.
         let choosesLanguage = first.language == .detected && options.languages.count != 1
         let onlyLanguage = options.languages.count == 1 ? options.languages.first.map { LanguageGuess(code: $0, probability: 1) } : nil
@@ -189,7 +195,11 @@ public actor Transcriber {
             heard.append(found)
             finished += tracks[index].pieces.reduce(0) { $0 + $1.duration }
         }
-        if let second { try await listenAgain(to: tracks, with: second, options: options, heard: &heard, progress: progress) }
+        if let second {
+            try await listenAgain(
+                to: tracks, with: second, named: shown(second), options: options, heard: &heard, progress: Self.numbered(2, of: passes, progress)
+            )
+        }
         return zip(tracks, heard).map { track, heard in
             HallucinationFilter.clean(heard.stretches.flatMap(\.lines)).map {
                 SpokenSegment(
@@ -203,6 +213,7 @@ public actor Transcriber {
     private func listenAgain(
         to tracks: [Track],
         with model: SpeechModel,
+        named name: String,
         options: TranscriptionOptions,
         heard: inout [Heard],
         progress: @escaping @Sendable (SpeechProgress) -> Void
@@ -211,7 +222,7 @@ public actor Transcriber {
         // A call in English is done here, without the time it takes to load the other model.
         guard length > 0 else { return }
         let meter = SpeechMeter(from: SpeechMeter.firstPass, to: SpeechMeter.end, total: length, report: progress)
-        let engine = try await engine(for: model, at: SpeechMeter.firstPass, progress: progress)
+        let engine = try await engine(for: model, named: name, at: SpeechMeter.firstPass, progress: progress)
         var finished: TimeInterval = 0
         for index in tracks.indices where heard[index].stretches.contains(where: \.needsSecond) {
             // The same sound with the same languages is cut the same way, so none of it has to stay in memory.
@@ -233,6 +244,17 @@ public actor Transcriber {
                     meter.reach(finished)
                 }
             )
+        }
+    }
+
+    private static func numbered(
+        _ pass: Int, of passes: Int, _ report: @escaping @Sendable (SpeechProgress) -> Void
+    ) -> @Sendable (SpeechProgress) -> Void {
+        { progress in
+            var progress = progress
+            progress.pass = pass
+            progress.passes = passes
+            report(progress)
         }
     }
 
@@ -290,8 +312,8 @@ public actor Transcriber {
         do {
             let length = pieces.map(\.end).max() ?? 0
             guard length <= Self.longestSeparation else { return segments }
-            if ProcessInfo.processInfo.physicalMemory < Self.smallMac, length > 1_200, let engine = loaded?.engine {
-                // The speech model and an hour of sound at once push a small Mac into swapping.
+            if isSmallMac, let engine = loaded?.engine {
+                // The speech model, the speaker model and the whole track at once push a small Mac into swapping.
                 loaded = nil
                 await engine.unload()
             }

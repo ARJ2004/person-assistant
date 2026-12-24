@@ -46,7 +46,7 @@ final class TwoModelTests: FolderTestCase {
         hinglish = ToneEngine("hinglish", calls: calls) { "hinglish \(Int($0))" }
     }
 
-    private func transcriber(_ installed: [SpeechModel] = [.multilingual, .apex]) throws -> Transcriber {
+    private func transcriber(_ installed: [SpeechModel] = [.multilingual, .apex], memory: UInt64 = 16 << 30) throws -> Transcriber {
         for model in installed {
             let place = folder.appendingPathComponent("models/\(model.id)")
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
@@ -60,7 +60,11 @@ final class TwoModelTests: FolderTestCase {
                 calls.add("\(model.id) loaded")
                 return model == .multilingual ? general : hinglish
             },
-            makeSeparator: { _ in throw CaptureError("not here") }
+            makeSeparator: { _ in
+                calls.add("speakers loaded")
+                throw CaptureError("not here")
+            },
+            memory: memory
         )
     }
 
@@ -97,10 +101,39 @@ final class TwoModelTests: FolderTestCase {
         ])
         let fractions = progress.values.map(\.fraction)
         XCTAssertEqual(fractions, fractions.sorted())
-        XCTAssertEqual(progress.values.filter { $0.stage == .preparingModel }.count, 2)
+        XCTAssertEqual(progress.values.filter { $0.stage == .preparingModel }.map(\.pass), [1, 2])
+        XCTAssertTrue(progress.values.filter { $0.stage != .separatingSpeakers }.allSatisfy { $0.passes == 2 })
         XCTAssertTrue(fractions.contains(SpeechMeter.firstPass))
         XCTAssertTrue(fractions.contains(SpeechMeter.end))
         XCTAssertEqual(fractions.last, 1)
+    }
+
+    /// 8 GB hold one large model, and not that one together with the speakers' model and the whole track.
+    func testASmallMacHoldsOneThingAtATime() async throws {
+        let recording = try recording(own: 300, call: [700, 900])
+        _ = try await transcriber([.multilingual, .apex, .speakers], memory: 8 << 30).transcribe(recording, model: .best)
+        let order = calls.values.filter { $0.hasSuffix("loaded") }
+        XCTAssertEqual(order, ["multilingual loaded", "general unloaded", "hinglish-apex loaded", "hinglish unloaded", "speakers loaded"])
+        _ = try await transcriber([.multilingual, .apex, .speakers]).transcribe(recording, model: .best)
+        XCTAssertEqual(calls.values.last, "speakers loaded")
+        XCTAssertEqual(calls.values.filter { $0 == "hinglish unloaded" }.count, 1, "A bigger Mac keeps the model for the next recording")
+    }
+
+    func testABrokenHalfIsNamedTheWaySettingsListIt() async throws {
+        let place = folder.appendingPathComponent("models"), general = general!
+        _ = try transcriber()
+        let transcriber = Transcriber(
+            store: SpeechModelStore(folder: place),
+            makeEngine: { model, _ in
+                guard model == .multilingual else { throw CaptureError("damaged") }
+                return general
+            },
+            makeSeparator: { _ in throw CaptureError("not here") }
+        )
+        do {
+            _ = try await transcriber.transcribe(recording(own: 300, call: [700]), model: .best)
+            XCTFail("Nothing was thrown")
+        } catch { XCTAssertEqual(error as? TranscriptionError, .modelBroken(SpeechModel.best.name)) }
     }
 
     func testAnEnglishCallNeedsOneModel() async throws {

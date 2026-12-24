@@ -72,6 +72,7 @@ final class RecorderModel {
         Task {
             await recoverCutOff()
             speech.queueWaiting()
+            speech.resumeDownload()
         }
     }
 

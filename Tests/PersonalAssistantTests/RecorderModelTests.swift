@@ -92,6 +92,7 @@ final class RecorderModelTests: AssistantTestCase {
         events = continuation
         return RecorderModel(assistant: assistant, tools: RecorderTools(
             capture: capture, watch: { _ in (stream, NSObject()) }, isInstalled: { hasModel.isOn && (!hasOnlyHinglish.isOn || $0 == .hinglish) },
+            ready: { !hasModel.isOn ? [] : hasOnlyHinglish.isOn ? [.hinglish] : $0.parts },
             download: { model, _ in
                 downloaded.add(model.id)
                 hasModel.isOn = true
@@ -179,7 +180,8 @@ final class RecorderModelTests: AssistantTestCase {
         let recorder = try make()
         recorder.speech.refresh()
         XCTAssertEqual(recorder.speech.chosen, .best)
-        XCTAssertEqual(recorder.speech.usable, .hinglish)
+        XCTAssertEqual(recorder.speech.standIn, .hinglish)
+        XCTAssertEqual(recorder.speech.usable, .best, "The transcriber is asked for the pair, and takes what's here of it")
         XCTAssertFalse(recorder.speech.missing.isEmpty)
         XCTAssertFalse(recorder.speech.missing.contains(.hinglish), "What's here isn't downloaded again")
         recorder.start()
@@ -187,12 +189,14 @@ final class RecorderModelTests: AssistantTestCase {
         await recorder.stop()
         try await eventually { try onlyMeeting().state == .ready }
         XCTAssertEqual(try onlyMeeting().textSetup?.model, "hinglish")
-        XCTAssertFalse(recorder.speech.hasOlderText(try onlyMeeting()), "Not before the new model is here")
+        XCTAssertTrue(recorder.speech.hasOlderText(try onlyMeeting()), "The pair would hear more in the same sound")
         recorder.speech.startDownload()
-        await eventually { recorder.speech.usable == .best }
+        await eventually { recorder.speech.standIn == nil }
         XCTAssertFalse(downloaded.all.contains("hinglish"))
         XCTAssertTrue(recorder.speech.missing.isEmpty)
-        XCTAssertTrue(recorder.speech.hasOlderText(try onlyMeeting()), "Now the same sound gives a better text")
+        recorder.speech.textAgain(try onlyMeeting().id, better: true)
+        try await eventually { try onlyMeeting().textSetup?.model == "best" }
+        XCTAssertFalse(recorder.speech.hasOlderText(try onlyMeeting()))
     }
 
     func testMakingATextAgainKeepsTheOldOneUntilTheNewOneIsComplete() async throws {

@@ -19,12 +19,15 @@ final class SpeechWork {
         var words: String
         /// Nil while there's nothing to measure.
         var fraction: Double?
+        /// macOS fits the model to this Mac, which moves no bar.
+        var isPreparing = false
     }
 
-    private(set) var download = Download.none
     private(set) var jobs: [RowID: Job] = [:]
-    /// What makes the text now: the chosen model, or the best one on this Mac until that has been downloaded.
+    /// What the transcriber is asked for: the chosen model, or another one that's here when nothing can do its work yet.
     private(set) var usable: SpeechModel?
+    /// What does the work until all of the chosen model is here: a half of it, or the model before it. Nil when it's all here.
+    private(set) var standIn: SpeechModel?
     /// Parts of the chosen model that aren't on this Mac yet.
     private(set) var missing: [SpeechModel] = []
     var isModelReady: Bool { usable != nil }
@@ -36,10 +39,11 @@ final class SpeechWork {
     @ObservationIgnored var isRecording: @MainActor () -> Bool = { false }
     @ObservationIgnored private let line = OneAtATime()
     @ObservationIgnored private var tasks: [RowID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var downloading: Task<Void, Never>?
     @ObservationIgnored private var unloading: Task<Void, Never>?
     @ObservationIgnored private var isQuitting = false
-    @ObservationIgnored private var isPretending = false
+    @ObservationIgnored private let downloads: SpeechDownloads
+    /// Set for the pictures of the demo.
+    private var pretended: Download?
 
     /// What the core writes on a meeting that was cut off. Such a one carries on by itself.
     static let cutOff = "The app was closed before this was finished. The sound up to then is saved."
@@ -48,7 +52,10 @@ final class SpeechWork {
     init(assistant: Assistant, tools: RecorderTools) {
         self.assistant = assistant
         self.tools = tools
-        SpeechDownloads.of(assistant).changed = { [weak self] in self?.queueWaiting() }
+        downloads = .of(assistant)
+        downloads.isInstalled = tools.isInstalled
+        downloads.fetch = tools.download
+        downloads.changed = { [weak self] in self?.modelsChanged() }
     }
 
     // MARK: The model
@@ -59,62 +66,79 @@ final class SpeechWork {
     }
     /// What's still to come, with the small model that tells speakers apart when that isn't here either.
     var downloadSize: String {
-        let parts = (missing.isEmpty ? chosen.parts : missing) + (tools.isInstalled(.speakers) ? [] : [.speakers])
+        let parts = (missing.isEmpty ? chosen.parts : missing) + (needsSpeakers ? [.speakers] : [])
         return ByteCountFormatter.string(fromByteCount: parts.reduce(0) { $0 + $1.downloadSize }, countStyle: .file)
     }
 
+    var needsSpeakers: Bool { pretended == nil ? !tools.isInstalled(.speakers) : usable == nil }
+    /// A download was stopped in the middle, and what had arrived is still here.
+    var isPartlyHere: Bool { pretended == nil && missing.contains(where: tools.hasStarted) }
+
     func refresh() {
-        guard !isPretending else { return }
-        let missing = chosen.parts.filter { !tools.isInstalled($0) }
-        let usable = missing.isEmpty ? chosen : SpeechModel.all.first { $0.parts.allSatisfy(tools.isInstalled) }
+        guard pretended == nil else { return }
+        let chosen = chosen, missing = chosen.parts.filter { !tools.isInstalled($0) }
+        // What does the work of the chosen model now. The last one hears most of the speech when there are two.
+        let ready = tools.ready(chosen), other = ready.isEmpty ? SpeechModel.all.first { $0.parts.allSatisfy(tools.isInstalled) } : nil
+        let usable = ready.isEmpty ? other : chosen, standIn = missing.isEmpty ? nil : ready.last ?? other
         if missing != self.missing { self.missing = missing }
         if usable != self.usable { self.usable = usable }
+        if standIn != self.standIn { self.standIn = standIn }
     }
 
     /// Stays with the model that's here, for someone who doesn't want to download another one.
-    func keepUsable() {
-        guard let usable else { return }
+    func keepStandIn() {
+        guard let standIn else { return }
+        choose(standIn)
+    }
+    func choose(_ speech: SpeechModel) {
         model?.update {
-            $0.speechModelID = usable.id
+            $0.speechModelID = speech.id
             $0.speechModelBefore = nil
+            $0.isGettingSpeechModel = false
         }
         refresh()
+        // A text that waits for another model isn't made with this one instead.
+        for meeting in (try? assistant.store.meetings()) ?? [] where meeting.isTextBeingMadeAgain && meeting.textAgain?.waitsFor.map({ $0 != speech.id }) ?? false {
+            forgetTextAgain(meeting.id)
+        }
+        queueWaiting()
     }
 
-    func startDownload() {
+    /// Downloads of this and of Settings are the same ones.
+    var download: Download {
+        if let pretended { return pretended }
+        if let fraction = downloads.progress[chosen.id] { return .running(fraction) }
+        return downloads.problems[chosen.id].map { .failed($0) } ?? .none
+    }
+
+    func startDownload(withSpeakers: Bool = true) {
         refresh()
-        guard downloading == nil, !missing.isEmpty else { return }
-        let wanted = missing, tools = tools, total = Double(wanted.reduce(0) { $0 + $1.downloadSize })
-        download = .running(0)
-        downloading = Task {
-            do {
-                var done = 0.0
-                for part in wanted {
-                    let before = done, size = Double(part.downloadSize)
-                    try await tools.download(part) { progress in
-                        Task { @MainActor [weak self] in self?.show((before + size * progress.fraction) / total) }
-                    }
-                    done += size
-                }
-                // Without it everyone in the call is "Caller", which is still useful. So a problem here stops nothing.
-                try? await tools.download(.speakers) { _ in }
-                downloading = nil
-                download = .none
-                if model?.settings.speechModelBefore != nil { model?.update { $0.speechModelBefore = nil } }
-                refresh()
-                queueWaiting()
-            } catch {
-                downloading = nil
-                download = Task.isCancelled || error is CancellationError ? .none : .failed(error.localizedDescription)
-                refresh()
-            }
-        }
+        guard !missing.isEmpty, !isQuitting else { return }
+        setIsGetting(true)
+        downloads.download(chosen, withSpeakers: withSpeakers)
     }
     /// What has arrived is kept, and the next download goes on from there.
-    func stopDownload() { downloading?.cancel() }
+    func stopDownload() {
+        setIsGetting(false)
+        downloads.cancel(chosen)
+    }
+    /// Goes on with a download that a quit cut off. One that the user stopped waits for the user.
+    func resumeDownload() {
+        if (model?.settings ?? assistant.store.appSettings()).isGettingSpeechModel { startDownload() }
+    }
+    private func setIsGetting(_ value: Bool) {
+        if let model, model.settings.isGettingSpeechModel != value { model.update { $0.isGettingSpeechModel = value } }
+    }
 
-    private func show(_ fraction: Double) {
-        if downloading != nil, case .running = download { download = .running(fraction) }
+    private func modelsChanged() {
+        refresh()
+        if missing.isEmpty, let settings = model?.settings, settings.isGettingSpeechModel || settings.speechModelBefore != nil {
+            model?.update {
+                $0.isGettingSpeechModel = false
+                $0.speechModelBefore = nil
+            }
+        }
+        queueWaiting()
     }
 
     // MARK: Meetings
@@ -129,19 +153,25 @@ final class SpeechWork {
         }
     }
 
-    /// True when the app can make a better text from the same sound than the one that's there.
+    /// True when the chosen model makes a better text from the same sound than the one that's there. It may still have to be downloaded.
     func hasOlderText(_ meeting: Meeting) -> Bool {
-        // While a part of the model is still to come, the text would only have to be made once more after it.
-        guard missing.isEmpty, let usable, meeting.audioFolder != nil, meeting.textAgain == nil else { return false }
+        guard meeting.audioFolder != nil, meeting.textAgain == nil else { return false }
         guard let setup = meeting.textSetup else { return true }
         func place(_ id: String) -> Int { SpeechModel.all.firstIndex { $0.id == id } ?? .max }
-        return setup.version < TextSetup.current || place(setup.model) > place(usable.id)
+        return setup.version < TextSetup.current || place(setup.model) > place(chosen.id)
     }
 
     /// Makes the text once more with the model and the words of today. What's there stays until the new one is complete.
-    func textAgain(_ id: RowID) {
-        do { try assistant.beginTextAgain(of: id) } catch { model?.problem = error.localizedDescription; return }
-        toText(id)
+    /// - Parameter better: waits for all of the chosen model, and downloads what's missing of it.
+    func textAgain(_ id: RowID, better: Bool = false) {
+        refresh()
+        let hasToWait = better && !missing.isEmpty
+        do { try assistant.beginTextAgain(of: id, waitingFor: hasToWait ? chosen.id : nil) } catch { model?.problem = error.localizedDescription; return }
+        if hasToWait { startDownload() } else { toText(id) }
+    }
+    /// The new text was asked for because of a better model, and that one isn't all here yet.
+    func isWaitingForDownload(_ meeting: Meeting) -> Bool {
+        meeting.isTextBeingMadeAgain && meeting.textAgain?.waitsFor == chosen.id && !missing.isEmpty
     }
     /// Gives up on a new text that's waiting, or puts away what went wrong with it.
     func forgetTextAgain(_ id: RowID) {
@@ -153,6 +183,7 @@ final class SpeechWork {
     func toText(_ id: RowID) {
         refresh()
         guard isModelReady, tasks[id] == nil, !isQuitting else { return }
+        if let meeting = try? assistant.store.meeting(id), isWaitingForDownload(meeting) { return }
         jobs[id] = Job(words: "Waiting for its turn")
         tasks[id] = Task {
             do { try await line.run { try await self.transcribe(id) } } catch { note(error, on: id) }
@@ -175,7 +206,7 @@ final class SpeechWork {
     /// Ends the work so that the next launch takes it up again.
     func stopForQuit() async {
         isQuitting = true
-        downloading?.cancel()
+        await downloads.cancelAll()
         let running = Array(tasks.values)
         for task in running { task.cancel() }
         for task in running { await task.value }
@@ -207,6 +238,8 @@ final class SpeechWork {
         let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated], reason: "Turning a meeting into text")
         defer { ProcessInfo.processInfo.endActivity(awake) }
 
+        // Until all of the chosen model is here, the text remembers what stood in for it. So it's offered again later.
+        let made = TextSetup(model: standIn?.id ?? usable.id)
         let spoken = try await tools.transcribe(audio, usable, try assistant.wordsToExpect(for: id)) { progress in
             Task { @MainActor [weak self] in self?.show(progress, of: id) }
         }
@@ -214,7 +247,7 @@ final class SpeechWork {
         let segments = spoken.map {
             Segment(in: id, start: $0.start, end: $0.end, speaker: $0.speaker, text: $0.text, otherText: $0.otherText)
         }
-        try assistant.setText(segments, of: id, madeWith: TextSetup(model: usable.id))
+        try assistant.setText(segments, of: id, madeWith: made)
         // With two projects, the user first says which part belongs to which.
         guard !segments.isEmpty, let projects = try assistant.store.meeting(id)?.projectIDs, !projects.isEmpty else { return }
         if projects.count > 1, try !assistant.store.segments(of: id).contains(where: { $0.projectID.map(projects.contains) ?? false }) { return }
@@ -225,10 +258,19 @@ final class SpeechWork {
 
     private func show(_ progress: SpeechProgress, of id: RowID) {
         guard tasks[id] != nil else { return }
-        jobs[id] = switch progress.stage {
-        case .preparingModel: Job(words: "Getting the speech model ready. The first time takes a few minutes")
-        case .transcribing: Job(words: "Turning speech into text", fraction: progress.fraction)
-        case .separatingSpeakers: Job(words: "Telling the speakers apart", fraction: progress.fraction)
+        jobs[id] = Self.job(progress)
+    }
+    /// Says which of the two models is at work. No time is given, because it differs a lot from Mac to Mac.
+    static func job(_ progress: SpeechProgress) -> Job {
+        let isFirst = progress.pass == 1, hasTwo = progress.passes > 1
+        switch progress.stage {
+        case .preparingModel:
+            return Job(words: !hasTwo ? "Getting the speech model ready" : isFirst ? "Getting the first of two speech models ready" : "Getting the second speech model ready",
+                       fraction: progress.fraction > 0 ? progress.fraction : nil, isPreparing: true)
+        case .transcribing:
+            return Job(words: !hasTwo ? "Turning speech into text" : isFirst ? "First pass: writing down what was said" : "Second pass: listening again to the parts in Hindi",
+                       fraction: progress.fraction)
+        case .separatingSpeakers: return Job(words: "Telling the speakers apart", fraction: progress.fraction)
         }
     }
 
@@ -278,11 +320,11 @@ final class SpeechWork {
 
 extension SpeechWork {
     /// Shows models and work that aren't there, for the pictures of the demo.
-    func pretend(usable: SpeechModel?, missing: [SpeechModel] = [], download: Download = .none, jobs: [RowID: Job] = [:]) {
-        isPretending = true
-        self.usable = usable
+    func pretend(isReady: Bool = true, standIn: SpeechModel? = nil, missing: [SpeechModel] = [], download: Download = .none, jobs: [RowID: Job] = [:]) {
+        pretended = download
+        usable = isReady ? .best : nil
+        self.standIn = standIn
         self.missing = missing
-        self.download = download
         self.jobs = jobs
     }
 }
