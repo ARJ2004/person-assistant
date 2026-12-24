@@ -1,4 +1,5 @@
 import Foundation
+import WhisperKit
 import XCTest
 @testable import MeetingKit
 
@@ -70,6 +71,16 @@ final class SpeechScoreTests: FolderTestCase {
         return Dictionary(uniqueKeysWithValues: (SpeechModel.all + others).map { ($0.id, $0) })
     }()
 
+    /// The Macs of GitHub have no Neural Engine, and their processors alone are slower than speech.
+    private static func compute(_ name: String?) -> ModelComputeOptions? {
+        switch name {
+        case "gpu": ModelComputeOptions(melCompute: .cpuAndGPU, audioEncoderCompute: .cpuAndGPU, textDecoderCompute: .cpuAndGPU)
+        case "encoder": ModelComputeOptions(melCompute: .cpuAndGPU, audioEncoderCompute: .cpuAndGPU, textDecoderCompute: .cpuOnly)
+        case "cpu": ModelComputeOptions(melCompute: .cpuOnly, audioEncoderCompute: .cpuOnly, textDecoderCompute: .cpuOnly)
+        default: nil
+        }
+    }
+
     func testWritesDownWhatAModelHears() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let place = environment["SPEECH_SAMPLES"] else { throw XCTSkip("Set SPEECH_SAMPLES to run this") }
@@ -78,12 +89,12 @@ final class SpeechScoreTests: FolderTestCase {
         let model = try XCTUnwrap(Self.models[environment["SPEECH_MODEL"] ?? ""])
         let passes = (environment["SPEECH_PASSES"] ?? "auto").split(separator: " ").map { Pass(String($0)) }
         let results = URL(fileURLWithPath: try XCTUnwrap(environment["SPEECH_RESULTS"]))
-        let end = Date().addingTimeInterval(Double(environment["SPEECH_MINUTES"] ?? "") ?? 22 * 60)
+        let end = Date().addingTimeInterval((Double(environment["SPEECH_MINUTES"] ?? "") ?? 22) * 60)
 
         let store = SpeechModelStore(folder: folder.appendingPathComponent("models"))
         try await store.download(model)
         let loading = Date()
-        let engine = try await WhisperEngine(model: model, folder: store.location(of: model))
+        let engine = try await WhisperEngine(model: model, folder: store.location(of: model), compute: Self.compute(environment["SPEECH_COMPUTE"]))
         print("SCORE \(model.id) loaded in \(Int(Date().timeIntervalSince(loading))) s")
         FileManager.default.createFile(atPath: results.path, contents: nil)
         let file = try FileHandle(forWritingTo: results)

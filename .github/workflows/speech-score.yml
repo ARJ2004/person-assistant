@@ -33,7 +33,7 @@ jobs:
           gzip -9 -c .speech-samples/${{ matrix.half }}/samples.json | base64 -w 3000
           echo "SAMPLES END"
   score:
-    name: ${{ matrix.model }} ${{ matrix.half }}
+    name: ${{ matrix.model }} ${{ matrix.half }} ${{ matrix.compute }}
     needs: samples
     runs-on: macos-15
     timeout-minutes: 45
@@ -43,17 +43,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { half: a, model: multilingual, passes: "en+detect auto+calls=mixed,hindi,meeting en+words+calls=english,mixed detect+only+pause=0.6+pad=0.3+calls=meeting" }
-          - { half: a, model: hinglish, passes: "en" }
-          - { half: a, model: apex, passes: "en en+pause=0.6+calls=meeting,mixed" }
-          - { half: a, model: openai_whisper-large-v3-v20240930, passes: "en auto+calls=mixed,hindi,meeting" }
-          - { half: a, model: openai_whisper-large-v3_947MB, passes: "en auto+calls=mixed,hindi,meeting" }
+          - { half: a, model: multilingual, compute: gpu, passes: "en+detect+calls=meeting" }
+          - { half: a, model: multilingual, compute: encoder, passes: "en+detect+calls=meeting" }
+          - { half: a, model: apex, compute: gpu, passes: "en+calls=meeting" }
+          - { half: a, model: apex, compute: encoder, passes: "en+calls=meeting" }
+          - { half: a, model: hinglish, compute: gpu, passes: "en+calls=meeting" }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4
         with:
           path: .build
-          key: score-${{ github.event.repository.name }}-${{ matrix.model }}-${{ github.sha }}
+          key: score-${{ github.event.repository.name }}-${{ github.sha }}
           restore-keys: |
             score-${{ github.event.repository.name }}-
             build-${{ github.event.repository.name }}-main-
@@ -71,6 +71,8 @@ jobs:
         env:
           SPEECH_SAMPLES: ${{ github.workspace }}/.speech-samples/${{ matrix.half }}
           SPEECH_MODEL: ${{ matrix.model }}
+          SPEECH_COMPUTE: ${{ matrix.compute }}
+          SPEECH_MINUTES: "5"
           SPEECH_PASSES: ${{ matrix.passes }}
           SPEECH_RESULTS: ${{ runner.temp }}/results.jsonl
         run: |
@@ -80,6 +82,7 @@ jobs:
       - name: What it heard
         if: always()
         run: |
+          system_profiler SPDisplaysDataType | head -20
           python3 -I Scripts/speech-score.py .speech-samples/${{ matrix.half }}/samples.json "$RUNNER_TEMP/results.jsonl"
           echo "RESULTS"
           gzip -9 -c "$RUNNER_TEMP/results.jsonl" | base64 -b 3000

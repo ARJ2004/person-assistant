@@ -25,10 +25,11 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
     private let tokenizer: WhisperTokenizer
     var choices = WhisperChoices()
 
-    init(model: SpeechModel, folder: URL) async throws {
+    init(model: SpeechModel, folder: URL, compute: ModelComputeOptions? = nil) async throws {
         let configuration = WhisperKitConfig(
             modelFolder: folder.path,
             tokenizerFolder: folder,
+            computeOptions: compute,
             verbose: false,
             logLevel: .error,
             // Loads the parts of a large model one at a time, which keeps the peak of memory down.
