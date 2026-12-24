@@ -41,26 +41,7 @@ struct TranscriptView: View {
             Rule()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(shown) { segment in
-                        TranscriptRow(
-                            segment: segment, projects: isShared ? projects : [], isChosen: chosen.contains(segment.id),
-                            isEditing: editing == segment.id, isOpen: opened.contains(segment.id), isLocked: meeting.isTextBeingMadeAgain, text: $text, play: play,
-                            choose: { choose(segment) }, edit: { text = segment.text; editing = segment.id },
-                            save: { save(segment) }, close: { editing = nil },
-                            open: { if opened.remove(segment.id) == nil { opened.insert(segment.id) } },
-                            putBack: {
-                                opened.remove(segment.id)
-                                model.perform { try model.assistant.putBack(segment.id, in: meeting.id) }
-                            },
-                            accept: { words in
-                                var fixed = segment
-                                fixed.text = words
-                                fixed.confirmed = true
-                                model.perform { [fixed] in try model.assistant.correct(fixed) }
-                            },
-                            rename: { newName = segment.speaker; speaker = segment.speaker },
-                            mark: { mark($0, only: segment.id) }, markOn: { markOn($0, from: segment.id) })
-                    }
+                    ForEach(shown) { row($0) }
                     if shown.isEmpty { Text(words.isEmpty ? "No line is left here." : "No line has these words.").font(.reading).foregroundStyle(Theme.second).padding(.vertical, 14) }
                 }.padding(.horizontal, 36).padding(.top, 8).padding(.bottom, 36).frame(maxWidth: 1040, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,6 +53,18 @@ struct TranscriptView: View {
             Button("Rename everywhere") { model.perform { try model.assistant.renameSpeaker(old, to: newName, in: meeting.id) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text(verbatim: "Every line of \($0) in this meeting gets the new name. Two speakers with the same name become one.") }
+    }
+
+    private func row(_ segment: Segment) -> some View {
+        let id = segment.id
+        return TranscriptRow(
+            segment: segment, projects: isShared ? projects : [], isChosen: chosen.contains(id), isEditing: editing == id, isOpen: opened.contains(id),
+            isLocked: meeting.isTextBeingMadeAgain, text: $text, play: play,
+            choose: { choose(segment) }, edit: { text = segment.text; editing = id }, save: { save(segment) }, close: { editing = nil },
+            open: { if opened.contains(id) { opened.remove(id) } else { opened.insert(id) } },
+            putBack: { putBack(id) }, accept: { accept($0, for: segment) },
+            rename: { newName = segment.speaker; speaker = segment.speaker },
+            mark: { mark($0, only: id) }, markOn: { markOn($0, from: id) })
     }
 
     // MARK: Tools
@@ -135,6 +128,13 @@ struct TranscriptView: View {
         guard editing == segment.id, !words.isEmpty else { return }
         editing = nil
         guard words != segment.text else { return }
+        accept(words, for: segment)
+    }
+    private func putBack(_ id: RowID) {
+        opened.remove(id)
+        model.perform { try model.assistant.putBack(id, in: meeting.id) }
+    }
+    private func accept(_ words: String, for segment: Segment) {
         var fixed = segment
         fixed.text = words
         fixed.confirmed = true

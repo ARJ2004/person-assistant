@@ -7,6 +7,11 @@
 - It only reads. Queries that could change something are refused by the app and by the database, results are limited, and columns that look like passwords, tokens or card numbers stay hidden.
 - The connection string is kept in the Mac's Keychain. The AI never sees it.
 - `pa database` connects, tests and asks from a terminal.
+- After a call is turned into text, Claude or ChatGPT puts misheard words right with the project's own names, words and guide, before requests are looked for. The app checks each change: no number, date, amount or "not" changes unless the other speech model heard it that way, and no line is added or moved. Corrected words have a dotted line, what was heard is one press away, and one line or all of them can be put back. Switch it off in Settings.
+- Lines that couldn't be made out are marked, with a button that plays them.
+- Names and words people say in calls, for each project, typed, pasted or picked from what the app found. When you correct a line by hand, the app offers once to remember the word. Voice notes use them too.
+- Turn a recording into text again with today's models and words. The old text stays until the new one is complete. Names of speakers carry over, and requests you kept aren't listed twice. Meetings from an earlier version have a button for it.
+- Settings move from the old speech model to the new pair. The Meetings page says what's left to download, and the old one does the work until then. If you had picked another model, it stays.
 
 ## 0.1.1, not released yet
 

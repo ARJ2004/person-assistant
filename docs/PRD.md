@@ -103,8 +103,9 @@ A request can also be **Declined**, **Stuck** or **Cancelled**.
 
 1. Another app starts using the microphone. The app offers to record, or starts by itself if the user turned that on.
 2. When the call ends, the recording is turned into text on the Mac.
-3. The app lists the requests it heard, each with its quote.
-4. The user keeps, merges, tags or drops each one. Each kept item becomes a request.
+3. The user picks the project, if the meeting has none yet. The AI puts misheard words right with that project's own words.
+4. The app lists the requests it heard, each with its quote.
+5. The user keeps, merges, tags or drops each one. Each kept item becomes a request.
 
 ### 7.4 Making an approved change (second release)
 
@@ -220,6 +221,10 @@ Each item shows the project, the request, one sentence on what's needed, why it 
 | MTG-6 | Separate speakers where possible, and let the user name them |
 | MTG-7 | Mark names, amounts and numbers for the user to confirm |
 | MTG-8 | Let the user delete a recording and keep the text, or delete both |
+| MTG-9 | Keep names and words that people say in a project's calls. The user types, pastes or picks them, and a word they corrected by hand is offered once |
+| MTG-10 | Before requests are looked for, let the user's own AI put misheard words right, with the project's words and guide. It never adds a line, and never changes a number, a date, an amount, a "not" or who spoke by itself |
+| MTG-11 | Show what was corrected, keep what was heard, and put one line or all of them back with one press. Mark what couldn't be made out, to listen to |
+| MTG-12 | Turn a recording into text again with today's model and words. The old text stays until the new one is complete, and requests that were kept stay |
 
 Apple's own speech tools have no on-device Hindi, as far as we could find. The starting candidates are WhisperKit with a Hinglish model, and Shruti. Both must be tested on real recordings before this part is built.
 

@@ -18,7 +18,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 - **Looks in the project's database,** once you've connected it: PostgreSQL, MySQL, MariaDB or SQLite. Ask to move an invoice back to in progress, and the report says what its status is now, which rows belong to it and what the change would touch, with every query and its rows. [It only reads](#connecting-a-database).
 - **Keeps one list of what waits on you**, across projects: questions, briefs, reports, permissions, changes, requests heard in meetings, and anything stuck.
 - **Chats about a project**, reading its files as it answers.
-- **Records calls** with no bot in the meeting, turns them into text on your Mac, and lists the requests it heard, each with its quote.
+- **Records calls** with no bot in the meeting, turns them into text on your Mac, and lists the requests it heard, each with its quote. Your AI first puts misheard names and terms right with the project's own words. What was heard is kept, and you can put it back.
 - **Makes the change you approved** on a new branch in a separate copy, runs the project's own checks, and can open a pull request. It never merges, and it never touches the files you're working on.
 - **Learns a project:** a guide drafted from the code and your answers, short skills, and tests from past requests that show whether the guide helps.
 
@@ -29,7 +29,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 - A Mac with Apple silicon and macOS 14.4 or later
 - [Claude Code](https://code.claude.com/docs/en/setup) 2.1.259 or later, signed in with a Claude plan. Codex, signed in with ChatGPT, works too, with [weaker limits](docs/ARCHITECTURE.md#codex)
 - To build it, Apple's Command Line Tools 16.3 or later (`xcode-select --install`) or Xcode 16.3 or later. Running the tests needs Xcode
-- For meetings and voice notes, about 0.9 GB of disk for the speech model
+- For meetings and voice notes, about 1.5 GB of disk for the two speech models
 
 No API key is used. If one is set on your Mac, the app leaves it out of every run.
 
@@ -56,6 +56,8 @@ The script builds the app, puts it in Applications and opens it. The first build
 Use ⌘1 to ⌘5 for the main screens. Press Esc in the paste window to close it and keep a draft.
 
 For [meetings](docs/pictures/meeting-light.jpg), download the speech model on the Meetings screen first. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
+
+Speech to text mishears names and terms most. In a project's settings, add the ones people say in its calls: the app suggests some from the guide, a `GLOSSARY.md` and your own corrections. A recording can be turned into text again at any time, from the meeting's menu.
 
 ### Connecting a database
 
@@ -84,7 +86,7 @@ The shortcut needs no permission. The app never asks for Accessibility, Full Dis
 | The project's guide, similar past requests from the same project, and matching lines from its meetings | The same | During a run |
 | The names of a connected database's tables and columns, and the rows of each look-up. Never the address, user or password | The same | During a run or a chat, if you connected one |
 | Queries | Your database | The same |
-| The text of a meeting, only the part for that project | The same | When it looks for requests in it |
+| The text of a meeting, only the part for that project, with the project's words for calls and its guide | The same | When it corrects misheard words, unless you switch that off in Settings, and when it looks for requests |
 | A branch and the text of a pull request | Your Git host | When you press Open pull request |
 | Nothing about you: a request for a model's files | huggingface.co | When you download a speech model |
 
@@ -121,8 +123,11 @@ Every push is built and tested on GitHub's Macs (macOS 15, and a recording's scr
 - The microphone and call recording code start on a real Mac, but with no permission there, so all they gave was silence.
 - The app in the zip opens and draws its screens on a Mac without the build files, and `Scripts/install.sh` installs and updates it.
 
+- Correcting a meeting's text, with a stand-in for Claude Code: bad answers, instructions hidden in a transcript, a plan limit, a quit and a crash in the middle, and data from an earlier version.
+
 **Not proven yet:**
 
+- How many misheard words a real Claude Code puts right on real calls. The app's checks on what it changes are tested.
 - A run with a signed-in Claude Code, and how good the reports are on real requests.
 - Accuracy on real calls, with people talking over each other. The first real recording showed a crash that's fixed in 0.1.1. A recording on a Retina screen is now played in every test run.
 - The real Codex program. Only its flags and events, as documented, are tested.

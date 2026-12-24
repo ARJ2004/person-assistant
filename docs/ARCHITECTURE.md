@@ -101,7 +101,7 @@ flowchart TB
     subgraph core["AssistantCore, no UI and no packages"]
         door["Assistant<br/>the one way in"]
         flow["RequestFlow<br/>request states and steps"]
-        others["ChatFlow, MeetingFlow,<br/>SetupFlow, Scoring"]
+        others["ChatFlow, MeetingFlow, CorrectionFlow,<br/>SetupFlow, Scoring"]
         change["ChangeFlow and CheckRunner"]
         intake["Intake"]
         history["History<br/>export, delete, clean-up"]
@@ -291,6 +291,8 @@ flowchart TB
     speakers["You on the microphone track,<br/>Caller 1, Caller 2 on the other"]
     mark["Names, amounts, numbers and dates are marked"]
     tag["The user picks one or two projects"]
+    correct["Misheard words are put right: one conversation<br/>for each project, a few minutes of the call at a time"]
+    check["MishearingCheck decides which changes are used"]
     find["One run for each project, with no tools<br/>and only that project's part"]
     verify["The app drops a request whose quote<br/>isn't in the transcript"]
     item["One item: requests heard"]
@@ -305,11 +307,26 @@ flowchart TB
     speech --> speakers
     speakers --> mark
     mark --> tag
-    tag --> find
+    tag --> correct
+    correct --> check
+    check --> find
     find --> verify
     verify --> item
     item --> req
 ```
+
+**Correcting the text.** `CorrectionFlow` sends the lines in batches of at most 120 lines or 12,000 characters, one after the other in one conversation, so the project's words, guide and glossary go along only once. Each batch has four lines before it and two after it for context. A batch is saved as soon as it's back, so a quit, a crash or a plan limit in the middle loses nothing, and a try again goes on at the first line that's missing. The conversation is deleted when the last batch is back. Without a project nothing is corrected, because nothing goes to the AI before a project is chosen (PRJ-3). A problem never holds up the search for requests.
+
+The AI doesn't write lines. It names words in a line and what was meant, and `MishearingCheck` decides:
+
+- The words have to be in that line, and the line has to be in the batch. What the user has changed, checked or put back is never touched.
+- The new words have to sound like the old ones: `SoundAlike` compares the consonants, with those that are easily mixed up written the same. A word the project expects may sound a little less alike.
+- Numbers, amounts, dates and "not", in English, Hinglish and Hindi, have to stay the same, and so do pairs such as before and after. The one exception is when the other speech model heard exactly the new words in the same place.
+- No line breaks, links, markup or second sentence, and never most of a line at once.
+
+A change that isn't sure, or that would touch a number, becomes a mark on the line for the user. `heard_text` keeps the line as it was heard, and `other_text` what the other model heard. The quotes of heard requests follow a line when its words change.
+
+**Making a text again.** `meeting.text_again_json` remembers that it was asked for, so it carries on after a quit or a crash. The old text can be read until `Assistant.setText` replaces it in one transaction. Speaker names and project marks go to the lines said at the same time. `text_setup_json` says what a text was made with, and the app offers to make an older one again.
 
 ### 3.7 Making a change
 
@@ -345,6 +362,9 @@ flowchart TB
 | `DatabaseFlow` | Connects a project, asks for the connection once, saves and runs look-ups, keeps the list of tables | Know how a server is spoken to |
 | `QueryCheck`, `HiddenColumns` | Refuse a query that could change something or shows a hidden column | Know any row |
 | `DatabaseReader`, in `DatabaseKit` | The three drivers and the SSH connection, behind the `DatabaseReading` protocol | Know about requests or prompts |
+| `CorrectionFlow` | Sends a meeting's lines to be corrected and saves what may be used | Trust the AI's changes |
+| `MishearingCheck`, `SoundAlike`, `WordDiff` | Decide whether a change is a plausible mishearing, and follow words from one version of a line to the next | Know about meetings or runs |
+| `SpeechWords` | Reads pasted words, suggests more, and learns from the user's corrections | |
 | `ChangeFlow`, `CheckRunner` | Working copy, commands, commit, checks, push | Merge |
 | `History` | Export, delete, clean-up | |
 | `Store` | Typed reads and writes | |
@@ -380,6 +400,7 @@ public protocol Engine: Sendable {
 | Change | New. A fix continues it | Edit a copy | 250 | 60 |
 | Chat | One for each chat, continued | Read | 80 | 20 |
 | Find requests in a meeting | Not saved | Nothing | 6 | 15 |
+| Correct a meeting's text | New for each project, continued by each batch, then deleted. Uses Sonnet | Read | 14, then 8 | 10 |
 | Project setup | Not saved | Read | 120 | 30 |
 | Score a past request | Not saved | Read | 200 | 40 |
 
@@ -599,7 +620,7 @@ Export gives one Markdown file with the words, questions, brief, report, follow-
 
 | # | Threat | What stops it | What's left |
 | --- | --- | --- | --- |
-| T1 | Instructions hidden in a message, a picture, a sheet or a transcript | No shell, web, connected apps or skills in any run. The tool list is checked from the first event | The text can still bend what a report says |
+| T1 | Instructions hidden in a message, a picture, a sheet or a transcript | No shell, web, connected apps or skills in any run. The tool list is checked from the first event. What a transcript makes the AI change passes `MishearingCheck` first | The text can still bend what a report says |
 | T2 | A secret ends up in the reply to the client | Blocked files. Copy is off while the reply looks like it holds a key. The app sends nothing | Private code that doesn't look like a secret |
 | T3 | A report recommends something harmful | Evidence, a fresh second check, the client's words beside it, approval by the user | Bad advice that's factually right |
 | T4 | A question asks for a password | A fixed line says never to give one. Answers that look like one are refused | |
@@ -626,6 +647,7 @@ Export gives one Markdown file with the words, questions, brief, report, follow-
 | Gather, brief, investigate, check | Read, Grep, Glob | The project's and the request's `material` |
 | Chat | Read, Grep, Glob | The project's, and `material` when it's about a request |
 | Setup, score | Read, Grep, Glob | The project's |
+| Correct a meeting's text | Read, Grep, Glob. None when the project's folder is gone | The project's |
 | Change | Read, Grep, Glob, Edit, Write | Its working copy |
 
 ### 8.3 Processes and files
@@ -668,6 +690,7 @@ They need no sign-in, no network and no permission.
 | Changes | Real Git repositories in temporary folders | `ChangeTests` |
 | Look-ups | A made-up database, with `fake-claude` asking: every step, restarts, stops, refused queries, no connection, four rounds, and a search for the password in everything that's sent or saved | `LookupTests`, `QueryCheckTests`, `ConnectionTextTests`, `DatabaseFinderTests` |
 | Real databases | PostgreSQL, MySQL, MariaDB, PgBouncer and SSH, which [`test-databases.sh`](../Scripts/test-databases.sh) starts on CI, and SQLite. As a user who may write, so that only the app's own layers protect the data | `Tests/DatabaseKitTests` |
+| Correcting a meeting | The whole path with `fake-claude`: bad answers, hidden instructions, a plan limit, stops, a quit and a crash in the middle, two projects, and a database from an earlier version. The checks on their own, with made-up mishearings | `CorrectionTests`, `MishearingCheckTests` |
 | Codex | Its events and arguments, from its documentation | `CodexTests` |
 | Recording and speech | Made-up tones and stand-ins for devices. Damaged voice notes. Downloads from a local stand-in | `Tests/MeetingKitTests` |
 | Real speech | Clips spoken by macOS's voices, through the real models. Off unless asked for | `RealSpeechTests` |
@@ -737,6 +760,10 @@ There's no automated test that clicks through the app, and no accessibility audi
 | MTG-6 | Built | `PyannoteSeparator`, `renameSpeaker` |
 | MTG-7 | Built | `Highlighter`, `segment.confirmed` |
 | MTG-8 | Built | `deleteAudio`, `deleteMeeting` |
+| MTG-9 | Built | `SpeechWords`, `project.speech_words_json`, `SpeechWordsSection` |
+| MTG-10 | Built | `CorrectionFlow`, `MishearingCheck`. Not with a signed-in Claude Code yet |
+| MTG-11 | Built | `segment.heard_text`, `segment.unclear`, `TranscriptNotes`, `putBack` |
+| MTG-12 | Built | `SpeechWork.textAgain`, `Assistant.setText`, `MeetingText.carryOver` |
 | SET-1 | Built | `ProjectScanner` finds languages and commands. Modules and tables are the AI's part of the guide |
 | SET-2 | Built | Up to six questions |
 | SET-3 | Built | `SetupFlow.save`. A repository that has a guide keeps its own file name |
