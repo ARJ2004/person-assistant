@@ -6,7 +6,7 @@ struct MeetingFlow: Sendable {
     let paths: AppPaths
     let flow: RequestFlow
 
-    /// One run for each project, with only that project's part of the transcript (PRJ-5).
+    /// At least one run for each project, with only that project's part of the transcript (PRJ-5).
     func findRequests(in id: RowID) throws {
         try store.write {
             guard var meeting = try store.meeting(id) else { throw AssistantError("That meeting no longer exists.") }
@@ -27,9 +27,9 @@ struct MeetingFlow: Sendable {
                 dropped.state = .dropped
                 try store.save(dropped)
             }
-            for (project, part) in parts {
+            for (project, piece) in parts.flatMap({ part in Self.pieces(of: part.1).map { (part.0, $0) } }) {
                 let prompt = Prompts(store: store, paths: paths)
-                    .findRequests(part, meeting: meeting, project: project, onlyPart: isShared)
+                    .findRequests(piece, meeting: meeting, project: project, onlyPart: isShared)
                 try store.insert(Run(
                     id: newID(), meetingID: id, projectID: project.id, engine: flow.engine(for: project), stage: .findRequests,
                     attempt: 1, state: .queued, priority: 1,
@@ -41,6 +41,18 @@ struct MeetingFlow: Sendable {
             meeting.problem = nil
             try store.save(meeting)
         }
+    }
+
+    /// A day-long workshop doesn't fit into one run, so a very long transcript gets one for each piece.
+    static func pieces(of segments: [Segment], longest: Int = 150_000) -> [[Segment]] {
+        var result: [[Segment]] = [], length = 0
+        for segment in segments {
+            let size = segment.text.count + segment.speaker.count + 10
+            if result.isEmpty || length + size > longest { result.append([]); length = 0 }
+            result[result.count - 1].append(segment)
+            length += size
+        }
+        return result
     }
 
     /// What one project's run may see (PRJ-4).

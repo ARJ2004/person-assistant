@@ -82,6 +82,19 @@ final class SetupTests: AppTestCase {
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType, .typeSymbolicLink)
     }
 
+    /// A repository from someone else could link its guide to a private file, and the guide goes into every prompt.
+    func testAGuideThatLeadsOutOfTheProjectIsntRead() async throws {
+        let secret = app.base.appendingPathComponent("private.txt")
+        try Data("PRIVATE WORDS".utf8).write(to: secret)
+        let project = try await app.addProject(files: ["a.py": ""]), link = try folder(project).appendingPathComponent("AGENTS.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: secret)
+        XCTAssertEqual(app.assistant.guideText(of: project), "")
+        try Data("The real one".utf8).write(to: try folder(project).appendingPathComponent("CLAUDE.md"))
+        XCTAssertEqual(app.assistant.guideText(of: project), "The real one")
+        try Data(String(repeating: "नमस्ते ", count: 20_000).utf8).write(to: try folder(project).appendingPathComponent("CLAUDE.md"))
+        XCTAssertTrue(app.assistant.guideText(of: project).hasSuffix("(The rest was cut.)"))
+    }
+
     func testGuideLines() async throws {
         XCTAssertEqual(SetupFlow.adding("One\ntwo", to: "# A\n\nText\n\n"), "# A\n\nText\n\n## Learned from requests\n\n- One two\n")
         XCTAssertEqual(SetupFlow.adding("Two", to: "# A\n\n## Learned from requests\n\n- One\n"), "# A\n\n## Learned from requests\n\n- One\n- Two\n")

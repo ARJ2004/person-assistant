@@ -179,9 +179,11 @@ enum RunEnvironment {
         if result["HOME"] == nil { result["HOME"] = NSHomeDirectory() }
         if result["LANG"] == nil { result["LANG"] = "en_US.UTF-8" }
         var path = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        let home = result["HOME"] ?? NSHomeDirectory()
         if let program {
-            // npm installs are scripts that need the node beside them or the one from Homebrew.
+            // npm installs are scripts that need the node beside them, from Homebrew or from a version manager.
             path = [program.deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin"] + path
+                + ["\(home)/.volta/bin", "\(home)/.local/share/mise/shims", "\(home)/.asdf/shims"]
         }
         result["PATH"] = path.joined(separator: ":")
         return result

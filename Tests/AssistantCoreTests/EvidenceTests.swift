@@ -35,6 +35,23 @@ final class EvidenceTests: XCTestCase {
         }
     }
 
+    func testAPathThatIsInTwoFoldersIsLookedForInBoth() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("two-\(newID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let folders = ["web", "api"].map { base.appendingPathComponent($0, isDirectory: true) }
+        for (folder, text) in zip(folders, ["const page = 1", "const server = 2"]) {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("src"), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: folder.appendingPathComponent("src/index.ts"))
+        }
+        let checker = EvidenceChecker(folders: folders)
+        for quote in ["const page = 1", "const server = 2"] {
+            XCTAssertTrue(checker.matches(file: "src/index.ts", line: 1, quote: quote))
+            XCTAssertTrue(checker.comparing([.init(file: "src/index.ts", line: 1, quote: quote)]).matches(file: "src/index.ts", line: 1, quote: quote))
+        }
+        XCTAssertFalse(checker.matches(file: "src/index.ts", line: 1, quote: "const other = 3"))
+        XCTAssertEqual(checker.resolve("src/index.ts")?.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent, "web")
+    }
+
     func testAQuoteHasToBeWithinThreeLines() {
         for file in ["ten.txt", "windows.cs"] {
             for line in -5...20 {

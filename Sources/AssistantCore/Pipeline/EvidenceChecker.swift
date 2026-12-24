@@ -11,7 +11,11 @@ struct EvidenceChecker: Sendable {
     init(folders: [URL]) { self.folders = folders }
 
     /// The real file, only when it's inside one of the project's folders after links are followed.
-    func resolve(_ path: String) -> URL? {
+    func resolve(_ path: String) -> URL? { places(of: path).first }
+
+    /// A path such as src/index.ts can be in more than one of the project's folders.
+    private func places(of path: String) -> [URL] {
+        var result: [URL] = []
         for folder in folders {
             let root = folder.resolvingSymlinksInPath().standardizedFileURL.path
             let candidates = path.hasPrefix("/") ? [URL(fileURLWithPath: path)]
@@ -20,18 +24,18 @@ struct EvidenceChecker: Sendable {
                 let real = candidate.resolvingSymlinksInPath().standardizedFileURL
                 var isFolder: ObjCBool = false
                 if real.path.hasPrefix(root + "/"), FileManager.default.fileExists(atPath: real.path, isDirectory: &isFolder),
-                   !isFolder.boolValue, FileManager.default.isReadableFile(atPath: real.path) { return real }
+                   !isFolder.boolValue, FileManager.default.isReadableFile(atPath: real.path), !result.contains(real) { result.append(real) }
             }
         }
-        return nil
+        return result
     }
 
     /// Compares these quotes now, reading each file once, and remembers the answers.
     func comparing(_ quotes: [Quote]) -> EvidenceChecker {
         var result = self
         for (file, group) in Dictionary(grouping: quotes, by: \.file) {
-            let content = lines(of: file)
-            for quote in group { result.known[quote] = content.map { Self.holds($0, quote) } ?? false }
+            let contents = places(of: file).compactMap(Self.lines)
+            for quote in group { result.known[quote] = contents.contains { Self.holds($0, quote) } }
         }
         return result
     }
@@ -39,14 +43,14 @@ struct EvidenceChecker: Sendable {
     /// True when the quote is in the file within three lines of the stated line, ignoring spacing.
     func matches(file: String, line: Int, quote: String) -> Bool {
         let wanted = Quote(file: file, line: line, quote: quote)
-        return known[wanted] ?? lines(of: file).map { Self.holds($0, wanted) } ?? false
+        return known[wanted] ?? places(of: file).contains { Self.lines(of: $0).map { Self.holds($0, wanted) } ?? false }
     }
 
-    private func lines(of file: String) -> [String]? {
-        guard let url = resolve(file), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 5_000_000,
+    private static func lines(of url: URL) -> [String]? {
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 5_000_000,
               let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
-        return Self.split(text)
+        return split(text)
     }
 
     /// Windows and Unix line ends count the same, as they do in an editor.

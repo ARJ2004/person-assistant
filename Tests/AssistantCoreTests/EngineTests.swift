@@ -31,6 +31,11 @@ final class ClaudeStreamTests: XCTestCase {
             XCTAssertEqual(read([#"{"type":"system","subtype":"init","session_id":"s","tools":\#(tools),"mcp_servers":\#(servers)}"#]), [.finished(.failed(.unsafeTools(extra)))])
         }
         XCTAssertEqual(read([#"{"type":"system","subtype":"init","session_id":"s"}"#]), [.finished(.failed(.unsafeTools(["unknown"])))])
+        // A list of steps for the run itself does no harm, and neither does a server that's switched off. An unknown tool might.
+        XCTAssertEqual(read([#"{"type":"system","subtype":"init","session_id":"s","tools":["Read","TaskCreate","ToolSearch","StructuredOutput"],"mcp_servers":[{"name":"mail","status":"disabled"}]}"#]).count, 2)
+        XCTAssertEqual(read([#"{"type":"system","subtype":"init","session_id":"s","tools":["Read","TaskCreate","BrandNew","WebFetch","Agent"]}"#]),
+                       [.finished(.failed(.unsafeTools(["Agent", "BrandNew", "WebFetch"])))])
+        XCTAssertEqual(read([#"{"type":"system","subtype":"init","session_id":"s","tools":["Read"],"mcp_servers":[{"status":"connected"}]}"#]), [.finished(.failed(.unsafeTools(["unknown"])))])
         XCTAssertEqual(read([#"{"type":"system","subtype":"init","session_id":"s","tools":["Edit","Write","Read"]}"#], tools: ["Read", "Edit", "Write"]).count, 2)
     }
 
@@ -44,6 +49,24 @@ final class ClaudeStreamTests: XCTestCase {
         XCTAssertEqual(end(#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","api_error":"no_credential"}"#), .finished(.failed(.signedOut)))
         XCTAssertEqual(end(#"{"type":"result","subtype":"success","is_error":true,"result":"API Error","api_error_status":529}"#), .finished(.failed(.serviceBusy)))
         XCTAssertEqual(end(#"{"type":"result","subtype":"error_during_execution","is_error":true}"#), .finished(.failed(.other("Claude Code stopped without saying why."))))
+        // What stopped the run itself is in "errors", with no "result" at all. Seen in 2.1.357.
+        XCTAssertEqual(end(#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: x"]}"#), .finished(.failed(.conversationGone)))
+        XCTAssertEqual(end(#"{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Reached maximum number of turns (2)"]}"#), .finished(.failed(.turnLimit)))
+        XCTAssertEqual(end(#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["[ede_diagnostic] result_type=user"]}"#), .finished(.failed(.other("Claude Code stopped without saying why."))))
+        XCTAssertEqual(end(#"{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"errors":["Failed after 5 attempts: last StructuredOutput error: must have required property 'a'"]}"#),
+                       .finished(.failed(.badAnswer("It didn't fit the expected form. must have required property 'a'"))))
+    }
+
+    func testTheExactTimeALimitEndsIsUsed() {
+        let end = Int(Date().timeIntervalSince1970) + 90_000
+        let limit = #"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You've hit your weekly limit · resets 3pm"}"#
+        XCTAssertEqual(read([first, #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":\#(end)}}"#, limit]).last,
+                       .finished(.failed(.planLimit(resets: Date(timeIntervalSince1970: Double(end))))))
+        // One that only warned says nothing about this limit.
+        guard case .finished(.failed(.planLimit(let reset?)))? = read([first, #"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":\#(end)}}"#, limit]).last else {
+            return XCTFail("It's a limit")
+        }
+        XCTAssertNotEqual(reset, Date(timeIntervalSince1970: Double(end)))
     }
 
     func testPiecesOfText() {
@@ -62,6 +85,15 @@ final class ClaudeStreamTests: XCTestCase {
         XCTAssertEqual(ClaudeStream.classify(text: "Claude AI usage limit reached|1800000000"), .planLimit(resets: Date(timeIntervalSince1970: 1_800_000_000)))
         if case .planLimit(nil) = ClaudeStream.classify(text: "You've hit your weekly limit · resets Oct 3, 5pm") {} else { XCTFail("A date it can't read isn't guessed") }
         XCTAssertEqual(ClaudeStream.classify(text: "Something else"), .other("Something else"))
+        for text in ["Login expired · Please run /login", "Login expired · Sign in again to continue", "Failed to authenticate: OAuth token revoked",
+                     "Failed to authenticate: OAuth session expired and could not be refreshed"] { XCTAssertEqual(ClaudeStream.classify(text: text), .signedOut, text) }
+        for name in ["session", "weekly", "Opus", "Sonnet", "monthly spend", "org's monthly spend"] {
+            XCTAssertEqual(ClaudeStream.classify(text: "You've hit your \(name) limit"), .planLimit(resets: nil), name)
+        }
+        for text in ["This session was started with another account, and this run would send its history using yours", "Prompt is too long · the request is ~250000 tokens"] {
+            XCTAssertEqual(ClaudeStream.classify(text: text), .conversationGone, text)
+        }
+        XCTAssertEqual(ClaudeStream.classify(text: "Request rejected (429)", status: 429), .serviceBusy)
     }
 
     func testResetTimes() throws {
@@ -75,6 +107,14 @@ final class ClaudeStreamTests: XCTestCase {
         XCTAssertEqual(reset("Resets at 5:30 PM"), DateComponents(day: 23, hour: 17, minute: 30))
         XCTAssertEqual(reset("resets 12am"), DateComponents(day: 24, hour: 0, minute: 0))
         XCTAssertEqual(reset("resets 12pm"), DateComponents(day: 24, hour: 12, minute: 0))
+        // Wednesday 23 December, 16:00.
+        XCTAssertEqual(reset("You've hit your session limit · resets 6pm (Asia/Kolkata)"), DateComponents(day: 23, hour: 18, minute: 0))
+        XCTAssertEqual(reset("resets 11:30am (UTC)"), DateComponents(day: 23, hour: 17, minute: 0), "Another place's time")
+        XCTAssertEqual(reset("resets Mon 12:00am"), DateComponents(day: 28, hour: 0, minute: 0))
+        XCTAssertEqual(reset("resets Dec 26 at 12am (Asia/Kolkata)"), DateComponents(day: 26, hour: 0, minute: 0))
+        XCTAssertEqual(reset("resets Dec 26, 5:30pm"), DateComponents(day: 26, hour: 17, minute: 30))
+        XCTAssertNil(reset("resets Oct 3, 5pm"), "No limit lasts that long")
+        XCTAssertNil(reset("resets someday 5pm"))
         XCTAssertNil(reset("resets soon"))
         XCTAssertNil(reset("resets 45pm"))
     }
@@ -165,6 +205,74 @@ final class SignatureTests: XCTestCase {
         XCTAssertNil(again.version)
         let gone = await ClaudeCodeEngine { .init(program: URL(fileURLWithPath: "/no/such/claude")) }.probe()
         XCTAssertEqual(gone, .missing)
+    }
+}
+
+/// Finding a program from an app that doesn't have the terminal's PATH.
+final class ShellPathTests: XCTestCase {
+    private var home: URL!
+
+    override func setUpWithError() throws {
+        home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("shell-\(newID())")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        ShellPath.forget()
+    }
+    override func tearDown() {
+        ShellPath.forget()
+        try? FileManager.default.removeItem(at: home)
+    }
+    @discardableResult
+    private func program(_ path: String, _ script: String) throws -> URL {
+        let file = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        return file
+    }
+
+    func testAProgramThatOnlyAnInteractiveShellKnows() async throws {
+        try program("node/bin/only-here-tool", "echo found")
+        for name in [".zshrc", ".bash_profile"] {
+            try Data("export PATH=\"\(home.path)/node/bin:$PATH\"\necho Welcome back\n".utf8).write(to: home.appendingPathComponent(name))
+        }
+        let before = ProcessInfo.processInfo.environment["HOME"] ?? ""
+        setenv("HOME", home.path, 1)
+        defer { setenv("HOME", before, 1) }
+        let found = await ShellPath.find("only-here-tool")
+        XCTAssertEqual(found?.resolvingSymlinksInPath().path, home.path + "/node/bin/only-here-tool")
+        let folders = await ShellPath.folders()
+        XCTAssertEqual(folders?.hasPrefix(home.path + "/node/bin:"), true, "\(folders ?? "nothing")")
+        let missing = await ShellPath.find("no-such-tool-anywhere")
+        XCTAssertNil(missing)
+        try FileManager.default.removeItem(at: home.appendingPathComponent("node/bin/only-here-tool"))
+        let gone = await ShellPath.find("only-here-tool")
+        XCTAssertNil(gone, "What was found earlier is looked for again once it's gone")
+    }
+
+    /// Volta and mise put a link to a program of their own where Claude Code would be. That one isn't signed by Anthropic.
+    func testAVersionManagersLinkLeadsToTheRealProgram() async throws {
+        let real = try program("versions/bin/claude", "echo '2.1.357 (Claude Code)'")
+        try program("bin/volta-shim", "echo 1.0.0"); try program("bin/volta", "[ \"$1 $2\" = 'which claude' ] && echo \(real.path)")
+        try program("shims/mise", "[ \"$1 $2\" = 'which claude' ] && echo \(real.path)")
+        for (link, target) in [("bin/claude", "bin/volta-shim"), ("shims/claude", "shims/mise")] {
+            let url = home.appendingPathComponent(link)
+            try FileManager.default.createSymbolicLink(at: url, withDestinationURL: home.appendingPathComponent(target))
+            let found = await ShellPath.behindShim(url)
+            XCTAssertEqual(found.path, real.path)
+            let probe = await ClaudeCodeEngine { .init(program: url) }.probe()
+            XCTAssertEqual(probe.program?.path, real.path)
+            XCTAssertEqual(probe.version, "2.1.357")
+        }
+        let plain = await ShellPath.behindShim(real)
+        XCTAssertEqual(plain, real)
+    }
+
+    func testAVersionThatDoesntKnowEveryFlagIsTooOld() async throws {
+        for (version, fit) in [("2.1.258", EngineProbe.Fit.tooOld), ("2.1.259", .tested), ("2.1.357", .tested), ("2.2.0", .newer)] {
+            let claude = try program("claude", "echo '\(version) (Claude Code)'")
+            let probe = await ClaudeCodeEngine { .init(program: claude) }.probe()
+            XCTAssertEqual(probe.fit, fit, version)
+        }
     }
 }
 

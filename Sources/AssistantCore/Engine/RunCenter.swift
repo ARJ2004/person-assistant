@@ -120,7 +120,7 @@ actor RunCenter {
         for await event in handle.events {
             switch event {
             case .started(let conversation, _):
-                if let session = run.sessionID { try? store.setExternalID(conversation, of: session) }
+                keep(conversation, of: run.id)
             case .activity(let text): live.activity(text, of: run.id)
             case .text(let text): live.append(text, to: run.id)
             case .planUsage(let usage): live.report(usage, of: run.engine)
@@ -131,6 +131,24 @@ actor RunCenter {
             }
         }
         kick()
+    }
+
+    /// Remembers the id the engine gave the conversation. One that was continued can come back under a new id, and then
+    /// both are kept: the new one to go on with, the old one so that it's deleted too when the time comes.
+    private func keep(_ conversation: String, of id: RowID) {
+        guard var run = saved(id), let sessionID = run.sessionID, let old = (try? store.session(sessionID)) ?? nil,
+              old.externalID != conversation else { return }
+        guard case .resume = run.spec.conversation else {
+            try? store.setExternalID(conversation, of: sessionID)
+            return
+        }
+        let session = EngineSession(id: newID(), ownerID: old.ownerID, engine: old.engine, externalID: conversation, purpose: old.purpose,
+                                    workingFolder: old.workingFolder, replacesID: old.id, createdAt: Date())
+        run.sessionID = session.id
+        try? store.write {
+            try store.insert(session)
+            try store.update(run)
+        }
     }
 
     /// Decides what a result means for the queue. Most go on to the part of the app that asked for the run.
@@ -247,7 +265,9 @@ actor RunCenter {
 
     /// One more try, by itself, for problems that often go away. Continues the conversation when there is one.
     private func tryOnceMore(_ run: Run, after failure: RunFailure, isSaved: Bool) -> Bool {
-        guard run.attempt < 2, let instruction = Self.instruction(after: failure) else { return false }
+        // An account or an organization can be without the small model that some steps ask for. The user's own always works.
+        let dropsModel = if case .other = failure { run.spec.model != nil } else { false }
+        guard run.attempt < 2, let instruction = Self.instruction(after: failure) ?? (dropsModel ? RunSpec.carryOn : nil) else { return false }
         var ended = run
         ended.state = .failed
         ended.failure = failure
@@ -255,6 +275,7 @@ actor RunCenter {
         next.id = newID(); next.attempt = run.attempt + 1; next.state = .queued; next.priority = run.priority + 1
         next.pid = nil; next.pidStartedAt = nil; next.result = nil; next.failure = nil
         next.queuedAt = Date(); next.startedAt = nil; next.endedAt = nil
+        if dropsModel { next.spec.model = nil }
         do {
             try store.write {
                 if isSaved, failure != .conversationGone, let known = knownConversation(of: run) {

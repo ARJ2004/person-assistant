@@ -155,6 +155,40 @@ final class TroubleTests: AppTestCase {
         XCTAssertNotEqual(again.session, app.sent(with: Answers.investigateTask).first?.session)
     }
 
+    func testAConversationOfAnotherAccountStartsAgain() async throws {
+        try app.play(Answers.steps(first: [.init(when: Answers.briefTask, answer: Answers.brief(), act: "otherAccount")]))
+        let id = try await app.start(in: try await app.addProject())
+        try await app.waitForItem(.brief, of: id)
+        XCTAssertEqual(try attempts(.brief, id).map(\.failure), [.conversationGone, nil])
+        XCTAssertTrue(try XCTUnwrap(app.sent(with: Answers.briefTask).last).prompt.contains(Answers.words))
+    }
+
+    func testAConversationThatGoesOnUnderANewId() async throws {
+        try app.play(Answers.steps(first: [.init(when: Answers.briefTask, answer: Answers.brief(), act: "newSession")]))
+        let id = try await app.start(in: try await app.addProject())
+        try await app.waitForItem(.brief, of: id)
+        let sessions = try app.store.sessions(of: id).filter { $0.purpose == "prepare" }
+        XCTAssertEqual(sessions.count, 2, "The old one is still known, so it can be deleted too")
+        XCTAssertEqual(sessions.last?.replacesID, sessions.first?.id)
+        XCTAssertEqual(try attempts(.brief, id).last?.sessionID, sessions.last?.id)
+        let folder = app.config.appendingPathComponent("projects/fake")
+        for session in sessions { XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(session.externalID).jsonl").path)) }
+        try await app.assistant.deleteRequest(id)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [], "Nothing of it is left")
+    }
+
+    func testAnAccountWithoutTheSmallModel() async throws {
+        let id = try await start([.init(when: Answers.sortTask, answer: Answers.sort(), act: "smallModelRefused")])
+        try await app.waitForItem(.brief, of: id)
+        XCTAssertEqual(app.sent(with: Answers.sortTask).map { $0.arguments.contains("--model") }, [true, false])
+    }
+
+    func testHarmlessToolsOfANewerVersionDontStopARun() async throws {
+        let id = try await start([.init(when: Answers.gatherTask, answer: Answers.gather(), act: "moreTools")])
+        try await app.waitForItem(.brief, of: id)
+        XCTAssertEqual(try attempts(.gather, id).count, 1)
+    }
+
     // MARK: The engine
 
     func testSignedOutIsOneItemAndTryAgainGoesOnWithAll() async throws {

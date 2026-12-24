@@ -10,6 +10,7 @@ struct ChatFlow: Sendable {
     func send(_ text: String, in id: RowID) throws {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        guard text.count <= 200_000 else { throw AssistantError("That message is too long to send. Save it as a file in the project and ask about the file.") }
         try store.write {
             guard var chat = try store.chat(id), let project = try store.project(chat.projectID) else {
                 throw AssistantError("That chat no longer exists.")
@@ -43,7 +44,8 @@ struct ChatFlow: Sendable {
                 sessionID = session.id
             }
             var prompt = whole
-            if case .resume = mode { prompt = text }
+            // Claude Code takes a message that starts with a slash for one of its own commands.
+            if case .resume = mode { prompt = text.hasPrefix("/") ? "# The developer's message\n\(text)" : text }
             let run = Run(
                 id: newID(), chatID: id, projectID: project.id, sessionID: sessionID, engine: engine, stage: .chat,
                 attempt: 1, state: .queued, priority: 5,

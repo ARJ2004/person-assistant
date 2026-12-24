@@ -43,6 +43,25 @@ final class PromptTests: AppTestCase {
         XCTAssertTrue(gather.arguments[(added + 1)...].contains { path.hasPrefix($0 + "/") })
     }
 
+    func testAVeryLongMessageIsCutAndKeptWhole() async throws {
+        let long = "BEGINNING " + String(repeating: "line of a log\n", count: 20_000) + "MIDDLEPART" + String(repeating: "line of a log\n", count: 20_000) + " ENDING"
+        let id = try await app.start(long, in: try await app.addProject())
+        try await app.waitForItem(.brief, of: id)
+        let sort = try XCTUnwrap(app.sent.first), gather = try XCTUnwrap(app.sent(with: Answers.gatherTask).first)
+        for sent in [sort, gather] {
+            XCTAssertLessThan(sent.prompt.count, Prompts.longestText + 40_000)
+            XCTAssertTrue(sent.prompt.contains("BEGINNING") && sent.prompt.contains("ENDING") && sent.prompt.contains("characters in the middle were left out"))
+            XCTAssertFalse(sent.prompt.contains("MIDDLEPART"))
+        }
+        let path = String(try XCTUnwrap(gather.prompt.firstMatch(of: /- (\/.*message\.txt) \(the whole message/)?.1))
+        XCTAssertTrue(try String(contentsOfFile: path, encoding: .utf8).contains("MIDDLEPART"))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int, 0o600)
+        XCTAssertFalse(sort.prompt.contains("message.txt"), "It can't open files")
+        try await app.assistant.deleteRequest(id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        XCTAssertEqual(Prompts.shortened("short"), "short")
+    }
+
     func testTheEnvironmentHoldsNoKeys() async throws {
         let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
                     "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "A_NEW_SECRET"]

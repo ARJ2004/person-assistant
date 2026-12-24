@@ -57,6 +57,31 @@ final class ChatTests: AppTestCase {
         XCTAssertEqual(app.sent.last?.session, last.session, "The new conversation is the one that goes on")
     }
 
+    func testAMessageThatLooksLikeACommandIsAQuestion() async throws {
+        let chat = try await chat([.init(when: "", answer: "Fine.")])
+        try await app.assistant.send("First", in: chat)
+        try await wait(2, in: chat)
+        try await app.assistant.send("/orders is slow, why?", in: chat)
+        try await wait(4, in: chat)
+        XCTAssertEqual(app.sent.last?.prompt, "# The developer's message\n/orders is slow, why?")
+        XCTAssertEqual(try messages(chat)[2], "user: /orders is slow, why?")
+        let refused = await problem { try await app.assistant.send(String(repeating: "x", count: 200_001), in: chat) }
+        XCTAssertTrue(refused.hasPrefix("That message is too long to send."))
+    }
+
+    func testAStartedOverChatGetsWhatFitsNewestFirst() async throws {
+        let project = try await app.addProject(), prompts = Prompts(store: app.store, paths: app.assistant.paths)
+        let chat = try XCTUnwrap(try app.store.chat(try app.assistant.newChat(in: project.id)))
+        let history = (0..<20).map {
+            ChatMessage(id: newID(), chatID: chat.id, author: $0.isMultiple(of: 2) ? .user : .assistant, text: "MESSAGE\($0). " + String(repeating: "x", count: 30_000), createdAt: Date())
+        }
+        let prompt = try prompts.chat(chat, project, message: "And now?", history: history)
+        XCTAssertLessThan(prompt.count, Prompts.longestText + 40_000)
+        XCTAssertTrue(prompt.contains("MESSAGE19."))
+        XCTAssertFalse(prompt.contains("MESSAGE2."))
+        XCTAssertTrue(prompt.hasSuffix("# The developer's message\nAnd now?"))
+    }
+
     func testStopping() async throws {
         let chat = try await chat([.init(when: "wait", act: "hang"), .init(when: "", answer: "Fine.")])
         try await app.assistant.send("Please wait", in: chat)

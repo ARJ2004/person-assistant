@@ -111,6 +111,8 @@ do {
         guard let name = value("--project"), let project = try assistant.store.projects().first(where: { $0.name == name }) else {
             throw AssistantError("Name one of your projects with --project.")
         }
+        let lock = try paths.claim()
+        defer { withExtendedLifetime(lock) {} }
         await assistant.open()
         let text = try String(contentsOfFile: words[1], encoding: .utf8)
         let id = try assistant.saveDraft(nil, text: text, project: project.id, sender: "", channel: "", receivedAt: Date())
@@ -118,6 +120,8 @@ do {
         say("Request \(id)")
         try await handle(id, assistant)
     case "answer" where words.count >= 2:
+        let lock = try paths.claim()
+        defer { withExtendedLifetime(lock) {} }
         await assistant.open()
         try await handle(words[1], assistant)
     case "flags" where words.count >= 4: try await checkFlags(words[1], words[2], words[3], paths)

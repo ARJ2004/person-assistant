@@ -314,9 +314,9 @@ public final class Assistant: Sendable {
     public func stopChat(_ chat: RowID) async throws { if let run = try store.openRun(of: chat) { await center.stop(run.id) } }
     /// The draft of the project's guide, while the AI is writing it.
     public func stopSetup(_ project: RowID) async throws { try await stopChat(project) }
-    /// The search for requests in a meeting. A meeting of two projects can have two of them.
+    /// The search for requests in a meeting. A meeting can have several of them.
     public func stopFinding(in meeting: RowID) async throws {
-        for _ in 0..<4 { try await stopChat(meeting) }
+        for run in try store.runs(of: meeting) where run.state.isOpen { await center.stop(run.id) }
     }
     public func renameChat(_ id: RowID, to title: String) throws {
         guard var chat = try store.chat(id) else { return }
@@ -380,8 +380,8 @@ private final class ResultRouter: RunResultHandler, @unchecked Sendable {
             (try? JSON.decode(type, from: answer)) == nil ? "It didn't fit the required form." : nil
         }
         return switch run.stage {
-        case .change: fits(ChangeOutput.self)
-        case .setup: fits(SetupOutput.self)
+        case .change: fits(ChangeOutput.self) ?? ChangeFlow.problem(with: (try? JSON.decode(ChangeOutput.self, from: answer))?.commandsNeeded ?? [])
+        case .setup: fits(SetupOutput.self) ?? ChangeFlow.problem(with: (try? JSON.decode(SetupOutput.self, from: answer))?.checkCommands ?? [])
         case .findRequests: fits(FoundRequests.self)
         case .score: fits(InvestigateOutput.self)
         case .chat, .versionCheck: nil

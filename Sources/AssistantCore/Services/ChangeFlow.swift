@@ -43,7 +43,7 @@ struct ChangeFlow: Sendable {
         let base = head.output.trimmingCharacters(in: .whitespacesAndNewlines)
         let change = CodeChange(id: changeID, requestID: id, folder: folder.path, branch: branch, worktree: worktree.path,
                                 baseCommit: base, state: .editing, checks: [], createdAt: Date(), updatedAt: Date())
-        let made = try await Git.run(["worktree", "add", "-b", branch, worktree.path, base], in: folder, timeout: 180)
+        let made = try await Git.run(["worktree", "add", "-b", branch, worktree.path, base], in: folder, timeout: 900)
         guard made.succeeded else {
             await removeWorktree(change, deletingBranch: true)
             throw AssistantError("Git couldn't make a working copy. \(made.errors.suffix(300))")
@@ -86,6 +86,20 @@ struct ChangeFlow: Sendable {
     }
 
     // MARK: Results
+
+    /// The user decides on a command by reading it, so it has to be all there to read: one line, with no invisible
+    /// letters that hide or turn around a part of it.
+    static func problem(with commands: [ChangeOutput.Command]) -> String? {
+        let isPlain = commands.allSatisfy { item in
+            !item.command.trimmingCharacters(in: .whitespaces).isEmpty && item.command.count <= 500 && item.command.unicodeScalars.allSatisfy {
+                switch $0.properties.generalCategory {
+                case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned: false
+                default: true
+                }
+            }
+        }
+        return isPlain ? nil : "Each command has to be one line of at most 500 plain characters."
+    }
 
     func finish(_ run: Run, _ outcome: RunOutcome) throws {
         guard case .answer(let text) = outcome, let id = run.requestID, let change = try store.changes(of: id).last,
@@ -208,10 +222,16 @@ struct ChangeFlow: Sendable {
         if change.checks.contains(where: { $0.command == command }) { return }
         try Task.checkCancellation()
         live.activity("Running \(command)", of: change.id)
-        // A login shell, because projects need the user's own node, python and so on. Keys in the app's environment
+        // A login shell, because projects need the user's own node, python and so on. nvm and its like are often set up
+        // only for interactive shells, so the folders to look in come from one of those. Keys in the app's environment
         // never reach it. The command is passed exactly as it was approved.
-        let result = try await Command.run("/bin/zsh", ["-lc", command], folder: URL(fileURLWithPath: change.worktree),
-                                           timeout: 1800, joinsErrors: true, endsLeftovers: true)
+        var environment = RunEnvironment.base(), script = command
+        if let folders = await ShellPath.folders() {
+            environment["PA_FOLDERS"] = folders
+            script = "PATH=\"$PA_FOLDERS\"; unset PA_FOLDERS\n" + command
+        }
+        let result = try await Command.run("/bin/zsh", ["-lc", script], folder: URL(fileURLWithPath: change.worktree),
+                                           environment: environment, timeout: 1800, joinsErrors: true, endsLeftovers: true)
         try Task.checkCancellation()
         change.checks.append(CheckResult(command: command, exitCode: result.exitCode, output: String(result.output.suffix(60_000)),
                                          seconds: result.seconds))

@@ -117,6 +117,7 @@ struct RequestFlow: Sendable {
             _ = try workingFolders(project)
             try move(id, to: .preparing)
             try store.index(id)
+            try prompts.keepLongMessage(of: id)
             if request.type == nil || request.title.isEmpty {
                 try enqueue(.sort, for: request, project, prompt: prompts.sort(request), schema: Schemas.sort, access: .nothing)
             } else {
@@ -521,7 +522,7 @@ struct RequestFlow: Sendable {
             try move(request.id, to: .reportReady)
             return try openReportItem(request, report)
         }
-        try enqueue(.check, for: request, project, prompt: prompts.check(claims, project), schema: Schemas.check, priority: 1)
+        try enqueue(.check, for: request, project, prompt: try prompts.check(claims, project), schema: Schemas.check, priority: 1)
     }
 
     // MARK: Attention

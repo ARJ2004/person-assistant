@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Where the app keeps its data. All of it is outside every project folder (INP-4).
@@ -45,6 +46,18 @@ public struct AppPaths: Sendable, Hashable {
         return path.hasPrefix(root.path + "/") ? String(path.dropFirst(root.path.count + 1)) : path
     }
 
+    /// Keeps the data folder for one program at a time. Two on the same data would start the same runs twice. It uses the
+    /// file the app locks, and lets go when the value it returns does.
+    public func claim() throws -> DataLock {
+        let handle = Darwin.open(root.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard handle >= 0 else { throw AssistantError("The data folder can't be used: \(String(cString: strerror(errno))).") }
+        guard flock(handle, LOCK_EX | LOCK_NB) == 0 else {
+            close(handle)
+            throw AssistantError("Person Assistant is open on the same data. Quit it first, or use another folder with --data.")
+        }
+        return DataLock(handle: handle)
+    }
+
     static func makePrivateFolder(_ url: URL) throws {
         try FileManager.default.createDirectory(
             at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -56,4 +69,11 @@ public struct AppPaths: Sendable, Hashable {
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
+}
+
+/// Holds the data folder until it goes away.
+public final class DataLock: Sendable {
+    private let handle: Int32
+    fileprivate init(handle: Int32) { self.handle = handle }
+    deinit { close(handle) }
 }
