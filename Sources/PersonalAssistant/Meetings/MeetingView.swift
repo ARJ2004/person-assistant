@@ -13,6 +13,8 @@ enum MeetingTab: Hashable { case requests, transcript }
 struct MeetingScreen: View {
     @Environment(AppModel.self) private var model
     let meetingID: RowID
+    /// For pictures: lines that show what was heard from the start.
+    private let opened: Set<RowID>
     @State private var meeting: Meeting?
     @State private var segments: [Segment] = []
     @State private var heard: [HeardRequest] = []
@@ -21,13 +23,20 @@ struct MeetingScreen: View {
     @State private var isGone = false
     @State private var picked: MeetingTab?
     @State private var player = MeetingPlayer()
+    @State private var asksAgain = false
+
+    init(meetingID: RowID, tab: MeetingTab? = nil, opened: Set<RowID> = []) {
+        self.meetingID = meetingID
+        self.opened = opened
+        _picked = State(initialValue: tab)
+    }
 
     private var toSort: Int { heard.filter { $0.state == .open }.count }
 
     var body: some View {
         VStack(spacing: 0) {
             if let meeting {
-                MeetingHeader(meeting: meeting, toSort: toSort, hasText: !segments.isEmpty, tab: tab(meeting), pick: { picked = $0 }, player: player)
+                MeetingHeader(meeting: meeting, toSort: toSort, hasText: !segments.isEmpty, tab: tab(meeting), pick: { picked = $0 }, player: player, makeTextAgain: makeTextAgain)
                 ScrollViewReader { reader in content(meeting, reader) }
                 if player.isOpen { MeetingPlayerBar(player: player) }
             } else if isGone {
@@ -47,6 +56,18 @@ struct MeetingScreen: View {
             let found = await Task.detached(priority: .utility) { LineToCheck.list(segments, heard: heard) }.value
             if !Task.isCancelled { toCheck = found }
         }
+        .confirmationDialog("Turn it into text again?", isPresented: $asksAgain) {
+            Button("Turn it into text again") { model.recorder.speech.textAgain(meetingID) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The new text replaces \(TranscriptMarks.byUser(segments) == 1 ? "one line" : "\(TranscriptMarks.byUser(segments)) lines") you corrected or checked. "
+                 + "Speaker names and project marks stay where they still fit, and requests you kept stay. The text you have stays until the new one is complete.")
+        }
+    }
+
+    /// Only the user's own work is worth a question. Everything else is made anew or carried over.
+    private func makeTextAgain() {
+        if TranscriptMarks.byUser(segments) > 0 { asksAgain = true } else { model.recorder.speech.textAgain(meetingID) }
     }
 
     private struct CheckKey: Hashable { var segments: [Segment], heard: [HeardRequest] }
@@ -62,7 +83,7 @@ struct MeetingScreen: View {
             let text = try model.store.segments(of: meetingID)
             if text != segments { segments = text }
             heard = try model.store.heardRequests(of: meetingID)
-            watch = meeting?.state == .finding ? model.runWatch(meetingID) : nil
+            watch = meeting?.isBeingRead == true ? model.runWatch(meetingID) : nil
         } catch { model.problem = error.localizedDescription }
     }
 
@@ -75,14 +96,14 @@ struct MeetingScreen: View {
         let playFrom: ((Double) -> Void)? = meeting.audioFolder == nil ? nil : { play($0) }
         if tab(meeting) == .transcript, !segments.isEmpty {
             VStack(spacing: 0) {
-                MeetingStage(meeting: meeting, hasText: true, heard: heard, watch: watch).padding(.horizontal, 36).padding(.top, 16)
-                TranscriptView(meeting: meeting, segments: segments, play: playFrom)
+                VStack(spacing: 10) { MeetingStage(meeting: meeting, hasText: true, heard: heard, watch: watch, makeTextAgain: makeTextAgain) }.padding(.horizontal, 36).padding(.top, 16)
+                TranscriptView(meeting: meeting, segments: segments, play: playFrom, opened: opened)
             }
         } else {
             ScrollView {
                 MainAndAside(asideWidth: 300) {
                     VStack(alignment: .leading, spacing: 14) {
-                        MeetingStage(meeting: meeting, hasText: !segments.isEmpty, heard: heard, watch: watch)
+                        MeetingStage(meeting: meeting, hasText: !segments.isEmpty, heard: heard, watch: watch, makeTextAgain: makeTextAgain)
                         if !heard.isEmpty { HeardList(meeting: meeting, heard: heard, segments: segments, play: playFrom) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 26) {
@@ -108,6 +129,11 @@ struct MeetingScreen: View {
                     }
                 }
             }
+            let unclear = segments.filter { $0.unclear != nil }.count
+            if unclear > 0 {
+                Text("\(Counted.of(unclear, "line")) couldn't be made out. \(unclear == 1 ? "It has" : "They have") a mark in the transcript.").font(.control)
+                    .foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
+            }
             Button("Open the whole transcript") { picked = .transcript }.buttonStyle(.small)
         }.foregroundStyle(Theme.ink)
     }
@@ -121,9 +147,9 @@ private struct MeetingHeader: View {
     let tab: MeetingTab
     let pick: (MeetingTab) -> Void
     let player: MeetingPlayer
+    let makeTextAgain: () -> Void
     @State private var isRenaming = false
     @State private var title = ""
-    @State private var asksAgain = false
     @State private var removing: MeetingRemoval?
 
     var body: some View {
@@ -167,10 +193,6 @@ private struct MeetingHeader: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Turn it into text again?", isPresented: $asksAgain) {
-            Button("Turn it into text again") { model.recorder.speech.toText(meeting.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("The new text replaces this one, with your corrections, speaker names and project marks. Requests you kept stay.") }
         .meetingRemoval($removing, meeting: meeting, player: player)
     }
 
@@ -183,10 +205,13 @@ private struct MeetingHeader: View {
         let isRecording = model.recorder.recordingID == meeting.id
         Button("Rename…", action: rename)
         if hasText {
-            Button("Look for requests again") { model.perform { try await model.assistant.findRequests(in: meeting.id) } }
-                .disabled(meeting.projectIDs.isEmpty || meeting.state == .finding)
-            Button("Turn it into text again…") { asksAgain = true }
-                .disabled(meeting.audioFolder == nil || isBusy || !model.recorder.speech.isModelReady || meeting.state == .finding)
+            let isWaiting = meeting.isBeingRead || meeting.isTextBeingMadeAgain || isBusy
+            Button("Look for requests again") { model.perform { try await model.assistant.correctTranscript(of: meeting.id) } }
+                .disabled(meeting.projectIDs.isEmpty || isWaiting)
+            Button(meeting.correction == nil ? "Correct misheard words" : "Correct misheard words again") { model.perform { try await model.assistant.correctAgain(meeting.id) } }
+                .disabled(meeting.projectIDs.isEmpty || isWaiting)
+            Button("Turn it into text again", action: makeTextAgain)
+                .disabled(meeting.audioFolder == nil || isWaiting || !model.recorder.speech.isModelReady)
         }
         Divider()
         Button("Delete recording, keep text…") { removing = .sound }.disabled(meeting.audioFolder == nil || !hasText || isBusy || isRecording)

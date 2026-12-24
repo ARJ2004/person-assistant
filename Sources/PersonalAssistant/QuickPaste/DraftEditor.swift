@@ -221,7 +221,7 @@ final class DraftEditor {
 
     private func turnIntoText(_ note: VoiceNote, for draft: RowID) async {
         do {
-            let words = try await model.recorder.text(fromVoiceNote: note.url).trimmingCharacters(in: .whitespacesAndNewlines)
+            let words = try await model.recorder.text(fromVoiceNote: note.url, project: projectID ?? suggestion).trimmingCharacters(in: .whitespacesAndNewlines)
             try Task.checkCancellation()
             guard !words.isEmpty else { throw AssistantError("No speech was heard in it.") }
             try model.assistant.addVoiceNote(note.url, text: words, to: draft)

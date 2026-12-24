@@ -54,7 +54,7 @@ public enum SpeechWords {
             guard let expression = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else { return [] }
             return expression.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
         }
-        // "- **Inward**: goods that arrive", "- Inward: goods that arrive" and "| Inward | goods that arrive |".
+        // "- **GRN**: a note for goods that arrive", the same without stars, and "| GRN | a note for goods that arrive |".
         let explained = found(#"^\s*[-*]\s+\*\*([^*\n]{2,40})\*\*"#) + found(#"^\s*[-*]\s+([\p{L}][\p{L}\p{N} /-]{1,30}):\s"#) + found(#"^\|\s*([\p{L}][\p{L}\p{N} /-]{1,30})\s*\|"#)
         let short = found(#"(?<![\p{L}\p{N}_./-])([A-Z][A-Z0-9]{1,5})(?![\p{L}\p{N}_/-]|\.[a-z])"#).filter { !commonShort.contains($0) }
         return joined((explained.filter { $0.split(separator: " ").count <= 3 && !commonHeadings.contains($0.lowercased()) } + short)

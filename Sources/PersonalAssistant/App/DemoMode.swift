@@ -9,6 +9,7 @@ final class DemoMode {
     let dataFolder: URL
     private let pictures: URL?
     private var ids: DemoData.Ids?
+    private var rare: DemoData.RareIds?
 
     static func fromArguments() -> DemoMode? {
         func value(_ flag: String) -> String? {
@@ -33,6 +34,7 @@ final class DemoMode {
         guard let pictures, let ids else { return }
         try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         let rare = try? DemoData.addRareStates(to: model.assistant, ids)
+        self.rare = rare
         model.refresh()
         let rareScreens: [(String, Screen)] = rare.map { [
             ("draft", .request($0.draft)), ("approved", .request($0.approved)), ("permission", .request($0.permission)),
@@ -127,7 +129,8 @@ final class DemoMode {
 
     private func extraViews(_ model: AppModel) -> [(String, AnyView)] {
         [("first-start", AnyView(FirstStartView().frame(width: 880, height: 620))),
-         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))] + (ids.map { DatabasePictures.views(model, $0) } ?? []) + ShellPictures.views(model)
+         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))] + (ids.map { DatabasePictures.views(model, $0) } ?? [])
+            + (ids.flatMap { ids in rare.map { MeetingPictures.views(model, ids, $0) } } ?? []) + ShellPictures.views(model)
     }
 
     /// Asks the window server, so the picture is what a person would see.

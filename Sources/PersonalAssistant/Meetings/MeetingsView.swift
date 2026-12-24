@@ -17,7 +17,7 @@ struct MeetingsView: View {
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.control, lineWidth: 1)).frame(maxWidth: 560)
                 } else if let app = recorder.offered { OfferPane(app: app).ledgerPanel().frame(maxWidth: 560) }
                 if let trial = recorder.trial, !recorder.isBusy { TrialPane(trial: trial).ledgerPanel().frame(maxWidth: 560) }
-                if !recorder.speech.isModelReady { SpeechModelCard(isNeeded: model.meetings.contains { $0.state == .recorded }) }
+                if !recorder.speech.isModelReady { SpeechModelCard(isNeeded: model.meetings.contains { $0.state == .recorded }) } else if !recorder.speech.missing.isEmpty { BetterModelCard() }
                 list
             }
             .padding(.horizontal, 36).padding(.top, 24).padding(.bottom, 36).frame(maxWidth: 1100, alignment: .leading)

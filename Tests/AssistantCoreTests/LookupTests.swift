@@ -568,7 +568,7 @@ final class LookupTests: AppTestCase {
         XCTAssertNil(try store.runs(of: "r").first?.spec.lookupRoundsLeft)
         XCTAssertEqual(try store.databaseState(of: "p"), DatabaseState())
         XCTAssertEqual(try store.lookups(of: "r"), [])
-        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("before-version-2.sqlite").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("before-version-\(Schema.steps.count).sqlite").path))
         try store.insert(Lookup(id: "l", label: "L1", requestID: "r", projectID: "p", stage: .gather, sql: "SELECT 1", why: "", createdAt: Date()), run: "u")
         XCTAssertEqual(try store.lookups(forRun: "u").map(\.label), ["L1"])
     }

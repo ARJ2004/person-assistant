@@ -27,7 +27,8 @@ extension Assistant {
                 heard.quote = line.text
                 try store.save(heard)
             }
-            try offerWords(from: before, to: line)
+            // Typing back what was heard isn't a correction.
+            if line.text != line.heardText { try offerWords(from: before, to: line) }
         }
     }
 

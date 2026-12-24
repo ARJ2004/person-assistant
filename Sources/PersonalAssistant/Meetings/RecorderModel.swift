@@ -85,7 +85,7 @@ final class RecorderModel {
     }
 
     /// For the voice note button in the paste window: turns an audio file into text on this Mac.
-    func text(fromVoiceNote file: URL) async throws -> String { try await speech.text(from: file) }
+    func text(fromVoiceNote file: URL, project: RowID? = nil) async throws -> String { try await speech.text(from: file, for: project) }
 
     /// Recordings a crash left behind get their length back, so they look and work like any other.
     private func recoverCutOff() async {

@@ -24,12 +24,19 @@ struct MeetingSettings: View {
                 }
                 Field(title: "Apps that never count as a call") { IgnoredApps() }
             }
+            SettingsSection(title: "Correcting the text", note: "Speech to text mishears names and terms.") {
+                CheckRow(title: "Let \(model.settings.engine.subscriptionName) put misheard words right",
+                         note: "After a meeting is turned into text, \(model.settings.engine.subscriptionName) reads it with the project's names, words and guide, before it looks for requests. "
+                             + "It never changes a number, a date or a \"not\" by itself. What was heard is kept, and you can put each line back. Uses a little of your plan.",
+                         isOn: Binding(get: { model.settings.correctsMeetings }, set: { isOn in model.update { $0.correctsMeetings = isOn } }))
+                Text("Add the names and words people say in the settings of each project.").font(.control).foregroundStyle(Theme.second)
+            }
             SettingsSection(title: "Speech to text", note: "Also used for voice notes. Downloaded once, then it works without the internet.") {
                 VStack(spacing: 0) {
                     ForEach(Array(SpeechModel.all.enumerated()), id: \.element.id) { index, speech in
                         if index > 0 { Rule() }
                         ModelRow(speech: speech, downloads: downloads, isChosen: model.settings.speechModelID == speech.id,
-                                 choose: { model.update { $0.speechModelID = speech.id } }, delete: { deleting = speech })
+                                 choose: { choose(speech) }, delete: { deleting = speech })
                     }
                 }.ledgerPanel()
                 Text("Optional").font(.smallStrong).foregroundStyle(Theme.third)
@@ -49,8 +56,19 @@ struct MeetingSettings: View {
                             presenting: deleting) { speech in
             Button("Delete Model", role: .destructive) { downloads.delete(speech) }
         } message: { speech in
-            Text("This frees about \(ModelRow.size(speech)). Recordings and transcripts stay, and you can download the model again.")
+            let others = SpeechModel.all.filter { $0 != speech && !Set($0.parts).isDisjoint(with: speech.parts) }.map { "\"\($0.name)\"" }
+            Text("This frees about \(ModelRow.size(speech))."
+                 + (others.isEmpty ? "" : " \(others.joinedWithAnd) \(others.count == 1 ? "uses" : "use") it too, and won't work without it.")
+                 + " Recordings and transcripts stay, and you can download it again.")
         }
+    }
+
+    private func choose(_ speech: SpeechModel) {
+        model.update {
+            $0.speechModelID = speech.id
+            $0.speechModelBefore = nil
+        }
+        model.recorder.speech.refresh()
     }
 }
 
@@ -74,13 +92,12 @@ private struct ModelRow: View {
                 Text(speech.summary).font(.control).foregroundStyle(Theme.second)
                 if let progress = downloads.progress[speech.id] {
                     ProgressView(value: progress).frame(maxWidth: 320).padding(.top, 4).accessibilityLabel("Downloading \(speech.name)")
-                    Text("\(progress.formatted(.percent.precision(.fractionLength(0)))) of \(Self.size(speech))").font(.small).monospacedDigit()
+                    Text("\(progress.formatted(.percent.precision(.fractionLength(0)))) of \(left)").font(.small).monospacedDigit()
                         .foregroundStyle(Theme.second)
                 } else if isInstalled {
                     Label("On this Mac, \(Self.size(speech))", systemImage: "checkmark").font(.small).foregroundStyle(Theme.good)
                 } else {
-                    Text(isChosen == true ? "Not downloaded yet. It's needed before anything can be turned into text." : "Not downloaded, \(Self.size(speech))")
-                        .font(.small).foregroundStyle(Theme.second)
+                    Text(missingWords).font(.small).foregroundStyle(Theme.second)
                 }
                 if let problem = downloads.problems[speech.id] { ProblemNote(text: problem) }
             }.fixedSize(horizontal: false, vertical: true)
@@ -89,6 +106,13 @@ private struct ModelRow: View {
         }.padding(.horizontal, 14).padding(.vertical, 11)
     }
     private var isInstalled: Bool { downloads.installed.contains(speech.id) }
+    private var left: String { ByteCountFormatter.string(fromByteCount: downloads.sizeLeft(of: speech), countStyle: .file) }
+    private var missingWords: String {
+        if speech.parts.contains(where: { downloads.installed.contains($0.id) }) { return "One of its two models is on this Mac. \(left) still to download" }
+        let hasOther = SpeechModel.all.contains { downloads.installed.contains($0.id) }
+        return isChosen == true ? "Not downloaded yet. " + (hasOther ? "Until then, the app uses what's on this Mac." : "It's needed before anything can be turned into text.")
+            : "Not downloaded, \(left)"
+    }
 
     @ViewBuilder private var button: some View {
         if downloads.progress[speech.id] != nil {
@@ -97,8 +121,7 @@ private struct ModelRow: View {
         } else if isInstalled {
             Button("Delete…", action: delete).buttonStyle(.small).accessibilityLabel("Delete \(speech.name)")
         } else {
-            Button("Download \(Self.size(speech))") { downloads.download(speech) }.buttonStyle(.small)
-                .accessibilityLabel("Download \(speech.name), \(Self.size(speech))")
+            Button("Download \(left)") { downloads.download(speech) }.buttonStyle(.small).accessibilityLabel("Download \(speech.name), \(left)")
         }
     }
     static func size(_ speech: SpeechModel) -> String { ByteCountFormatter.string(fromByteCount: speech.downloadSize, countStyle: .file) }

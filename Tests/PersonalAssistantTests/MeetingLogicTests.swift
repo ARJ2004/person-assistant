@@ -146,6 +146,41 @@ final class TranscriptWorkTests: XCTestCase {
     }
 }
 
+final class CorrectionSummaryTests: XCTestCase {
+    private let portal = Project(id: "p", name: "Orders Portal", speechWords: ["GRN"]), hr = Project(id: "h", name: "HR App")
+    private func meeting(_ note: CorrectionNote?) -> Meeting {
+        var meeting = Meeting(id: "m", title: "Call", appName: "", state: .sorted, projectIDs: ["p"], duration: 0, startedAt: Date())
+        meeting.correction = note
+        return meeting
+    }
+    private func line(_ fix: Segment.Fix? = nil, unclear: String? = nil) -> Segment {
+        var line = Segment(in: "m", start: 0, end: 1, speaker: "You", text: "x")
+        line.fix = fix
+        line.unclear = unclear
+        return line
+    }
+
+    func testWhatIsSaidAboveATranscript() {
+        XCTAssertNil(CorrectionSummary(meeting(nil), [line()], projects: [portal]))
+        let done = CorrectionNote(engine: .claudeCode, parts: [.init(project: "p")])
+        XCTAssertEqual(CorrectionSummary(meeting(done), [line(.assistant), line(.assistant), line(.user), line(unclear: "")], projects: [portal])?.text,
+                       "Claude corrected 2 lines using Orders Portal's words.")
+        XCTAssertEqual(CorrectionSummary(meeting(done), [line(unclear: "")], projects: [hr])?.unclear, 1)
+        XCTAssertEqual(CorrectionSummary(meeting(done), [line()], projects: [hr])?.text, "Claude read the text and changed nothing.")
+        let failed = CorrectionNote(engine: .codex, parts: [.init(project: "p", next: "x", problem: "No internet.")])
+        XCTAssertEqual(CorrectionSummary(meeting(failed), [line()], projects: [portal])?.text, "")
+        XCTAssertEqual(CorrectionSummary(meeting(failed), [line()], projects: [portal])?.problem, "The text wasn't corrected, so it's as it was heard. No internet.")
+        XCTAssertEqual(CorrectionSummary(meeting(failed), [line(.assistant)], projects: [portal])?.text, "ChatGPT corrected one line using Orders Portal's words.")
+    }
+
+    func testOnlyTheUsersOwnWorkIsAskedAbout() {
+        var checked = line()
+        checked.confirmed = true
+        XCTAssertEqual(TranscriptMarks.byUser([line(.assistant), line(.user), checked, line(.putBack), line()]), 2)
+        XCTAssertEqual([line(.assistant), line(unclear: "x"), line()].filter(TranscriptFilter.unclear.shows).count, 1)
+    }
+}
+
 @MainActor
 final class MeetingCorrectionTests: AssistantTestCase {
     func testAFixedNumberIsFixedInTheRequestToo() throws {

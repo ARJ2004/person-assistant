@@ -36,6 +36,7 @@ struct ProjectSettingsView: View {
             if isSetupWaiting { ProjectSetupSection(project: project) }
             nameAndFolders(project)
             if !isSetupWaiting { ProjectSetupSection(project: project) }
+            SpeechWordsSection(project: project)
             running(project)
             reading(project)
             DatabaseSection(project: project)

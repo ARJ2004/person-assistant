@@ -115,19 +115,16 @@ struct MishearingCheck: Sendable {
     private static func refusal(of meant: String, for heard: String, wasHeard: Bool, isExpected: Bool) -> Refusal? {
         let old = WordDiff.words(of: heard).map(\.key), new = WordDiff.words(of: meant).map(\.key)
         if wasHeard { return nil }
-        let isSameLetters = old.joined() == new.joined()
+        let isSameLetters = old.joined() == new.joined(), (gone, came) = different(heard, meant)
         if !isSameLetters {
-            guard new.count <= old.count + 2 else { return .tooLong }
-            let (gone, came) = different(heard, meant)
             // Words that were only added or only taken out weren't misheard.
-            guard !gone.isEmpty, !came.isEmpty else { return .tooLong }
+            guard new.count <= old.count + 2, !gone.isEmpty, !came.isEmpty else { return .tooLong }
             let before = SoundAlike.letters(of: gone.joined()).count, after = SoundAlike.letters(of: came.joined()).count
             guard abs(before - after) <= 3 || (after <= before * 2 && before <= after * 3) else { return .tooLong }
-            let score = SoundAlike.score(gone.joined(separator: " "), came.joined(separator: " "))
-            // An abbreviation that was spelled out, such as "tee dee ess", has few letters left to compare.
-            guard score >= (isExpected ? 0.44 : 0.55) || GuardedWords.list(old) != GuardedWords.list(new) && score >= 0.3 else { return .soundsDifferent }
         }
-        return GuardedWords.list(old) == GuardedWords.list(new) && !GuardedWords.areOpposite(old, new) ? nil : .meaning
+        guard GuardedWords.list(old) == GuardedWords.list(new), !GuardedWords.areOpposite(old, new) else { return .meaning }
+        // An abbreviation that was spelled out, such as "jee ar en", has few letters left to compare.
+        return isSameLetters || SoundAlike.score(gone.joined(separator: " "), came.joined(separator: " ")) >= (isExpected ? 0.44 : 0.55) ? nil : .soundsDifferent
     }
 }
 

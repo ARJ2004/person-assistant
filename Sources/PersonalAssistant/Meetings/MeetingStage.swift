@@ -8,6 +8,8 @@ struct MeetingStage: View {
     let hasText: Bool
     let heard: [HeardRequest]
     let watch: RunWatch?
+    /// Asks first when that would replace the user's own corrections.
+    let makeTextAgain: () -> Void
 
     private var speech: SpeechWork { model.recorder.speech }
 
@@ -15,24 +17,47 @@ struct MeetingStage: View {
         if model.recorder.recordingID == meeting.id {
             RecordingPane().clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.control, lineWidth: 1))
         } else if let job = speech.jobs[meeting.id] { working(job) } else {
+            if let again = meeting.textAgain { textAgain(again) } else if hasText, !meeting.isBeingRead, speech.hasOlderText(meeting) { older }
             switch meeting.state {
             case .recording, .transcribing: working(.init(words: "Finishing"))
             case .failed: failed
             case .recorded: recorded
             case .ready: ready
-            case .finding: finding
+            case .correcting: reading("Correcting misheard words before requests are looked for")
+            case .finding: reading("Looking for requests in what was said")
             case .sorted: sorted
             }
         }
     }
 
     private func working(_ job: SpeechWork.Job) -> some View {
-        NoticeRow(text: job.words, detail: "This happens on this Mac. You can do something else.", symbol: "text.viewfinder") {
+        NoticeRow(text: job.words, detail: hasText ? "This happens on this Mac. The text you have stays until the new one is complete." : "This happens on this Mac. You can do something else.", symbol: "text.viewfinder") {
             if let fraction = job.fraction {
                 ProgressView(value: fraction).frame(width: 240).accessibilityLabel(job.words)
                 Text("\(Int(fraction * 100))%").font(.control).monospacedDigit()
             } else { ProgressView().controlSize(.small) }
             Button("Stop") { speech.stop(meeting.id) }.buttonStyle(.small)
+        }
+    }
+
+    private var older: some View {
+        NoticeRow(text: "This text was made with an older setup",
+                  detail: "The app now hears English and Hindi better, and puts misheard words right. The sound is still here, so the text can be made again.", symbol: "waveform") {
+            Button("Turn it into text again", action: makeTextAgain).buttonStyle(.small)
+        }
+    }
+
+    @ViewBuilder private func textAgain(_ again: TextAgain) -> some View {
+        if let problem = again.problem {
+            NoticeRow(text: "The text couldn't be made again", detail: "\(problem) The text you have is unchanged.", symbol: "exclamationmark.triangle", isRisk: true) {
+                Button("Try again") { speech.textAgain(meeting.id) }.buttonStyle(.small).disabled(meeting.audioFolder == nil || !speech.isModelReady)
+                Button("Keep this text") { speech.forgetTextAgain(meeting.id) }.buttonStyle(.quiet)
+            }
+        } else {
+            NoticeRow(text: "The text will be made again", detail: speech.isModelReady ? "It starts in a moment." : "That waits for the speech model. You can download it on the Meetings screen.",
+                      symbol: "text.viewfinder") {
+                Button("Keep this text") { speech.forgetTextAgain(meeting.id) }.buttonStyle(.small)
+            }
         }
     }
 
@@ -68,7 +93,7 @@ struct MeetingStage: View {
                 Text("Which project was this about?").font(.readingStrong)
                 Text(meeting.projectIDs.count > 1
                      ? "Now mark in the transcript which lines belong to which project. Each project's AI only sees its own lines."
-                     : "Choose one or two. The AI then looks for requests in the text. The sound stays on this Mac.")
+                     : "Choose one or two. The AI then \(model.settings.correctsMeetings && meeting.correction == nil ? "corrects misheard words with the project's own words, and " : "")looks for requests in the text. The sound stays on this Mac.")
                     .font(.control).lineSpacing(2).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .bottom, spacing: 16) {
                     ProjectTags(meeting: meeting)
@@ -82,9 +107,9 @@ struct MeetingStage: View {
         }
     }
 
-    private var finding: some View {
+    private func reading(_ words: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Looking for requests in what was said").font(.readingStrong).foregroundStyle(Theme.ink)
+            Text(words).font(.readingStrong).foregroundStyle(Theme.ink)
             if let watch { LiveLine(live: model.current(watch)) { model.perform { try await stopFinding() } } }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).ledgerPanel()
     }
@@ -98,6 +123,6 @@ struct MeetingStage: View {
         }
     }
 
-    private func find() { model.perform { try await model.assistant.findRequests(in: meeting.id) } }
+    private func find() { model.perform { try await model.assistant.correctTranscript(of: meeting.id) } }
     private func stopFinding() async throws { try await model.assistant.stopFinding(in: meeting.id) }
 }

@@ -61,16 +61,26 @@ private final class Switch: @unchecked Sendable {
     var isOn: Bool { get { lock.withLock { value } } set { lock.withLock { value = newValue } } }
 }
 
+private final class Log: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func add(_ line: String) { lock.withLock { lines.append(line) } }
+    var all: [String] { lock.withLock { lines } }
+}
+
 @MainActor
 final class RecorderModelTests: AssistantTestCase {
     private let hasModel = Switch(true)
+    /// Only the older of the two models is here, until the other one is downloaded.
+    private let hasOnlyHinglish = Switch(false)
+    private let downloaded = Log(), wordsGiven = Log()
     private let speechFails = Switch(false)
     private let browser = MicApp(name: "Browser", bundleID: "browser", pid: 1)
     private var events: AsyncStream<MicEvent>.Continuation?
     private var ignored: Set<String> = []
 
     private func make(_ capture: FakeCapture? = nil, status: Status = Status()) throws -> RecorderModel {
-        let hasModel = hasModel, speechFails = speechFails
+        let hasModel = hasModel, speechFails = speechFails, hasOnlyHinglish = hasOnlyHinglish, downloaded = downloaded, wordsGiven = wordsGiven
         let recording = try writeRecording(to: root.appendingPathComponent("fixture"), pieces: [(.microphone, at: 0, seconds: 2), (.call, at: 0, seconds: 2)])
         let capture = capture ?? FakeCapture(status: status) { folder in
             for piece in recording.micPieces + recording.callPieces {
@@ -81,8 +91,14 @@ final class RecorderModelTests: AssistantTestCase {
         let (stream, continuation) = AsyncStream.makeStream(of: MicEvent.self)
         events = continuation
         return RecorderModel(assistant: assistant, tools: RecorderTools(
-            capture: capture, watch: { _ in (stream, NSObject()) }, isInstalled: { _ in hasModel.isOn }, download: { _, _ in hasModel.isOn = true },
-            transcribe: { audio, _, progress in
+            capture: capture, watch: { _ in (stream, NSObject()) }, isInstalled: { hasModel.isOn && (!hasOnlyHinglish.isOn || $0 == .hinglish) },
+            download: { model, _ in
+                downloaded.add(model.id)
+                hasModel.isOn = true
+                hasOnlyHinglish.isOn = false
+            },
+            transcribe: { audio, model, words, progress in
+                wordsGiven.add("\(model.id): \(words.joined(separator: ", "))")
                 if speechFails.isOn { throw AssistantError("The model broke.") }
                 progress(SpeechProgress(stage: .transcribing, fraction: 0.5))
                 guard case .tracks(let found) = audio, !found.isEmpty else { return [SpokenSegment(start: 0, end: 4, text: "From a file", track: .call, speaker: "Speaker")] }
@@ -156,6 +172,82 @@ final class RecorderModelTests: AssistantTestCase {
         recorder.speech.startDownload()
         try await eventually { try onlyMeeting().state == .ready }
         XCTAssertTrue(recorder.speech.isModelReady)
+    }
+
+    func testAnOlderModelWorksUntilTheNewOneIsHere() async throws {
+        hasOnlyHinglish.isOn = true
+        let recorder = try make()
+        recorder.speech.refresh()
+        XCTAssertEqual(recorder.speech.chosen, .best)
+        XCTAssertEqual(recorder.speech.usable, .hinglish)
+        XCTAssertFalse(recorder.speech.missing.isEmpty)
+        XCTAssertFalse(recorder.speech.missing.contains(.hinglish), "What's here isn't downloaded again")
+        recorder.start()
+        try await Task.sleep(for: .milliseconds(50))
+        await recorder.stop()
+        try await eventually { try onlyMeeting().state == .ready }
+        XCTAssertEqual(try onlyMeeting().textSetup?.model, "hinglish")
+        XCTAssertFalse(recorder.speech.hasOlderText(try onlyMeeting()), "Not before the new model is here")
+        recorder.speech.startDownload()
+        await eventually { recorder.speech.usable == .best }
+        XCTAssertFalse(downloaded.all.contains("hinglish"))
+        XCTAssertTrue(recorder.speech.missing.isEmpty)
+        XCTAssertTrue(recorder.speech.hasOlderText(try onlyMeeting()), "Now the same sound gives a better text")
+    }
+
+    func testMakingATextAgainKeepsTheOldOneUntilTheNewOneIsComplete() async throws {
+        let recorder = try make()
+        recorder.start()
+        try await Task.sleep(for: .milliseconds(50))
+        await recorder.stop()
+        try await eventually { try onlyMeeting().state == .ready }
+        let id = try onlyMeeting().id
+        XCTAssertFalse(recorder.speech.hasOlderText(try onlyMeeting()))
+        try assistant.renameSpeaker("Caller", to: "Meera", in: id)
+        let before = try assistant.store.segments(of: id)
+
+        speechFails.isOn = true
+        recorder.speech.textAgain(id)
+        try await eventually { try onlyMeeting().textAgain?.problem == "The model broke." }
+        XCTAssertEqual(try assistant.store.segments(of: id), before)
+        XCTAssertEqual(try onlyMeeting().state, .ready)
+
+        speechFails.isOn = false
+        recorder.speech.textAgain(id)
+        try await eventually { try onlyMeeting().textAgain == nil }
+        let after = try assistant.store.segments(of: id)
+        XCTAssertNotEqual(after.map(\.id), before.map(\.id), "It's a new text")
+        XCTAssertEqual(after.map(\.speaker), ["Meera", "You"], "With the names of the old one")
+    }
+
+    func testATextThatWasBeingMadeAgainGoesOnAtTheNextLaunch() async throws {
+        let recorder = try make()
+        recorder.start()
+        try await Task.sleep(for: .milliseconds(50))
+        await recorder.stop()
+        try await eventually { try onlyMeeting().state == .ready }
+        let id = try onlyMeeting().id, before = try assistant.store.segments(of: id)
+        // The app went away right after it was asked for.
+        try assistant.beginTextAgain(of: id)
+        await assistant.open()
+        XCTAssertEqual(try onlyMeeting().state, .ready)
+        XCTAssertEqual(try assistant.store.segments(of: id), before)
+        let next = try make()
+        next.launch()
+        try await eventually { try onlyMeeting().textAgain == nil }
+        XCTAssertNotEqual(try assistant.store.segments(of: id).map(\.id), before.map(\.id))
+    }
+
+    func testTheProjectsWordsReachTheModel() async throws {
+        let folder = root.appendingPathComponent("code", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let project = try assistant.addProject(name: "Orders Portal", folders: [folder])
+        try assistant.setSpeechWords(["GRN", "dispatch"], of: project)
+        let recorder = try make()
+        _ = try await recorder.text(fromVoiceNote: root.appendingPathComponent("note.ogg"), project: project)
+        _ = try await recorder.text(fromVoiceNote: root.appendingPathComponent("note.ogg"))
+        XCTAssertEqual(wordsGiven.all, ["best: GRN, dispatch", "best: "])
+        XCTAssertTrue(try assistant.store.meetings().isEmpty)
     }
 
     func testARecordingCutOffByACrashIsFinishedAtTheNextLaunch() async throws {

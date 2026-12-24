@@ -31,7 +31,11 @@ final class SpeechDownloads {
         let store = store
         Task {
             // Counts every file of every model, so it's done away from the main thread.
-            installed = await Task.detached { Set((SpeechModel.all + [.speakers]).filter { store.isInstalled($0) }.map(\.id)) }.value
+            installed = await Task.detached {
+                let parts = Set((SpeechModel.all + [.speakers]).flatMap(\.parts).filter { store.isInstalled($0) })
+                // One that's made of two is here when both of them are.
+                return Set((SpeechModel.all + [.speakers]).filter { $0.parts.allSatisfy(parts.contains) }.map(\.id)).union(parts.map(\.id))
+            }.value
             changed()
         }
     }
@@ -42,7 +46,13 @@ final class SpeechDownloads {
         progress[model.id] = 0
         tasks[model.id] = Task {
             do {
-                try await store.download(model) { [weak self] now in Task { @MainActor in self?.report(now.fraction, of: model.id) } }
+                let parts = model.parts.filter { !store.isInstalled($0) }, total = Double(parts.reduce(0) { $0 + $1.downloadSize })
+                var done = 0.0
+                for part in parts {
+                    let before = done, size = Double(part.downloadSize)
+                    try await store.download(part) { [weak self] now in Task { @MainActor in self?.report((before + size * now.fraction) / total, of: model.id) } }
+                    done += size
+                }
             } catch {
                 if !Task.isCancelled { problems[model.id] = error.localizedDescription }
             }
@@ -53,12 +63,18 @@ final class SpeechDownloads {
     }
     private func report(_ fraction: Double, of id: String) { if tasks[id] != nil { progress[id] = fraction } }
 
+    /// The bytes that are still to come.
+    func sizeLeft(of model: SpeechModel) -> Int64 {
+        let left = model.parts.filter { !installed.contains($0.id) }
+        return (left.isEmpty ? model.parts : left).reduce(0) { $0 + $1.downloadSize }
+    }
+
     /// Stops a download. What has arrived is kept, so the next try goes on from there.
     func cancel(_ model: SpeechModel) { tasks[model.id]?.cancel() }
 
     func delete(_ model: SpeechModel) {
         Task {
-            do { try await store.delete(model) } catch { problems[model.id] = error.localizedDescription }
+            do { for part in model.parts { try await store.delete(part) } } catch { problems[model.id] = error.localizedDescription }
             look()
         }
     }

@@ -36,7 +36,8 @@ struct RecorderTools: Sendable {
     var watch: @Sendable (_ ignored: Set<String>) -> (events: AsyncStream<MicEvent>, keeper: AnyObject)
     var isInstalled: @Sendable (SpeechModel) -> Bool
     var download: @Sendable (SpeechModel, @escaping @Sendable (ModelDownloadProgress) -> Void) async throws -> Void
-    var transcribe: @Sendable (MeetingAudio, SpeechModel, @escaping @Sendable (SpeechProgress) -> Void) async throws -> [SpokenSegment]
+    /// The words are names and terms that may be said.
+    var transcribe: @Sendable (MeetingAudio, SpeechModel, _ words: [String], @escaping @Sendable (SpeechProgress) -> Void) async throws -> [SpokenSegment]
     var unload: @Sendable () async -> Void
     /// Plays a short sound from outside this app, whose own sounds are never recorded. False when it couldn't.
     var playTestSound: @Sendable () async -> Bool = { await TestSound.play() }
@@ -56,10 +57,11 @@ struct RecorderTools: Sendable {
             },
             isInstalled: { store.isInstalled($0) },
             download: { try await store.download($0, progress: $1) },
-            transcribe: { audio, model, progress in
+            transcribe: { audio, model, words, progress in
+                let options = TranscriptionOptions(words: words)
                 switch audio {
-                case .tracks(let recording): try await transcriber.transcribe(recording, model: model, progress: progress)
-                case .file(let url): try await transcriber.transcribe(file: url, model: model, options: TranscriptionOptions(), progress: progress)
+                case .tracks(let recording): return try await transcriber.transcribe(recording, model: model, options: options, progress: progress)
+                case .file(let url): return try await transcriber.transcribe(file: url, model: model, options: options, progress: progress)
                 }
             },
             unload: { await transcriber.unload() },

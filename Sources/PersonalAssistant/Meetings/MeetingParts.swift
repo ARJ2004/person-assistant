@@ -15,6 +15,7 @@ extension Meeting {
         case .ready:
             if problem != nil { return ("Needs a look", "exclamationmark.triangle", true) }
             return (projectIDs.isEmpty ? "Choose its project" : projectIDs.count > 1 ? "Say which part is for which project" : "Text is ready", "text.alignleft", false)
+        case .correcting: return ("Correcting misheard words", "text.badge.checkmark", false)
         case .finding: return ("Looking for requests", "magnifyingglass", false)
         case .sorted: return (toSort > 0 ? "\(toSort) to sort" : "Done", toSort > 0 ? "waveform" : "checkmark", false)
         case .failed: return ("Not recorded", "exclamationmark.triangle", true)
@@ -35,33 +36,64 @@ struct SpeechModelCard: View {
     private var speech: SpeechWork { model.recorder.speech }
 
     var body: some View {
-        let chosen = speech.chosen
         NoticeRow(text: "Turning speech into text needs a model on this Mac first",
-                  detail: "\(chosen.name), \(speech.downloadSize) to download once, with the small model that tells speakers apart. \(chosen.summary) After that it works without the internet, and no recording ever leaves this Mac.",
+                  detail: "\(speech.chosen.name), \(speech.downloadSize) to download once, with the small model that tells speakers apart. \(speech.chosen.summary) After that it works without the internet, and no recording ever leaves this Mac.",
                   symbol: "arrow.down.circle", needsUser: isNeeded) {
-            switch speech.download {
-            case .running(let fraction):
-                ProgressView(value: fraction).frame(width: 180).accessibilityLabel("Download")
-                Text("\(Int(fraction * 100))%").font(.control).monospacedDigit()
-                Button("Stop download") { speech.stopDownload() }.buttonStyle(.small)
-            case .none: choose(chosen); start("Download")
-            case .failed(let reason):
-                Text(verbatim: reason).font(.control).foregroundStyle(Theme.risk).frame(maxWidth: 460, alignment: .leading)
-                choose(chosen); start("Try again")
+            SpeechDownloadSteps {
+                Picker("Speech model", selection: Binding(get: { speech.chosen.id }, set: { id in
+                    model.update { $0.speechModelID = id }
+                    speech.refresh()
+                })) {
+                    ForEach(SpeechModel.all) { Text($0.name).tag($0.id) }
+                }.labelsHidden().fixedSize()
+            }
+        }
+    }
+}
+
+/// Shown when the chosen model isn't all here and another one does the work until then.
+struct BetterModelCard: View {
+    @Environment(AppModel.self) private var model
+    private var speech: SpeechWork { model.recorder.speech }
+
+    var body: some View {
+        if let usable = speech.usable {
+            NoticeRow(text: isNew ? "The text of calls in English and Hindi can get better" : "\"\(speech.chosen.name)\" isn't all on this Mac yet", detail: detail(usable),
+                      symbol: "arrow.down.circle") {
+                SpeechDownloadSteps { Button("Keep \"\(usable.name)\"") { speech.keepUsable() }.buttonStyle(.quiet) }
             }
         }
     }
 
-    private func start(_ title: String) -> some View {
-        Button(title) { speech.startDownload() }.buttonStyle(.small)
+    /// The default changed since this user last chose.
+    private var isNew: Bool { model.settings.speechModelBefore != nil }
+    private func detail(_ usable: SpeechModel) -> String {
+        let hasPart = speech.missing.count < speech.chosen.parts.count
+        let what = isNew && speech.chosen.parts.count > 1 ? "The app now uses two models together: one for English, and one for Hindi and mixed speech. " + (hasPart ? "You already have one of them. " : "") : ""
+        return what + "\(speech.downloadSize) to download once. Until then, text is made with \"\(usable.name)\". No recording leaves this Mac."
     }
-    private func choose(_ chosen: SpeechModel) -> some View {
-        Picker("Speech model", selection: Binding(get: { chosen.id }, set: { id in
-            model.update { $0.speechModelID = id }
-            speech.refresh()
-        })) {
-            ForEach(SpeechModel.all) { Text($0.name).tag($0.id) }
-        }.labelsHidden().fixedSize()
+}
+
+/// How far the download is, or the button that starts it with a second choice beside it.
+private struct SpeechDownloadSteps<Other: View>: View {
+    @Environment(AppModel.self) private var model
+    @ViewBuilder let other: Other
+
+    var body: some View {
+        let speech = model.recorder.speech
+        switch speech.download {
+        case .running(let fraction):
+            ProgressView(value: fraction).frame(width: 180).accessibilityLabel("Download")
+            Text("\(Int(fraction * 100))%").font(.control).monospacedDigit()
+            Button("Stop download") { speech.stopDownload() }.buttonStyle(.small)
+        case .none:
+            Button("Download \(speech.downloadSize)") { speech.startDownload() }.buttonStyle(.small)
+            other
+        case .failed(let reason):
+            Text(verbatim: reason).font(.control).foregroundStyle(Theme.risk).frame(maxWidth: 460, alignment: .leading)
+            Button("Try again") { speech.startDownload() }.buttonStyle(.small)
+            other
+        }
     }
 }
 
@@ -93,25 +125,47 @@ struct ProjectTags: View {
     }
 }
 
-/// Text with its names, amounts, numbers and dates marked yellow, for as long as they aren't checked.
+/// Text with its names, amounts, numbers and dates marked yellow, for as long as they aren't checked. Words that were corrected
+/// get a dotted line under them.
 struct MarkedText: View {
     let text: String
     let isChecked: Bool
     var font: Font = .reading
+    /// The line as it was heard, when it was corrected.
+    var heard: String?
 
-    var body: some View { Text(styled).font(font).textSelection(.enabled) }
+    var body: some View { Text(MarkedLines.styled(text, isChecked: isChecked, heard: heard)).font(font).textSelection(.enabled) }
+}
 
-    private var styled: AttributedString {
-        guard !isChecked else { return AttributedString(text) }
-        var result = AttributedString(), place = text.startIndex
-        for mark in Highlighter.marks(in: text) where mark.range.lowerBound >= place {
-            result += AttributedString(String(text[place..<mark.range.lowerBound]))
-            var word = AttributedString(String(text[mark.range]))
-            word.backgroundColor = Theme.marker
-            word.foregroundColor = Theme.onMarker
-            result += word
-            place = mark.range.upperBound
+/// Finding names and comparing words takes a moment, and a long meeting redraws many lines, so each line is worked out once.
+@MainActor
+private enum MarkedLines {
+    private final class Entry { let text: AttributedString; init(_ text: AttributedString) { self.text = text } }
+    private static let known: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 3_000
+        return cache
+    }()
+
+    static func styled(_ text: String, isChecked: Bool, heard: String?) -> AttributedString {
+        if isChecked, heard == nil { return AttributedString(text) }
+        let key = "\(isChecked)\u{1}\(heard ?? "")\u{1}\(text)" as NSString
+        if let found = known.object(forKey: key) { return found.text }
+        var result = AttributedString(text)
+        func place(_ range: Range<String.Index>) -> Range<AttributedString.Index>? { Range(NSRange(range, in: text), in: result) }
+        if !isChecked {
+            for mark in Highlighter.marks(in: text) {
+                guard let place = place(mark.range) else { continue }
+                result[place].backgroundColor = Theme.marker
+                result[place].foregroundColor = Theme.onMarker
+            }
         }
-        return result + AttributedString(String(text[place...]))
+        if let heard {
+            for range in WordDiff.changed(in: text, from: heard) {
+                if let place = place(range) { result[place].swiftUI.underlineStyle = Text.LineStyle(pattern: .dot, color: Theme.second) }
+            }
+        }
+        known.setObject(Entry(result), forKey: key)
+        return result
     }
 }

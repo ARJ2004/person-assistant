@@ -8,6 +8,9 @@ struct TranscriptView: View {
     let meeting: Meeting
     let segments: [Segment]
     let play: ((Double) -> Void)?
+    @State private var filter = TranscriptFilter.all
+    /// Lines that show what was heard.
+    @State private var opened: Set<RowID>
     @State private var chosen: Set<RowID> = []
     @State private var lastChosen: RowID?
     @State private var editing: RowID?
@@ -16,15 +19,24 @@ struct TranscriptView: View {
     @State private var speaker: String?
     @State private var newName = ""
 
+    init(meeting: Meeting, segments: [Segment], play: ((Double) -> Void)?, opened: Set<RowID> = []) {
+        self.meeting = meeting
+        self.segments = segments
+        self.play = play
+        _opened = State(initialValue: opened)
+    }
+
     private var isShared: Bool { meeting.projectIDs.count > 1 }
     private var projects: [Project] { meeting.projectIDs.compactMap { model.project($0) } }
     private var shown: [Segment] {
         let words = words.trimmingCharacters(in: .whitespaces)
-        return words.isEmpty ? segments : segments.filter { $0.text.localizedStandardContains(words) || $0.speaker.localizedStandardContains(words) }
+        guard !words.isEmpty || filter != .all else { return segments }
+        return segments.filter { filter.shows($0) && (words.isEmpty || $0.text.localizedStandardContains(words) || $0.speaker.localizedStandardContains(words)) }
     }
 
     var body: some View {
         VStack(spacing: 0) {
+            TranscriptNotes(meeting: meeting, segments: segments, projects: projects, filter: $filter).padding(.horizontal, 36).padding(.top, 10)
             tools.padding(.horizontal, 36).padding(.vertical, 10)
             Rule()
             ScrollView {
@@ -32,13 +44,24 @@ struct TranscriptView: View {
                     ForEach(shown) { segment in
                         TranscriptRow(
                             segment: segment, projects: isShared ? projects : [], isChosen: chosen.contains(segment.id),
-                            isEditing: editing == segment.id, text: $text, play: play,
+                            isEditing: editing == segment.id, isOpen: opened.contains(segment.id), isLocked: meeting.isTextBeingMadeAgain, text: $text, play: play,
                             choose: { choose(segment) }, edit: { text = segment.text; editing = segment.id },
                             save: { save(segment) }, close: { editing = nil },
+                            open: { if opened.remove(segment.id) == nil { opened.insert(segment.id) } },
+                            putBack: {
+                                opened.remove(segment.id)
+                                model.perform { try model.assistant.putBack(segment.id, in: meeting.id) }
+                            },
+                            accept: { words in
+                                var fixed = segment
+                                fixed.text = words
+                                fixed.confirmed = true
+                                model.perform { [fixed] in try model.assistant.correct(fixed) }
+                            },
                             rename: { newName = segment.speaker; speaker = segment.speaker },
                             mark: { mark($0, only: segment.id) }, markOn: { markOn($0, from: segment.id) })
                     }
-                    if shown.isEmpty { Text("No line has these words.").font(.reading).foregroundStyle(Theme.second).padding(.vertical, 14) }
+                    if shown.isEmpty { Text(words.isEmpty ? "No line is left here." : "No line has these words.").font(.reading).foregroundStyle(Theme.second).padding(.vertical, 14) }
                 }.padding(.horizontal, 36).padding(.top, 8).padding(.bottom, 36).frame(maxWidth: 1040, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -55,7 +78,10 @@ struct TranscriptView: View {
 
     private var tools: some View {
         MainAndActions(smallestMain: 200) {
-            if isShared { markWords } else {
+            if meeting.isTextBeingMadeAgain {
+                Text("This text is being made again. You can correct lines in the new one.").font(.control).foregroundStyle(Theme.second)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if isShared { markWords } else {
                 Text("Press a line's pencil to correct it, or a name to say who it is.").font(.control).foregroundStyle(Theme.second)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -97,12 +123,12 @@ struct TranscriptView: View {
     private func mark(_ project: RowID?, _ ids: Set<RowID>) { save(TranscriptMarks.assign(project, to: ids, in: segments)) }
     private func markOn(_ project: RowID?, from id: RowID) { save(TranscriptMarks.assign(project, from: id, in: segments)) }
 
-    /// All lines in one go, so marking half a meeting is one change and not hundreds.
+    /// Only the marks, all in one go, so marking half a meeting is one change and not hundreds.
     private func save(_ lines: [Segment]) {
         chosen = []
         lastChosen = nil
         guard lines != segments else { return }
-        model.perform { try model.assistant.saveTranscript(lines, of: meeting.id) }
+        model.perform { try model.assistant.saveMarks(lines, of: meeting.id) }
     }
     private func save(_ segment: Segment) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -121,9 +147,17 @@ private struct TranscriptRow: View {
     /// The meeting's projects when there are two. Empty when there's nothing to mark.
     let projects: [Project]
     let isChosen: Bool, isEditing: Bool
+    /// Shows what was heard under the line.
+    let isOpen: Bool
+    /// The text is being made again, so nothing can be corrected now.
+    let isLocked: Bool
     @Binding var text: String
     let play: ((Double) -> Void)?
-    let choose: () -> Void, edit: () -> Void, save: () -> Void, close: () -> Void, rename: () -> Void
+    let choose: () -> Void, edit: () -> Void, save: () -> Void, close: () -> Void
+    let open: () -> Void, putBack: () -> Void
+    /// Takes these words as what was said.
+    let accept: (String) -> Void
+    let rename: () -> Void
     let mark: (RowID?) -> Void, markOn: (RowID?) -> Void
 
     var body: some View {
@@ -142,17 +176,74 @@ private struct TranscriptRow: View {
                     if segment.confirmed {
                         Label("Checked", systemImage: "checkmark").font(.small).foregroundStyle(Theme.good).accessibilityLabel("Checked by you")
                     }
+                    if segment.heardText != nil { heardSwitch }
                 }
                 if isEditing { editor } else {
-                    MarkedText(text: segment.text, isChecked: segment.confirmed).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                    MarkedText(text: segment.text, isChecked: segment.confirmed, heard: segment.heardText).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                    if isOpen, let heard = segment.heardText { asHeard(heard) }
+                    if let why = segment.unclear { unclear(why) }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if !isEditing {
-                SymbolButton("Correct this line", symbol: "pencil", action: edit)
+                if !isLocked { SymbolButton("Correct this line", symbol: "pencil", action: edit) }
                 if !projects.isEmpty { menu }
             }
         }
         .padding(.vertical, 9).padding(.horizontal, 8).background(isChosen ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    // MARK: What was heard
+
+    private var heardSwitch: some View {
+        Button(action: open) {
+            HStack(spacing: 3) {
+                Text(segment.fix == .user ? "Changed by you" : "Corrected")
+                Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).accessibilityHidden(true)
+            }.font(.small).foregroundStyle(Theme.second).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(isOpen ? "Hide what was heard" : "Show what was heard").accessibilityHint(isOpen ? "Hides what was heard" : "Shows what was heard")
+    }
+
+    private func asHeard(_ heard: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            version("As heard", heard)
+            if let other { version("The other model heard", other) }
+            if !isLocked { Button("Put back what was heard", action: putBack).buttonStyle(.small).padding(.top, 2) }
+        }
+        .padding(.leading, 10).padding(.vertical, 4).overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 2) }.padding(.top, 4)
+    }
+
+    private func version(_ title: String, _ words: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.small).foregroundStyle(Theme.third)
+            Text(verbatim: words).font(.control).lineSpacing(2).foregroundStyle(Theme.second).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    /// Only when it says something else than the line and what was heard at first.
+    private var other: String? {
+        segment.otherText.flatMap { other in
+            [segment.text, segment.heardText ?? segment.text].contains { WordDiff.changed(in: other, from: $0).isEmpty && WordDiff.changed(in: $0, from: other).isEmpty } ? nil : other
+        }
+    }
+
+    /// Yellow, because only the user can tell what was said.
+    private func unclear(_ why: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WrappingRow(spacing: 8, lineSpacing: 5) {
+                WaitingTag(title: "Check this")
+                if !why.isEmpty { Text(verbatim: why).font(.control).foregroundStyle(Theme.second).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+                if let play {
+                    Button { play(segment.start) } label: { Label("Play from \(Clock.short(segment.start))", systemImage: "play.fill") }.buttonStyle(.quiet)
+                }
+                if !isLocked { Button("It's right") { accept(segment.text) }.buttonStyle(.quiet).help("The line is as it was said") }
+            }
+            if let other, !isOpen {
+                HStack(alignment: .bottom, spacing: 10) {
+                    version("The other model heard", other)
+                    if !isLocked { Button("Use this") { accept(other) }.buttonStyle(.quiet) }
+                }
+            }
+        }.padding(.top, 5)
     }
 
     @ViewBuilder private var time: some View {
@@ -177,6 +268,7 @@ private struct TranscriptRow: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 6) {
             GrowingText(text: $text, label: "The corrected line", minHeight: 44, sendsOnReturn: true, focusesOnAppear: true, onSend: save, onCancel: close)
+            if let other { version("The other model heard", other) }
             HStack(spacing: 6) {
                 Button("Save", action: save).buttonStyle(.small)
                 Button("Close", action: close).buttonStyle(.quiet).keyboardShortcut(.cancelAction)

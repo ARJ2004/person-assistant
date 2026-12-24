@@ -25,6 +25,7 @@ public enum DemoData {
             settings.meetingOffer = .off
             try store.saveSetting("app", settings)
             try store.save(Project(id: ids.portal, name: "Orders Portal", words: "orders, purchase order, delivery, supplier",
+                                   speechWords: ["GRN", "purchase order", "dispatch", "consignment", "Lakeside Packaging", "Meera", "OP number"],
                                    checkCommands: ["npm ci", "npm run test"]))
             try store.save(Project(id: ids.hr, name: "HR App", words: "leave, payslip, attendance, shift", replyLanguage: .hinglish))
             try store.setFolders([code.appendingPathComponent("orders-portal-web").path, code.appendingPathComponent("orders-portal-api").path],
@@ -281,6 +282,10 @@ public enum DemoData {
 
     public struct RareIds: Sendable {
         public var draft = newID(), approved = newID(), permission = newID(), transcript = newID(), problemChat = newID(), liveChat = newID()
+        /// Meetings whose text was corrected, is being corrected, wasn't corrected because of a problem, and is from an older version.
+        public var corrected = newID(), correcting = newID(), uncorrected = newID(), older = newID()
+        /// A corrected line, to show with what was heard.
+        public var correctedLine = newID()
     }
 
     /// States that last only a moment or go wrong, for the pictures alone.
@@ -329,6 +334,7 @@ public enum DemoData {
                                        speaker: index % 3 == 0 ? "You" : "Caller \(index % 3)", text: words, projectID: index < 9 ? ids.portal : nil,
                                        confirmed: index == 4))
             }
+            try addCorrections(to: assistant, ids, rare, startedAt: ago(1800))
             try store.save(ChatThread(id: rare.liveChat, projectID: ids.portal, title: "Does the calendar use the same date?", createdAt: ago(3), updatedAt: ago(1)))
             try store.insert(ChatMessage(id: newID(), chatID: rare.liveChat, author: .user, text: "Does the calendar use the same date?", createdAt: ago(1)))
             let run = Run(id: newID(), chatID: rare.liveChat, projectID: ids.portal, engine: .claudeCode, stage: .chat, attempt: 1, state: .running, priority: 5,
@@ -342,6 +348,47 @@ public enum DemoData {
     }
 
     /// A real repository with one commit on a branch, so the demo's change has something to show.
+    /// What was heard, what it was put right to, and what the other speech model heard.
+    private static let heardLines: [(speaker: String, heard: String, text: String?, other: String?, unclear: String?)] = [
+        ("Client, warehouse", "Good morning. Kal ke truck ka jee are en abhi tak open hai, can you check?", "Good morning. Kal ke truck ka GRN abhi tak open hai, can you check?",
+         "Good morning. Kal ke truck ka GRN abhi tak open hai. Can you check?", nil),
+        ("You", "Haan, I'll look at it after this call.", nil, nil, nil),
+        ("Client, warehouse", "The con sign meant from Lake side packaging came without a purchase odour, so nobody can close it.",
+         "The consignment from Lakeside Packaging came without a purchase order, so nobody can close it.", nil, nil),
+        ("Mira", "Us case mein this patch date bhi galat dikhti hai.", nil, "Us case mein dispatch date bhi galat dikhti hai.", "Could be \"dispatch\""),
+        ("Client, warehouse", "Order ka total 2 lakh 40 hazaar tha, but the screen says something else.", nil, nil, nil),
+        ("Mira", "Woh sab line wala part pe nahin, phir wahi se aata hai.", nil, "So a line-wise part payment, then why does it say that?", "The first words make no sense here"),
+        ("You", "Theek hai. We'll show the supplier's name on the print and check the total.", nil, nil, nil)
+    ]
+
+    private static func addCorrections(to assistant: Assistant, _ ids: Ids, _ rare: RareIds, startedAt: Date) throws {
+        let store = assistant.store
+        for (id, title, state) in [(rare.corrected, "Call with the warehouse", Meeting.State.sorted), (rare.correcting, "Stock review", .correcting),
+                                   (rare.uncorrected, "Planning call", .sorted), (rare.older, "Kick-off with the client", .sorted)] {
+            var meeting = Meeting(id: id, title: title, appName: "Google Meet", state: state, projectIDs: [ids.portal], audioFolder: "meetings/\(id)", duration: 1320,
+                                  startedAt: startedAt, endedAt: startedAt.addingTimeInterval(1320))
+            if id != rare.older {
+                meeting.textSetup = TextSetup(model: "best")
+                meeting.correction = CorrectionNote(engine: .claudeCode, parts: [.init(project: ids.portal, next: nil, problem: id == rare.uncorrected
+                    ? "The AI service was too busy. Nothing is lost. Try again in a few minutes." : nil)])
+            }
+            try store.save(meeting)
+            for (index, line) in heardLines.enumerated() {
+                let isCorrected = id == rare.corrected, start = Double(index) * 26 + 12
+                try store.save(Segment(
+                    id: isCorrected && index == 0 ? rare.correctedLine : newID(), meetingID: id, start: start, end: start + 9, speaker: line.speaker,
+                    text: isCorrected ? line.text ?? line.heard : line.heard, projectID: nil, confirmed: false, otherText: id == rare.older ? nil : line.other,
+                    heardText: isCorrected && line.text != nil ? line.heard : nil, fix: isCorrected && line.text != nil ? .assistant : nil,
+                    unclear: isCorrected ? line.unclear : nil))
+            }
+        }
+        let run = Run(id: newID(), meetingID: rare.correcting, projectID: ids.portal, engine: .claudeCode, stage: .correct, attempt: 1, state: .running, priority: 1,
+                      spec: RunSpec(access: .readProject, conversation: .oneOff, workingFolder: "/", prompt: "", rules: "", schema: nil, maxTurns: 1, timeout: 1),
+                      queuedAt: Date())
+        try store.insert(run)
+        assistant.live.begin(run.id)
+    }
+
     private static func sampleChange(in code: URL) throws -> (folder: String, base: String) {
         let folder = code.appendingPathComponent("orders-portal-api-change", isDirectory: true)
         try FileManager.default.copyItem(at: code.appendingPathComponent("orders-portal-api"), to: folder)
@@ -420,6 +467,7 @@ public enum DemoData {
             }
             """,
             "orders-portal-api/docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: orders_portal\n    ports:\n      - \"5432:5432\"\n",
+            "orders-portal-api/GLOSSARY.md": "# Glossary\n\n- **GRN**: the note the warehouse writes when goods arrive\n- **Part delivery**: a truck that brings only some of an order\n- **Credit note**: money the supplier gives back\n- **SKU**: the code of one product\n",
             "hr-app/README.md": "# HR App\n",
             "hr-app/composer.json": "{\n  \"require\": {\n    \"php\": \"^8.2\",\n    \"ext-pdo_mysql\": \"*\"\n  }\n}\n",
             "hr-app/.env.example": "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=hr_app\nDB_USERNAME=\nDB_PASSWORD=\n"

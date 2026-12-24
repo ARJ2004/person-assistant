@@ -21,6 +21,8 @@ enum TranscriptMarks {
         guard let a = segments.firstIndex(where: { $0.id == first }), let b = segments.firstIndex(where: { $0.id == second }) else { return [second] }
         return Set(segments[min(a, b)...max(a, b)].map(\.id))
     }
+    /// Lines that hold work of the user's: corrected or checked by hand.
+    static func byUser(_ segments: [Segment]) -> Int { segments.filter { $0.confirmed || $0.fix == .user }.count }
     static func unmarked(_ segments: [Segment], projects: [RowID]) -> Int {
         segments.filter { segment in !(segment.projectID.map(projects.contains) ?? false) }.count
     }
