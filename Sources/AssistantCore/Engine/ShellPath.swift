@@ -11,20 +11,23 @@ enum ShellPath {
     /// Where a program is, when it isn't in one of the usual places.
     static func find(_ name: String) async -> URL? {
         if let found = known.program(name, newerThan: keepsFor) { return found }
-        guard let output = await ask("command -v \(name)") else { return nil }
-        let path = output.split(whereSeparator: \.isNewline).map(String.init).last {
-            $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0)
+        // The user's own shell first. zsh too, because it's what most install guides for the Mac set up.
+        for shell in shell == "/bin/zsh" ? [shell] : [shell, "/bin/zsh"] {
+            let path = await ask("command -v \(name)", shell)?.split(whereSeparator: \.isNewline).map(String.init).last {
+                $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0)
+            }
+            guard let path else { continue }
+            known.save(URL(fileURLWithPath: path), as: name)
+            return URL(fileURLWithPath: path)
         }
-        guard let path else { return nil }
-        known.save(URL(fileURLWithPath: path), as: name)
-        return URL(fileURLWithPath: path)
+        return nil
     }
 
     /// The folders the user's terminal looks for programs in. Nil when the shell doesn't say.
     static func folders() async -> String? {
         if let path = known.folders(newerThan: keepsFor) { return path }
         let mark = "person-assistant-path:"
-        guard let output = await ask("echo \"\(mark)$PATH\""), let start = output.range(of: mark, options: .backwards)?.upperBound else { return nil }
+        guard let output = await ask("echo \"\(mark)$PATH\"", shell), let start = output.range(of: mark, options: .backwards)?.upperBound else { return nil }
         let path = String(output[start...].prefix { !$0.isNewline })
         guard path.contains("/") else { return nil }
         known.save(folders: path)
@@ -52,7 +55,7 @@ enum ShellPath {
         return path.map { URL(fileURLWithPath: $0) } ?? program
     }
 
-    private static func ask(_ question: String) async -> String? {
+    private static func ask(_ question: String, _ shell: String) async -> String? {
         (try? await Command.run(shell, ["-lic", question], timeout: 8))?.output
     }
 

@@ -173,10 +173,10 @@ final class HistoryTests: AppTestCase {
         try age(done)
         try age(open)
         let runs = app.assistant.paths.runs, stray = runs.appendingPathComponent("stray"), new = runs.appendingPathComponent("new")
-        let request = app.assistant.paths.requests.appendingPathComponent("stray"), backup = app.assistant.paths.backups.appendingPathComponent("b.sqlite")
-        for folder in [stray, new, request] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let request = app.assistant.paths.requests.appendingPathComponent("stray"), copy = app.assistant.paths.worktrees.appendingPathComponent("stray"), backup = app.assistant.paths.backups.appendingPathComponent("b.sqlite")
+        for folder in [stray, new, request, copy] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         try Data().write(to: backup)
-        for item in [stray, request, backup] { try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: item.path) }
+        for item in [stray, request, copy, backup] { try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: item.path) }
 
         app.assistant.history.cleanUp(olderThan: 30)
         XCTAssertEqual(try folders(done), 0)
@@ -185,6 +185,7 @@ final class HistoryTests: AppTestCase {
         XCTAssertFalse(exists(stray))
         XCTAssertTrue(exists(new))
         XCTAssertFalse(exists(request))
+        XCTAssertFalse(exists(copy), "A working copy from a crash, which no change knows about")
         XCTAssertFalse(exists(backup))
         XCTAssertNotNil(try app.report(of: done), "The result stays")
         try age(fresh)
