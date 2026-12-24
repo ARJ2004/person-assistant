@@ -36,10 +36,11 @@ enum RecordingTrial: Equatable {
             }
         }
         defer { following.cancel() }
+        let early = EarlyStop()
         do {
             try await withTaskCancellationHandler {
                 try await tools.capture.start(folder: place, captureCallAudio: true)
-            } onCancel: { Task { await tools.capture.stop() } }
+            } onCancel: { early.begin(tools.capture) }
             // The question about the call's sound can still be open. Ten seconds count from its answer.
             for _ in 0..<750 where last.status.call.state == .starting || last.status.phase == .starting {
                 try await Task.sleep(for: .milliseconds(100))
@@ -52,9 +53,22 @@ enum RecordingTrial: Equatable {
             let check = await Task.detached { RecordingCheck(of: result, status: status) }.value
             return .checked(check, hadSound: played)
         } catch {
+            // Waited for, or it could come late and stop the real recording that follows.
+            await early.finish()
             _ = await tools.capture.stop()
             return Task.isCancelled || error is CancellationError ? nil : .failed(error.localizedDescription)
         }
+    }
+
+    /// Ends a start that is held up by a permission question.
+    private final class EarlyStop: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: Task<Void, Never>?
+
+        func begin(_ capture: any MeetingCapture) {
+            lock.withLock { task = Task { _ = await capture.stop() } }
+        }
+        func finish() async { await lock.withLock { task }?.value }
     }
 
     @MainActor private final class LastStatus { var status = RecorderStatus(phase: .starting) }
