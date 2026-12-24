@@ -34,7 +34,6 @@ jobs:
           echo "SAMPLES END"
   score:
     name: ${{ matrix.model }} ${{ matrix.half }} ${{ strategy.job-index }}
-    needs: samples
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -58,7 +57,7 @@ jobs:
           path: .speech-samples/${{ matrix.half }}
           key: speech-samples-${{ matrix.half }}-${{ hashFiles('Scripts/speech-samples.py') }}
           enableCrossOsArchive: true
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
       - name: Build
         run: |
           set -o pipefail
@@ -72,7 +71,7 @@ jobs:
         run: |
           set -o pipefail
           sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
-RUN_SPEECH_TESTS=1 swift test --skip-build --filter "RealSpeechTests/(testLooks|testTellsTwo)" 2>&1 | grep -E "SPEECH|error:|Test Case"
+          RUN_SPEECH_TESTS=1 swift test --skip-build --filter "RealSpeechTests/(testLooks|testTellsTwo)" 2>&1 | grep -E "SPEECH|error:|Test Case"
       - name: What it heard
         if: always()
         run: |
