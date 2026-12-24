@@ -51,16 +51,20 @@ final class SpeechScoreTests: FolderTestCase {
                     + turbo.sources.dropFirst()
             )
         }
+        func apex(_ folder: String?, _ files: [String]? = nil) -> ModelSource {
+            ModelSource(
+                repository: "kumargaurav9013/whisper-hindi2hinglish-apex-coreml",
+                revision: "668ef2d23517d6f3da41622aff6b46089e466104", folder: folder, keepsPath: true, files: files
+            )
+        }
         let others = [
             argmax("openai_whisper-large-v3-v20240930", size: 1_620_000_000),
             argmax("openai_whisper-large-v3_947MB", size: 948_000_000),
             argmax("openai_whisper-large-v3", size: 3_090_000_000),
             SpeechModel(
                 id: "apex", name: "apex", summary: "", downloadSize: 838_000_000, credit: "", language: .fixed("en"),
-                sources: [ModelSource(
-                    repository: "kumargaurav9013/whisper-hindi2hinglish-apex-coreml",
-                    revision: "668ef2d23517d6f3da41622aff6b46089e466104", folder: nil
-                )]
+                sources: ["AudioEncoder", "TextDecoder", "MelSpectrogram"].map { apex($0 + ".mlmodelc") }
+                    + [apex(nil, ["config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json"])]
             )
         ]
         return Dictionary(uniqueKeysWithValues: (SpeechModel.all + others).map { ($0.id, $0) })
