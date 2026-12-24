@@ -2,7 +2,7 @@ name: Ready-to-open app
 
 on:
   push:
-    branches: [main, work/r-docs]  # TEMPORARY
+    branches: [main]
   workflow_dispatch:
   # The release workflow uses this one, so a release is built and checked the same way.
   workflow_call:

@@ -14,7 +14,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 ## What it does
 
 - **Turns a message into a report.** Paste text, a screenshot, an `.xlsx` or CSV file, or a voice note. The app sorts it, finds the code it's about, asks at most three questions, shows you a brief to correct, then investigates. The report says how it works today, what would change, the options with their risks, how to test and undo it, and gives a reply to the client in English and Hinglish.
-- **Shows its evidence.** Each statement about the code names a file and line. A statement is marked confirmed only when its quote is really in that file and a second run, which never saw the first one's reasoning, agrees with a matching quote of its own.
+- **Shows its evidence.** What it found in the code comes with a file, a line and a quote. Everything else is marked as a guess or as not found. A statement is confirmed only when its quote is really in that file and a second run, which never saw the first one's reasoning, agrees with a matching quote of its own.
 - **Keeps one list of what waits on you**, across projects: questions, briefs, reports, permissions, changes, requests heard in meetings, and anything stuck.
 - **Chats about a project**, reading its files as it answers.
 - **Records calls** with no bot in the meeting, turns them into text on your Mac, and lists the requests it heard, each with its quote.
@@ -53,7 +53,7 @@ The script builds the app, puts it in Applications and opens it. The first build
 
 Use ⌘1 to ⌘5 for the main screens. Press Esc in the paste window to close it and keep a draft.
 
-For meetings, open Meetings first and download the speech model there. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
+For [meetings](docs/pictures/meeting-light.jpg), open Meetings first and download the speech model there. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
 
 ## What macOS asks for, and why
 
