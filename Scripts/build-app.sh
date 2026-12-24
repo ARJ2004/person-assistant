@@ -18,13 +18,19 @@ cp Resources/Info.plist "$app/Contents/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
 # The licences of the packages inside the program ask to travel with it.
 mkdir "$app/Contents/Resources/Licences"
-for file in LICENSE NOTICES; do
-  cp ".build/checkouts/WhisperKit/$file" "$app/Contents/Resources/Licences/WhisperKit $file.txt"
+for package in .build/checkouts/*/; do
+  name=$(basename "$package")
+  # Only Argmax's own command line tool uses this one.
+  [ "$name" != swift-argument-parser ] || continue
+  for file in "$package"LICENSE* "$package"NOTICE*; do
+    [ ! -f "$file" ] || cp "$file" "$app/Contents/Resources/Licences/$name $(basename "$file" .txt).txt"
+  done
 done
-# No package here has files of its own. Swift looks for those beside Contents, where macOS doesn't accept a signed
-# app, and stops the app when they aren't there. So this has to be solved before such a package can be used.
-bundles=$(find "$products" -maxdepth 1 -name "*.bundle")
-[ -z "$bundles" ] || { echo "error: a package brings files that the app wouldn't find: $bundles" >&2; exit 1; }
+# Swift looks for a package's own files beside Contents, where macOS doesn't accept a signed app, and stops the app when they
+# aren't there. The packages that read databases bring nothing but a privacy manifest, which no program ever opens. With any
+# other file this has to be solved before the package can be used.
+others=$(find "$products"/*.bundle -type f ! -name PrivacyInfo.xcprivacy ! -name Info.plist 2>/dev/null || true)
+[ -z "$others" ] || { echo "error: a package brings files that the app wouldn't find: $others" >&2; exit 1; }
 codesign --force --options runtime --entitlements Resources/PersonalAssistant.entitlements \
   --sign "${CODESIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"

@@ -37,7 +37,7 @@ jobs:
         run: |
           # Without this, the exit code is tail's and a failed test looks green.
           set -o pipefail
-          swift test --skip-build --parallel --xunit-output results.xml 2>&1 | tail -150
+          swift test --skip-build --parallel --skip DatabaseKitTests --xunit-output results.xml 2>&1 | tail -150
       - name: How long the tests took
         if: always()
         run: |
@@ -47,6 +47,15 @@ jobs:
           print(f"{len(cases)} tests. The slowest:")
           for seconds, group, name in sorted(cases, reverse=True)[:20]: print(f"{seconds:6.1f}  {group} {name}")
           PYTHON
+      # One after the other, because they share the servers.
+      - name: Start real database servers
+        if: ${{ !cancelled() }}
+        run: Scripts/test-databases.sh "$RUNNER_TEMP/servers" "$GITHUB_ENV"
+      - name: Test on real databases
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter DatabaseKitTests 2>&1 | grep -v "passed (\|started\.$" | tail -150
   claude-flags:
     name: Flags of the real Claude Code
     runs-on: macos-15

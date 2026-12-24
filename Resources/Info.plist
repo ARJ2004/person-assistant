@@ -10,11 +10,13 @@
 	<key>CFBundleName</key><string>Personal Assistant</string>
 	<key>CFBundleDisplayName</key><string>Personal Assistant</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.1.1</string>
-	<key>CFBundleVersion</key><string>2</string>
+	<key>CFBundleShortVersionString</key><string>0.2.0</string>
+	<key>CFBundleVersion</key><string>3</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key><string>14.4</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Personal Assistant reads a project's database that's on your own network, when you connect one.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Personal Assistant records your side of a meeting when you choose to. The recording stays on this Mac.</string>
 	<key>NSAudioCaptureUsageDescription</key>
