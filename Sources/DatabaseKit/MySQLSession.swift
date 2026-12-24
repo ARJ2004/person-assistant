@@ -102,7 +102,7 @@ final class MySQLSession: DatabaseSession {
 
     /// Everything in `work` is one read-only transaction. When the task is cancelled, or the time is up, the statement is
     /// stopped on the server too.
-    private func reading<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    private func reading<T: Sendable>(seconds: Double, _ work: @escaping @Sendable (_ number: Int64) async throws -> T) async throws -> T {
         do {
             guard let number = try await rows("SELECT CONNECTION_ID()").first?.first.flatMap({ $0 }).flatMap({ Int64($0) }) else {
                 throw DatabaseProblem(.connection, "The server gave an answer the app doesn't know.")
@@ -113,7 +113,7 @@ final class MySQLSession: DatabaseSession {
                 await self.stop(number)
             }
             defer { timer.cancel() }
-            let result = try await withTaskCancellationHandler { try await work() } onCancel: {
+            let result = try await withTaskCancellationHandler { try await work(number) } onCancel: {
                 Task.detached { await self.stop(number) }
             }
             if isOpen { try await rows("ROLLBACK") }
@@ -137,12 +137,15 @@ final class MySQLSession: DatabaseSession {
         let connection = connection
         // Holds for a query without a LIMIT of its own.
         do { try await rows("SET SESSION sql_select_limit = \(limits.rows + 1)") } catch { throw Self.problem(error, target) }
-        return try await reading(seconds: limits.seconds) {
+        return try await reading(seconds: limits.seconds) { number in
             let query = TextQuery(sql, rows: limits.rows, characters: limits.cellCharacters + 1) {
-                // Far more rows than are shown. The rest isn't fetched, and the next look-up gets a new connection.
-                connection.close().whenComplete { _ in }
+                // Far more rows than are shown. The server is asked to stop, because closing the connection while it still
+                // sends has made a MariaDB crash.
+                Task.detached { await self.stop(number) }
             }
             do { try await connection.send(query, logger: Self.quiet).get() } catch { if !query.found.isTooMuch { throw error } }
+            // The wish to stop may arrive late and hit whatever is asked next, so nothing more is asked here.
+            if query.found.isTooMuch { try? await connection.close().get() }
             let found = query.found
             return ReadResult(columns: found.columns.map { ReadResult.Column(name: $0.name, origin: $0.orgName.isEmpty ? nil : $0.orgName) },
                               rows: found.rows, isCut: found.isCut)
@@ -152,7 +155,7 @@ final class MySQLSession: DatabaseSession {
     // MARK: What the database is like
 
     func check() async throws -> DatabaseCheck {
-        try await reading(seconds: 20) {
+        try await reading(seconds: 20) { _ in
             let version = try await self.rows("SELECT VERSION()").first?.first.flatMap { $0 } ?? ""
             let grants = try? await self.rows("SHOW GRANTS").compactMap { $0.first.flatMap { $0 } }
             return DatabaseCheck(version: version, canWrite: grants.flatMap(Self.canWrite))
@@ -176,7 +179,7 @@ final class MySQLSession: DatabaseSession {
     func outline() async throws -> DatabaseOutline {
         // The limit of an earlier look-up.
         do { try await rows("SET SESSION sql_select_limit = DEFAULT") } catch { throw Self.problem(error, target) }
-        return try await reading(seconds: 30) {
+        return try await reading(seconds: 30) { _ in
             let version = try await self.rows("SELECT VERSION()").first?.first.flatMap { $0 } ?? ""
             var tables: [DatabaseOutline.Table] = [], places: [String: Int] = [:]
             for row in try await self.rows("SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME") {
@@ -242,7 +245,7 @@ final class TextQuery: MySQLCommand, @unchecked Sendable {
         var columns: [MySQLProtocol.ColumnDefinition41] = []
         var rows: [[String?]] = []
         var isCut = false
-        /// So many rows that the connection was given up.
+        /// So many rows that the server was asked to stop.
         var isTooMuch = false
     }
 

@@ -55,13 +55,13 @@ The script builds the app, puts it in Applications and opens it. The first build
 
 Use ⌘1 to ⌘5 for the main screens. Press Esc in the paste window to close it and keep a draft.
 
+For [meetings](docs/pictures/meeting-light.jpg), download the speech model on the Meetings screen first. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
+
 ### Connecting a database
 
 The app sees in the project's files which database it uses, and asks for the connection string once. You can also add it in the project's settings. These work: `postgresql://user:password@host:5432/name`, `mysql://...`, `jdbc:postgresql://...`, `jdbc:mysql://...`, `host=... dbname=...`, or the path of an SQLite file. If the database is behind a server you reach with SSH, give that host's name too.
 
 It only reads: one query at a time, in a read-only transaction, with at most 50 rows and 15 seconds. Use a database user that may only read all the same. The app has a script for one. The string is kept in your Keychain, and the AI never sees it.
-
-For [meetings](docs/pictures/meeting-light.jpg), download the speech model on the Meetings screen first. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
 
 ## What macOS asks for, and why
 
