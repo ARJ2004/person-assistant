@@ -106,9 +106,13 @@ struct SpeechDownloadSteps<Other: View>: View {
             Button(speech.isPartlyHere ? "Go on with the download" : "Download \(speech.downloadSize)") { speech.startDownload() }.buttonStyle(.small)
             other
         case .failed(let reason):
-            Text(verbatim: reason).font(.control).foregroundStyle(Theme.risk).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 640, alignment: .leading)
-            Button("Try again") { speech.startDownload() }.buttonStyle(.small)
-            other
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: reason).font(.control).foregroundStyle(Theme.risk).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Try again") { speech.startDownload() }.buttonStyle(.small)
+                    other
+                }
+            }
         }
     }
 }
