@@ -150,7 +150,8 @@ final class RealSpeechTests: FolderTestCase {
         let segments = try await Transcriber(store: store).transcribe(result(microphone: microphone, call: call), model: .tiny)
         report("Speakers without headphones, tiny", segments, since: start)
         let you = segments.filter { $0.track == .microphone }
-        assertHears(["send", "version", "tomorrow"], in: you)
+        // The smallest model hears "tomorrow evening" as "to more or evening", which says nothing about echoes.
+        assertHears(["send", "version", "evening"], in: you)
         let words = you.map(\.text).joined(separator: " ").lowercased()
         for word in ["report", "customer", "audit", "monday"] { XCTAssertFalse(words.contains(word), "The caller is written twice: \(words)") }
         assertHears(["report", "customer", "monday"], in: segments.filter { $0.track == .call })
