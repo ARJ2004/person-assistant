@@ -29,15 +29,19 @@ struct Rehearsal {
             if !has("window") { main?.close() }
             print("scale \(NSScreen.main?.backingScaleFactor ?? 0), main window \(main?.isVisible ?? false)")
             let places: [(CGFloat, CGFloat)] = [(0.9, 1), (0.5, 0.5), (0, 0.02), (0.703, 0.301), (1, 0)]
+            let limit = CommandLine.arguments.firstIndex(of: "--limit").map { CommandLine.arguments[$0 + 1] }
+            if limit == "narrow" { main?.maxSize = NSSize(width: 735, height: 900); main?.setFrame(NSRect(x: 0, y: 0, width: 735, height: 800), display: true) }
+            if limit == "full" { main?.toggleFullScreen(nil); try? await Task.sleep(for: .seconds(2)) }
             await model.recorder.rehearse(for: length) { step in
                 if has("window"), let main {
                     if step % 23 == 0 { model.screen = [.home, .meetings, .chat(nil), .history, model.meetings.first.map { .meeting($0.id) } ?? .settings][step / 23 % 5] }
-                    if step % 31 == 0 {
+                    if limit == nil, step % 31 == 0 {
                         let size = [NSSize(width: 1280, height: 860), NSSize(width: 900, height: 600), NSSize(width: 1033.5, height: 641.5)][step / 31 % 3]
                         main.setFrame(NSRect(origin: main.frame.origin, size: size), display: true)
                     }
                 }
                 let panel = NSApp.windows.first { $0.title == "Recording" }
+                if limit == "low" { panel?.maxSize = NSSize(width: 348, height: 300) }
                 if !has("panel") { panel?.orderOut(nil) } else if step % 37 == 36, let panel, let area = NSScreen.main?.visibleFrame {
                     let place = places[step / 37 % places.count]
                     panel.setFrameTopLeftPoint(NSPoint(x: area.minX + place.0 * (area.width - panel.frame.width), y: area.minY + place.1 * area.height))

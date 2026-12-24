@@ -6,33 +6,55 @@ permissions:
   contents: read
 jobs:
   rehearse:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-      - run: |
-          sw_vers; ls /Applications | grep Xcode; swift --version
-          system_profiler SPDisplaysDataType | head -30
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: crash-${{ github.event.repository.name }}-${{ github.sha }}
+          restore-keys: crash-${{ github.event.repository.name }}-
       - name: Build
         run: |
           set -o pipefail
-          Scripts/build-app.sh debug 2>&1 | Scripts/ci-filter.sh
+          swift build --product PersonAssistant 2>&1 | Scripts/ci-filter.sh
+          clang -fobjc-arc -framework AppKit -o "$RUNNER_TEMP/retina" Scripts/tmp/retina.m
+      - name: Who resizes
+        run: |
+          app=.build/debug/PersonAssistant
+          cat > "$RUNNER_TEMP/look.lldb" <<'L'
+          settings set target.process.stop-on-exec false
+          breakpoint set -r "NSHostingView.*updateAnimatedWindowSize"
+          breakpoint command add 1
+          expr -l objc -O -- (id)[(id)$x20 window]
+          expr -l objc -O -- (id)NSStringFromRect((CGRect)[(id)[(id)$x20 window] frame])
+          continue
+          DONE
+          run
+          L
+          perl -e 'alarm 75; exec @ARGV' xcrun lldb -b -s "$RUNNER_TEMP/look.lldb" -- $app --demo "$RUNNER_TEMP/demo-l" --rehearse 30 --part all --old-panel > look.txt 2>&1 || true
+          grep -vE "^\(lldb\)|expr|continue|^$" look.txt | grep -E "NSPanel|AppKitWindow|MenuBarExtra|\{\{|Breakpoint 1|error" | sort | uniq -c | sort -rn | head -30
+          tail -5 look.txt
+          xcrun lldb -b -o "target create $app" -o "run --demo $RUNNER_TEMP/demo-d --rehearse 1 --part menu" -o quit > /dev/null 2>&1 || true
       - name: Rehearse
         run: |
-          app="dist/Person Assistant.app/Contents/MacOS/PersonAssistant"
-          try() { name=$1; shift; "$app" --demo "$RUNNER_TEMP/demo-$name" --rehearse 40 "$@" > "$name.txt" 2>&1 && echo "PASS $name" || echo "CRASH $name $?"; tail -4 "$name.txt"; }
-          try window --part window
-          try window-half --part window --fraction 0.5
-          try old-half --part panel --old-panel --fraction 0.5 &
-          try old-third --part panel --old-panel --fraction 0.3 &
-          try new-half --part panel --fraction 0.5 &
-          try menu-half --part menu --fraction 0.5 &
-          wait
-          sleep 15
+          app=.build/debug/PersonAssistant
+          try() { name=$1; shift; "$app" --demo "$RUNNER_TEMP/demo-$name" --rehearse 35 "$@" > "$name.txt" 2>&1 && echo "PASS $name" || echo "CRASH $name $?"; grep scale "$name.txt"; tail -2 "$name.txt"; }
+          try narrow --part window --limit narrow
+          try full --part all --limit full --old-panel
+          try low --part panel --limit low --old-panel
+          "$RUNNER_TEMP/retina" > retina.txt 2>&1 & sleep 6; cat retina.txt
+          try r-window --part window
+          try r-all --part all --old-panel
+          try r-old --part panel --old-panel &
+          try r-old-third --part panel --old-panel --fraction 0.3 &
+          try r-new --part panel --fraction 0.3 &
+          try r-menu --part menu --fraction 0.3 &
+          sleep 50
+      - name: Reports
+        run: |
+          sleep 10
           for f in ~/Library/Logs/DiagnosticReports/PersonAssistant*; do
             [ -f "$f" ] || continue
             echo "== $f"
@@ -42,6 +64,6 @@ jobs:
           print(d.get("exception"), d.get("asi")); th=d["threads"][d["faultingThread"]]
           im=d["usedImages"]
           fr=th["frames"]; print(len(fr),"frames of",th.get("originalLength"))
-          for f in fr[:90]: print(im[f["imageIndex"]].get("name"), f.get("symbol"), f.get("sourceFile",""), f.get("sourceLine",""))
+          for f in fr[:60]: print(im[f["imageIndex"]].get("name"), f.get("symbol"), f.get("sourceFile",""), f.get("sourceLine",""))
           PY
           done
