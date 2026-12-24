@@ -19,7 +19,7 @@ private final class ToneEngine: SpeechEngine, @unchecked Sendable {
 
     func language(of samples: [Float], among languages: [String]) async throws -> LanguageGuess {
         let pitch = pitch(samples)
-        return LanguageGuess(code: pitch < 500 ? "en" : "hi", probability: pitch == 400 ? 0.6 : 0.99)
+        return LanguageGuess(code: pitch < 500 ? "en" : "hi", probability: pitch == 400 ? 0.6 : 0.999)
     }
 
     func transcribe(_ samples: [Float], languages: [String], words: [String]) async throws -> [RawSegment] {
@@ -46,7 +46,7 @@ final class TwoModelTests: FolderTestCase {
         hinglish = ToneEngine("hinglish", calls: calls) { "hinglish \(Int($0))" }
     }
 
-    private func transcriber(_ installed: [SpeechModel] = [.multilingual, .hinglish]) throws -> Transcriber {
+    private func transcriber(_ installed: [SpeechModel] = [.multilingual, .apex]) throws -> Transcriber {
         for model in installed {
             let place = folder.appendingPathComponent("models/\(model.id)")
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
@@ -58,14 +58,14 @@ final class TwoModelTests: FolderTestCase {
             store: SpeechModelStore(folder: folder.appendingPathComponent("models")),
             makeEngine: { model, _ in
                 calls.add("\(model.id) loaded")
-                return model == .hinglish ? hinglish : general
+                return model == .multilingual ? general : hinglish
             },
             makeSeparator: { _ in throw CaptureError("not here") }
         )
     }
 
     /// The user says one thing, and then the caller says each of the others.
-    private func recording(own: Double, call: [Double]) throws -> RecordingResult {
+    private func recording(own: Double, call: [Double], pause: Double = 4) throws -> RecordingResult {
         func write(_ audio: [Float], _ track: RecordingTrack) throws -> [RecordingPiece] {
             let writer = PieceWriter(folder: folder, track: track, pieceLength: 5)
             for offset in stride(from: 0, to: audio.count, by: 1_600) {
@@ -76,7 +76,7 @@ final class TwoModelTests: FolderTestCase {
             return writer.pieces
         }
         let quiet = Tone.silence(seconds: 4)
-        let caller = quiet + quiet + call.flatMap { Tone.samples(seconds: 3, frequency: $0) + quiet }
+        let caller = quiet + quiet + call.flatMap { Tone.samples(seconds: 3, frequency: $0) + Tone.silence(seconds: pause) }
         return RecordingResult(
             micPieces: try write(quiet + Tone.samples(seconds: 2, frequency: own) + quiet, .microphone),
             callPieces: try write(caller, .call), duration: Double(caller.count) / 16_000
@@ -93,7 +93,7 @@ final class TwoModelTests: FolderTestCase {
         // The first is out of memory before the second comes in, and the second doesn't hear what is clearly English.
         XCTAssertEqual(calls.values, [
             "multilingual loaded", "general 300 en ", "general 800 hi ", "general 200 en ", "general 900 hi ", "general unloaded",
-            "hinglish loaded", "hinglish 800 en,hi ", "hinglish 900 en,hi "
+            "hinglish-apex loaded", "hinglish 800 en,hi ", "hinglish 900 en,hi "
         ])
         let fractions = progress.values.map(\.fraction)
         XCTAssertEqual(fractions, fractions.sorted())
@@ -106,7 +106,20 @@ final class TwoModelTests: FolderTestCase {
     func testAnEnglishCallNeedsOneModel() async throws {
         let result = try await transcriber().transcribe(recording(own: 300, call: [200]), model: .best)
         XCTAssertEqual(result.map(\.text), ["general 300", "general 200"])
-        XCTAssertFalse(calls.values.contains("hinglish loaded"))
+        XCTAssertFalse(calls.values.contains("hinglish-apex loaded"))
+    }
+
+    /// The answer comes in another language, half a breath after the question.
+    func testALanguageSwitchWithoutALongPause() async throws {
+        let result = try await transcriber().transcribe(recording(own: 300, call: [200, 200, 800, 300], pause: 0.8), model: .best)
+        XCTAssertEqual(result.map(\.text), ["general 300", "general 200", "hinglish 800", "general 300"])
+        for (segment, start) in zip(result, [4.0, 8, 15.6, 19.4]) { XCTAssertEqual(segment.start, start, accuracy: 0.1) }
+    }
+
+    func testHalfSureEnglishIsHeardByBoth() async throws {
+        let result = try await transcriber().transcribe(recording(own: 300, call: [400]), model: .best)
+        XCTAssertEqual(result.map(\.text), ["general 300", "hinglish 400"])
+        XCTAssertEqual(result.last?.otherText, "general 400")
     }
 
     func testAHindiCallIsWrittenByTheHinglishModel() async throws {
@@ -116,9 +129,9 @@ final class TwoModelTests: FolderTestCase {
 
     func testTheOtherTextStandsInForNothing() async throws {
         hinglish.answer = { $0 == 900 ? "nan" : "hinglish \(Int($0))" }
-        general.answer = { $0 == 200 ? "" : "general \(Int($0))" }
-        let result = try await transcriber().transcribe(recording(own: 300, call: [900, 200]), model: .best)
-        XCTAssertEqual(result.map(\.text), ["general 300", "general 900", "hinglish 200"])
+        general.answer = { $0 == 800 ? "" : "general \(Int($0))" }
+        let result = try await transcriber().transcribe(recording(own: 300, call: [900, 800]), model: .best)
+        XCTAssertEqual(result.map(\.text), ["general 300", "general 900", "hinglish 800"])
         XCTAssertEqual(result.map(\.otherText), [nil, nil, nil])
     }
 
@@ -126,6 +139,12 @@ final class TwoModelTests: FolderTestCase {
         let withHinglish = try await transcriber([.hinglish]).transcribe(recording(own: 300, call: [800]), model: .best)
         XCTAssertEqual(withHinglish.map(\.text), ["hinglish 300", "hinglish 800"])
         XCTAssertFalse(calls.values.contains("multilingual loaded"))
+    }
+
+    func testTheOlderModelHelpsUntilTheNewOneIsHere() async throws {
+        let result = try await transcriber([.hinglish, .multilingual]).transcribe(recording(own: 300, call: [800]), model: .best)
+        XCTAssertEqual(result.map(\.text), ["general 300", "hinglish 800"])
+        XCTAssertTrue(calls.values.contains("hinglish loaded"))
     }
 
     func testWithoutAnyPartItSaysSo() async throws {
@@ -156,7 +175,7 @@ final class TwoModelTests: FolderTestCase {
             _ = try await task.values[0].value
             XCTFail("The job went on")
         } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
-        XCTAssertEqual(calls.values.filter { $0.hasPrefix("hinglish") && !$0.hasSuffix("loaded") }.count, 1)
+        XCTAssertEqual(calls.values.filter { $0.hasPrefix("hinglish ") && !$0.hasSuffix("loaded") }.count, 1)
     }
 }
 

@@ -54,6 +54,7 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
         )
         let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
         let length = Double(samples.count) / SpeechAudio.sampleRate
+        let writesEnglishLetters = if case .fixed = language { true } else { false }
         return results.flatMap(\.segments).compactMap { segment in
             let start = min(max(0, Double(segment.start)), length)
             let end = min(max(start, Double(segment.end)), length)
@@ -63,7 +64,8 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
             return RawSegment(
                 start: start,
                 end: end,
-                text: segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                text: writesEnglishLetters ? OtherScripts.removed(from: segment.text)
+                    : segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
                 noSpeech: segment.noSpeechProb,
                 confidence: segment.avgLogprob,
                 compression: segment.compressionRatio,

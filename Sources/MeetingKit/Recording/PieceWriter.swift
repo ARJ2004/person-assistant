@@ -7,11 +7,12 @@ import Foundation
 /// plays up to its last block. An .m4a would be lost whole, because its index is written at the end.
 /// Not thread-safe: its track's queue is the only one that uses it.
 final class PieceWriter {
-    static let bitRate: UInt32 = 32_000
+    static let bitRate: UInt32 = 64_000
 
     private let folder: URL
     private let track: RecordingTrack
     private let pieceFrames: Int
+    private let bitRate: UInt32
     /// A hole this long starts a new piece, so later speech keeps its place in time.
     private let longestGap: TimeInterval = 0.5
     private let longestDrift: TimeInterval = 0.1
@@ -32,9 +33,10 @@ final class PieceWriter {
         var end: TimeInterval { start + Double(frames) / SpeechAudio.sampleRate }
     }
 
-    init(folder: URL, track: RecordingTrack, pieceLength: TimeInterval = 60) {
+    init(folder: URL, track: RecordingTrack, pieceLength: TimeInterval = 60, bitRate: UInt32 = PieceWriter.bitRate) {
         self.folder = folder
         self.track = track
+        self.bitRate = bitRate
         pieceFrames = max(1, Int(pieceLength * SpeechAudio.sampleRate))
     }
 
@@ -133,10 +135,14 @@ final class PieceWriter {
         guard ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &size, &converter) == noErr,
               let converter
         else { return }
-        var rate = Self.bitRate
-        guard AudioConverterSetProperty(
-            converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size), &rate
-        ) == noErr else { return }
+        // Not every version of the encoder goes this high at 16 kHz, so the next lower one is tried too.
+        let isSet = [bitRate, bitRate * 3 / 4].contains { rate in
+            var rate = rate
+            return AudioConverterSetProperty(
+                converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size), &rate
+            ) == noErr
+        }
+        guard isSet else { return }
         // Tells the file that its converter has changed.
         var noConfiguration: UnsafeRawPointer?
         ExtAudioFileSetProperty(

@@ -109,3 +109,15 @@ enum HallucinationFilter {
         return words.joined(separator: " ")
     }
 }
+
+/// The Hinglish models write everything in English letters. After the last word they sometimes go on with a bit of
+/// Russian or Chinese, which is never what was said.
+enum OtherScripts {
+    static func removed(from text: String) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        let kept = words.filter { word in !word.unicodeScalars.contains { $0.properties.isAlphabetic && $0.value > 0x24F } }
+        // With only marks left, such as ":" or "/", nothing was said either.
+        guard kept.contains(where: { $0.contains { $0.isLetter || $0.isNumber } }) else { return "" }
+        return kept.joined(separator: " ")
+    }
+}

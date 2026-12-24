@@ -153,29 +153,41 @@ public actor Transcriber {
         options: TranscriptionOptions,
         progress: @escaping @Sendable (SpeechProgress) -> Void
     ) async throws -> [[SpokenSegment]] {
-        // While a part is still missing, the other one does it alone.
-        let parts = model.parts.filter(store.isInstalled)
+        // While a part is still missing, an older model stands in for it or the other part does it alone.
+        let parts = store.ready(for: model)
         guard let first = parts.first else { throw ModelStoreError.notInstalled(model.name) }
         let second = parts.count > 1 && options.languages.contains(StretchChoice.hindi) ? parts[1] : nil
 
         let length = tracks.flatMap(\.pieces).reduce(0) { $0 + $1.duration }
         let meter = SpeechMeter(from: 0, to: second == nil ? SpeechMeter.end : SpeechMeter.firstPass, total: length, report: progress)
         let engine = try await engine(for: first, at: 0, progress: progress)
-        var heard: [[Stretch]] = [], finished: TimeInterval = 0
+        // A model with one language, or a call in one, leaves nothing to find out.
+        let choosesLanguage = first.language == .detected && options.languages.count != 1
+        var heard: [Heard] = [], finished: TimeInterval = 0
         for index in tracks.indices {
-            var loudness = LoudnessTrace(), stretches: [Stretch] = []
-            try await forEachStretch(
-                of: tracks[index], onSound: { loudness.add($0, at: $1) }, onTime: { meter.reach(finished + $0) }
-            ) { chunk in
-                stretches.append(try await stretch(of: chunk, engine: engine, options: options, isFirstOfTwo: second != nil))
-            }
+            var loudness = LoudnessTrace(), found = Heard()
+            try await forEachRun(
+                in: tracks[index],
+                onSound: { loudness.add($0, at: $1) },
+                onTime: { meter.reach(finished + $0) },
+                language: { piece in
+                    let guess = choosesLanguage ? try await engine.language(of: piece.samples, among: options.languages) : nil
+                    found.guesses.append(guess)
+                    return guess
+                },
+                body: { run in
+                    let languages = run.guess.map { [$0.code] } ?? options.languages
+                    let lines = try await lines(of: run.chunk, engine: engine, languages: languages, words: options.words)
+                    found.stretches.append(Stretch(duration: run.chunk.duration, guess: second == nil ? nil : run.guess, first: lines))
+                }
+            )
             tracks[index].loudness = loudness
-            heard.append(stretches)
+            heard.append(found)
             finished += tracks[index].pieces.reduce(0) { $0 + $1.duration }
         }
         if let second { try await listenAgain(to: tracks, with: second, options: options, heard: &heard, progress: progress) }
-        return zip(tracks, heard).map { track, stretches in
-            HallucinationFilter.clean(stretches.flatMap(\.lines)).map {
+        return zip(tracks, heard).map { track, heard in
+            HallucinationFilter.clean(heard.stretches.flatMap(\.lines)).map {
                 SpokenSegment(
                     start: $0.start, end: $0.end, text: $0.text, track: track.kind, speaker: track.speaker, otherText: $0.otherText
                 )
@@ -188,40 +200,36 @@ public actor Transcriber {
         to tracks: [Track],
         with model: SpeechModel,
         options: TranscriptionOptions,
-        heard: inout [[Stretch]],
+        heard: inout [Heard],
         progress: @escaping @Sendable (SpeechProgress) -> Void
     ) async throws {
-        let length = heard.joined().reduce(0) { $0 + ($1.needsSecond ? $1.duration : 0) }
+        let length = heard.flatMap(\.stretches).reduce(0) { $0 + ($1.needsSecond ? $1.duration : 0) }
         // A call in English is done here, without the time it takes to load the other model.
         guard length > 0 else { return }
         let meter = SpeechMeter(from: SpeechMeter.firstPass, to: SpeechMeter.end, total: length, report: progress)
         let engine = try await engine(for: model, at: SpeechMeter.firstPass, progress: progress)
         var finished: TimeInterval = 0
-        for index in tracks.indices where heard[index].contains(where: \.needsSecond) {
-            // Cutting the same sound again gives the same stretches, so none of it has to stay in memory.
-            var next = 0
-            try await forEachStretch(of: tracks[index]) { chunk in
-                defer { next += 1 }
-                guard next < heard[index].count, heard[index][next].needsSecond else { return }
-                heard[index][next].second = try await lines(of: chunk, engine: engine, languages: options.languages, words: options.words)
-                finished += heard[index][next].duration
-                meter.reach(finished)
-            }
+        for index in tracks.indices where heard[index].stretches.contains(where: \.needsSecond) {
+            // The same sound with the same languages is cut the same way, so none of it has to stay in memory.
+            let guesses = heard[index].guesses
+            var piece = 0, next = 0
+            try await forEachRun(
+                in: tracks[index],
+                language: { _ in
+                    defer { piece += 1 }
+                    return guesses.indices.contains(piece) ? guesses[piece] : nil
+                },
+                body: { run in
+                    defer { next += 1 }
+                    guard heard[index].stretches.indices.contains(next), heard[index].stretches[next].needsSecond else { return }
+                    heard[index].stretches[next].second = try await lines(
+                        of: run.chunk, engine: engine, languages: options.languages, words: options.words
+                    )
+                    finished += run.chunk.duration
+                    meter.reach(finished)
+                }
+            )
         }
-    }
-
-    private func stretch(
-        of chunk: SpeechChunk, engine: SpeechEngine, options: TranscriptionOptions, isFirstOfTwo: Bool
-    ) async throws -> Stretch {
-        let duration = Double(chunk.samples.count) / SpeechAudio.sampleRate
-        guard isFirstOfTwo else {
-            let lines = try await lines(of: chunk, engine: engine, languages: options.languages, words: options.words)
-            return Stretch(duration: duration, guess: nil, first: lines)
-        }
-        try Task.checkCancellation()
-        let guess = try await engine.language(of: chunk.samples, among: options.languages)
-        let lines = try await lines(of: chunk, engine: engine, languages: [guess.code], words: options.words)
-        return Stretch(duration: duration, guess: guess, first: lines)
     }
 
     /// What one model hears in a stretch, in the recording's time and without what it made up.
@@ -238,13 +246,15 @@ public actor Transcriber {
         return HallucinationFilter.clean(raw)
     }
 
-    private func forEachStretch(
-        of track: Track,
+    /// Cuts a track into pieces between pauses, asks for the language of each, and gives what belongs together.
+    private func forEachRun(
+        in track: Track,
         onSound: (_ samples: [Float], _ start: TimeInterval) -> Void = { _, _ in },
         onTime: (_ secondsDone: TimeInterval) -> Void = { _ in },
-        _ body: (SpeechChunk) async throws -> Void
+        language: (SpeechChunk) async throws -> LanguageGuess?,
+        body: (LanguageRuns.Run) async throws -> Void
     ) async throws {
-        var chunker = SpeechChunker()
+        var chunker = SpeechChunker(), runs = LanguageRuns()
         var finished: TimeInterval = 0
         for piece in track.pieces.sorted(by: { $0.startOffset < $1.startOffset }) {
             var position = piece.startOffset
@@ -257,14 +267,19 @@ public actor Transcriber {
                 position += Double(samples.count) / SpeechAudio.sampleRate
             }
             for chunk in chunks {
-                try await body(chunk)
+                try Task.checkCancellation()
+                if let run = runs.add(chunk, try await language(chunk)) { try await body(run) }
                 onTime(finished + min(max(0, chunk.start - piece.startOffset), piece.duration))
             }
             finished += piece.duration
             onTime(finished)
         }
-        for chunk in chunker.finish() { try await body(chunk) }
+        for chunk in chunker.finish() {
+            if let run = runs.add(chunk, try await language(chunk)) { try await body(run) }
+        }
+        if let run = runs.finish() { try await body(run) }
     }
+
     /// Labels are a help, not a must: if the speakers can't be told apart, the text stands as it is.
     private func labelled(_ segments: [SpokenSegment], pieces: [RecordingPiece]) async throws -> [SpokenSegment] {
         guard segments.count > 1, store.isInstalled(.speakers) else { return segments }
@@ -307,4 +322,11 @@ private struct Track {
     let speaker: String
     let pieces: [RecordingPiece]
     var loudness = LoudnessTrace()
+}
+
+/// What was heard on one side.
+private struct Heard {
+    /// The language of each piece, in order.
+    var guesses: [LanguageGuess?] = []
+    var stretches: [Stretch] = []
 }

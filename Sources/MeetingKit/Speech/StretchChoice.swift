@@ -10,14 +10,21 @@ struct Stretch {
     /// What the Hinglish model heard, or nothing when it wasn't asked.
     var second: [RawSegment] = []
 
-    var needsSecond: Bool { guess.map { StretchChoice.needsSecondModel($0, first: first) } ?? false }
+    var needsSecond: Bool { guess.map(StretchChoice.needsSecondModel) ?? false }
 
     /// The lines to keep.
     var lines: [RawSegment] {
-        guard let guess else { return first }
-        return StretchChoice.keepsSecond(guess, first: first, second: second)
+        StretchChoice.keepsSecond(first: first, second: second)
             ? StretchChoice.lines(second, beside: first) : StretchChoice.lines(first, beside: second)
     }
+}
+
+extension LanguageGuess {
+    /// In the open recordings, English was always surer than this, whoever spoke. Hindi with many English words in
+    /// it, or a switch in the middle, was not.
+    static let clearlyEnglish = 0.99
+
+    var isClearlyEnglish: Bool { code == StretchChoice.english && probability >= Self.clearlyEnglish }
 }
 
 /// Decides, for one stretch of speech, which model does it and whose text is kept.
@@ -27,21 +34,13 @@ enum StretchChoice {
     static let english = "en"
     static let hindi = "hi"
 
-    /// Surer than this that it's English, the general model's text is kept without asking the other one.
-    static let clearlyEnglish = 0.9
-
-    /// True when the Hinglish model has to hear the stretch too.
-    static func needsSecondModel(_ guess: LanguageGuess, first: [RawSegment]) -> Bool {
-        if guess.code == hindi { return true }
-        return guess.code == english && (guess.probability < clearlyEnglish || first.isEmpty)
+    /// True when the Hinglish model has to hear the stretch too. It knows no third language.
+    static func needsSecondModel(_ guess: LanguageGuess) -> Bool {
+        [english, hindi].contains(guess.code) && !guess.isClearlyEnglish
     }
 
     /// True when the Hinglish model's text is the better one. Both come without what the models made up.
-    static func keepsSecond(_ guess: LanguageGuess, first: [RawSegment], second: [RawSegment]) -> Bool {
-        guard !second.isEmpty else { return false }
-        guard !first.isEmpty else { return true }
-        return guess.code == hindi
-    }
+    static func keepsSecond(first: [RawSegment], second: [RawSegment]) -> Bool { !second.isEmpty }
 
     /// Puts the version that isn't kept next to the lines it belongs to, by time.
     static func lines(_ kept: [RawSegment], beside other: [RawSegment]) -> [RawSegment] {

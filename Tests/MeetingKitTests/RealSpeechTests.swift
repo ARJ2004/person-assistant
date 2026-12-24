@@ -211,6 +211,30 @@ final class RealSpeechTests: FolderTestCase {
         XCTAssertFalse(text.unicodeScalars.contains { (0x0900...0x097F).contains($0.value) }, "Not in English letters: \(text)")
     }
 
+    /// A made-up sentence full of terms, with words nobody says on the list too.
+    func testWordsToExpectHelpWithTerms() async throws {
+        try XCTSkipUnless(Self.isOn("RUN_HINGLISH_TEST"), "Set RUN_HINGLISH_TEST=1 to run this")
+        let store = store()
+        try await download(.multilingual, into: store)
+        let audio = try say(
+            "The inward entry takes the wrong bag weight. The TDS on the advance is not deducted, and the challan for the mandi is missing.",
+            voice: "Rishi"
+        )
+        let transcriber = Transcriber(store: store)
+        let words = ["inward", "bag weight", "TDS", "challan", "mandi", "GSTIN", "Kaveri", "Orders Portal"]
+        for list in [[], words] {
+            let start = Date()
+            let segments = try await transcriber.transcribe(
+                result(call: audio), model: .multilingual, options: TranscriptionOptions(languages: ["en"], words: list)
+            )
+            report("Terms, \(list.count) words to expect", segments, since: start)
+            guard !list.isEmpty else { continue }
+            assertHears(["inward", "bag weight", "tds", "challan", "mandi"], in: segments)
+            let text = segments.map(\.text).joined(separator: " ")
+            for word in ["GSTIN", "Kaveri", "Orders Portal"] { XCTAssertFalse(text.contains(word), "Nobody said \(word): \(text)") }
+        }
+    }
+
     /// The default: English by one model, Hindi by the other, each at its place in time.
     func testTwoModelsShareACall() async throws {
         try XCTSkipUnless(Self.isOn("RUN_HINGLISH_TEST"), "Set RUN_HINGLISH_TEST=1 to run this")

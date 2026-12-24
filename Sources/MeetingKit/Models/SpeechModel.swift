@@ -15,6 +15,8 @@ public struct SpeechModel: Identifiable, Hashable, Sendable {
     let sources: [ModelSource]
     /// The models this one is made of, when it's more than one.
     var madeOf: [SpeechModel] = []
+    /// Models that did this one's work before it. They go on doing it until this one is downloaded.
+    var older: [SpeechModel] = []
 
     /// What to download for this model: itself, or the models that work together under its name.
     public var parts: [SpeechModel] { madeOf.isEmpty ? [self] : madeOf }
@@ -43,27 +45,49 @@ struct ModelSource: Hashable, Sendable {
 
 extension SpeechModel {
     /// The models to offer, best first for mixed Hindi and English.
-    public static let all: [SpeechModel] = [best, hinglish, multilingual, small]
+    public static let all: [SpeechModel] = [best, multilingual, small, hinglish]
 
     /// Two models that share the work: one for English, one for Hindi and for both in one breath.
     public static let best = SpeechModel(
         id: "best",
         name: "Best for calls in English and Hindi",
         summary: "Uses two models, one after the other, and keeps the better text for each stretch. Writes Hindi words in English letters.",
-        downloadSize: multilingual.downloadSize + hinglish.downloadSize,
-        credit: "\(multilingual.credit) \(hinglish.credit)",
+        downloadSize: multilingual.downloadSize + apex.downloadSize,
+        credit: "\(multilingual.credit) \(apex.credit)",
         language: .detected,
         sources: [],
-        madeOf: [multilingual, hinglish]
+        madeOf: [multilingual, apex]
     )
+
+    /// The half of `best` that hears Hindi, and Hindi and English in one sentence.
+    static let apex = SpeechModel(
+        id: "hinglish-apex",
+        name: "Hindi and English mixed",
+        summary: "Writes Hindi words in English letters.",
+        downloadSize: 837_000_000,
+        credit: "Whisper-Hindi2Hinglish-Apex by Oriserve, converted by kumargaurav9013. Apache 2.0.",
+        // Its card says to ask for English: that is how it was trained to write Hinglish.
+        language: .fixed("en"),
+        sources: ["AudioEncoder.mlmodelc", "TextDecoder.mlmodelc", "MelSpectrogram.mlmodelc"].map {
+            ModelSource(repository: apexRepository, revision: apexRevision, folder: $0, keepsPath: true)
+        } + [
+            ModelSource(
+                repository: apexRepository, revision: apexRevision,
+                files: ["config.json", "generation_config.json"] + tokenizerFiles
+            )
+        ],
+        older: [hinglish]
+    )
+
+    private static let apexRepository = "kumargaurav9013/whisper-hindi2hinglish-apex-coreml"
+    private static let apexRevision = "668ef2d23517d6f3da41622aff6b46089e466104"
 
     public static let hinglish = SpeechModel(
         id: "hinglish",
-        name: "Hindi and English mixed",
-        summary: "Good for calls that are mostly in Hindi. Writes Hindi words in English letters.",
+        name: "Hindi and English mixed, older",
+        summary: "What the app used before. It misses much of what is said in English. Delete it once the best one is here.",
         downloadSize: 893_000_000,
         credit: "Whisper-Hindi2Hinglish-Prime by Oriserve, converted by nitinh. Apache 2.0.",
-        // Its card says to ask for English: that is how it was trained to write Hinglish.
         language: .fixed("en"),
         sources: [
             ModelSource(

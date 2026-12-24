@@ -70,6 +70,12 @@ public actor SpeechModelStore {
     /// The models that are missing, for a model that is made of several.
     public nonisolated func missingParts(of model: SpeechModel) -> [SpeechModel] { model.parts.filter { !isOnDisk($0) } }
 
+    /// What can do a model's work right now: its parts that are here, and older models in the place of those that
+    /// aren't. Empty when nothing is.
+    public nonisolated func ready(for model: SpeechModel) -> [SpeechModel] {
+        model.parts.compactMap { part in ([part] + part.older).first(where: isOnDisk) }
+    }
+
     private nonisolated func isOnDisk(_ model: SpeechModel) -> Bool {
         let place = location(of: model)
         guard let data = try? Data(contentsOf: place.appendingPathComponent(Receipt.fileName)),

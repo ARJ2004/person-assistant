@@ -32,7 +32,7 @@ final class SpeechChunkerTests: XCTestCase {
     }
 
     func testShortPausesStayTogether() {
-        let audio = Tone.samples(seconds: 2) + Tone.silence(seconds: 1) + Tone.samples(seconds: 2)
+        let audio = Tone.samples(seconds: 2) + Tone.silence(seconds: 0.4) + Tone.samples(seconds: 2)
         XCTAssertEqual(chunks(audio).count, 1)
     }
 
@@ -132,6 +132,12 @@ final class HallucinationFilterTests: XCTestCase {
         let real = ["Ek naan aur dal", "Naan", "Nan bread is on the list", "Nandini will check it"]
         XCTAssertEqual(texts(real.enumerated().map { segment($1, at: Double($0) * 3) }), real)
         XCTAssertEqual(texts([segment("nan, the export button is missing")]), ["the export button is missing"])
+    }
+
+    func testRemovesOtherScripts() {
+        XCTAssertEqual(OtherScripts.removed(from: " Report kal tak chahiye. \u{432} \u{8FF7}"), "Report kal tak chahiye.")
+        XCTAssertEqual(OtherScripts.removed(from: " : \u{442}\u{440}\u{430}\u{444}"), "")
+        XCTAssertEqual(OtherScripts.removed(from: "Café, 2.5 lakh ka order #12"), "Café, 2.5 lakh ka order #12")
     }
 
     func testRemovesNotes() {

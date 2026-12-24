@@ -254,6 +254,19 @@ final class SpeechModelStoreTests: FolderTestCase {
         XCTAssertFalse(store.isInstalled(second))
     }
 
+    func testAnOlderModelStandsInUntilTheNewOneIsHere() async throws {
+        let new = SpeechModel(
+            id: "new", name: "New", summary: "", downloadSize: 30, credit: "", language: .detected,
+            sources: [ModelSource(repository: "b/words", revision: "r2", files: ["tokenizer.json"])], older: [model]
+        )
+        XCTAssertEqual(store.ready(for: new), [])
+        try await store.download(model)
+        XCTAssertEqual(store.ready(for: new), [model])
+        XCTAssertFalse(store.isInstalled(new))
+        try await store.download(new)
+        XCTAssertEqual(store.ready(for: new), [new])
+    }
+
     func testServerErrorsAreClear() async throws {
         FakeServer.change { $0.status = 404 }
         do {
@@ -273,8 +286,8 @@ final class SpeechModelStoreTests: FolderTestCase {
     }
 
     func testTheCatalogueIsComplete() {
-        XCTAssertEqual(SpeechModel.all.map(\.id), ["best", "hinglish", "multilingual", "small"])
-        XCTAssertEqual(SpeechModel.best.parts, [.multilingual, .hinglish])
+        XCTAssertEqual(SpeechModel.all.map(\.id), ["best", "multilingual", "small", "hinglish"])
+        XCTAssertEqual(SpeechModel.best.parts, [.multilingual, .apex])
         XCTAssertEqual(SpeechModel.small.parts, [.small])
         for model in (SpeechModel.all + [.speakers, .tiny]).flatMap(\.parts) {
             XCTAssertFalse(model.sources.isEmpty)
