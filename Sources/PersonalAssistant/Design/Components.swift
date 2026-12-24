@@ -12,6 +12,7 @@ extension AttentionKind {
         case .heardRequests: "waveform"
         case .change: "arrow.triangle.branch"
         case .guide: "book"
+        case .database: "cylinder.split.1x2"
         }
     }
 }

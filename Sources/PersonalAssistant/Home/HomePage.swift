@@ -95,6 +95,7 @@ struct HomePage {
         case .heardRequests: return "Sort requests"
         case .change: return "Review change"
         case .guide: return "Open guide"
+        case .database: return "Connect"
         }
     }
 }

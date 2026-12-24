@@ -115,6 +115,12 @@ public struct ReportBody: Codable, Sendable, Hashable {
             case countQuery = "count_query", expectedRows = "expected_rows", undoScript = "undo_script"
         }
     }
+    public struct DataFinding: Codable, Sendable, Hashable {
+        public var text: String
+        /// The label of the look-up that shows it, such as "L1".
+        public var lookup: String
+        public init(text: String, lookup: String) { self.text = text; self.lookup = lookup }
+    }
     public var oneLine: String
     public var claims: [ClaimDraft]
     public var today: [String]
@@ -125,8 +131,10 @@ public struct ReportBody: Codable, Sendable, Hashable {
     public var openQuestions: [String]
     public var reply: Reply
     public var dataChange: DataChange?
+    /// What the project's database holds now. Nil in reports from before look-ups, and when no database is connected.
+    public var data: [DataFinding]?
     enum CodingKeys: String, CodingKey {
-        case claims, today, changes, options, test, undo, reply
+        case claims, today, changes, options, test, undo, reply, data
         case oneLine = "one_line", openQuestions = "open_questions", dataChange = "data_change"
     }
 }

@@ -112,6 +112,8 @@ public enum AttentionKind: String, Codable, Sendable, CaseIterable {
     case heardRequests = "heard_requests"
     case change
     case guide
+    /// The app found which database a project uses and needs its connection string, once.
+    case database
 
     public var label: String {
         switch self {
@@ -123,6 +125,7 @@ public enum AttentionKind: String, Codable, Sendable, CaseIterable {
         case .heardRequests: "Requests heard in a meeting"
         case .change: "Change to review"
         case .guide: "Project guide to check"
+        case .database: "Database to connect"
         }
     }
 
@@ -130,7 +133,7 @@ public enum AttentionKind: String, Codable, Sendable, CaseIterable {
     public var blocksWork: Bool {
         switch self {
         case .question, .brief, .stuck, .permission: true
-        case .report, .heardRequests, .change, .guide: false
+        case .report, .heardRequests, .change, .guide, .database: false
         }
     }
 }

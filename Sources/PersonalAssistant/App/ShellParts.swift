@@ -49,6 +49,7 @@ extension AttentionKind {
         case .permission: "Risky step"
         case .heardRequests: "Heard in a meeting"
         case .guide: "Guide to check"
+        case .database: "Database"
         default: label
         }
     }

@@ -11,7 +11,10 @@ let package = Package(
         .library(name: "MeetingKit", targets: ["MeetingKit"])
     ],
     dependencies: [
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", .upToNextMinor(from: "1.2.0"))
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", .upToNextMinor(from: "1.2.0")),
+        // Only to read a project's own database, when the user has connected one.
+        .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.33.0"),
+        .package(url: "https://github.com/vapor/mysql-nio.git", from: "1.10.0")
     ],
     targets: [
         // Everything the app knows and does, with no UI and no third-party code.
@@ -28,17 +31,27 @@ let package = Package(
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // Reads a project's database, and only reads.
+        .target(
+            name: "DatabaseKit",
+            dependencies: [
+                "AssistantCore",
+                .product(name: "PostgresNIO", package: "postgres-nio"),
+                .product(name: "MySQLNIO", package: "mysql-nio")
+            ]
+        ),
         // The Mac app: windows, menu bar and notifications.
         .executableTarget(
             name: "PersonalAssistant",
-            dependencies: ["AssistantCore", "MeetingKit"],
+            dependencies: ["AssistantCore", "MeetingKit", "DatabaseKit"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // The same core from a terminal, for checks and scoring.
-        .executableTarget(name: "pa", dependencies: ["AssistantCore"]),
+        .executableTarget(name: "pa", dependencies: ["AssistantCore", "DatabaseKit"]),
         // A stand-in for Claude Code used only by the tests.
         .executableTarget(name: "fake-claude"),
         .testTarget(name: "AssistantCoreTests", dependencies: ["AssistantCore", "fake-claude"]),
+        .testTarget(name: "DatabaseKitTests", dependencies: ["DatabaseKit", "AssistantCore"]),
         .testTarget(name: "PersonalAssistantTests", dependencies: ["PersonalAssistant", "AssistantCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(
             name: "MeetingKitTests",
