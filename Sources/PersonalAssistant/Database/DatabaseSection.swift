@@ -8,6 +8,7 @@ struct DatabaseSection: View {
     @State private var link: DatabaseLink?
     @State private var isDeclined = false
     @State private var isTesting = false
+    /// Of the last test, when it isn't saved with the connection.
     @State private var problem: String?
     @State private var isDisconnecting = false
 
@@ -16,7 +17,7 @@ struct DatabaseSection: View {
             if let link {
                 ConnectedDatabase(link: link, script: link.canWrite == true ? model.assistant.readOnlyUserScript(for: link) : "", isTesting: isTesting,
                                   problem: problem, test: test, change: { model.askingDatabase = DatabaseAsk(project: project.id, isChange: true) },
-                                  disconnect: { isDisconnecting = true }, hide: { names in model.perform { try model.assistant.setHiddenColumns(names, of: project.id) } })
+                                  disconnect: { isDisconnecting = true }, hide: { model.hideColumns($0, of: project.id) })
             } else {
                 NoDatabase(project: project.name, guesses: model.databaseGuesses[project.id], isDeclined: isDeclined) {
                     model.askingDatabase = DatabaseAsk(project: project.id)
@@ -24,12 +25,15 @@ struct DatabaseSection: View {
             }
         }
         .onChange(of: model.revision, initial: true) {
-            link = model.databaseLink(of: project.id)
+            let now = model.databaseLink(of: project.id)
+            // What was said about an earlier connection isn't about this one.
+            if now != link { problem = nil }
+            link = now
             isDeclined = model.isDatabaseDeclined(project.id)
         }
         .task(id: project.id) { await model.findDatabase(of: project.id) }
         .confirmationDialog("Disconnect the database?", isPresented: $isDisconnecting) {
-            Button("Disconnect", role: .destructive) { model.perform { try await model.assistant.disconnectDatabase(of: project.id) } }
+            Button("Disconnect", role: .destructive) { model.disconnectDatabase(of: project.id) }
         } message: {
             Text("The connection string is deleted from the Keychain of this Mac. Look-ups already made stay in their requests and chats. Nothing changes in the database.")
         }
@@ -39,7 +43,7 @@ struct DatabaseSection: View {
         isTesting = true
         problem = nil
         Task {
-            do { link = try await model.assistant.testDatabase(of: project.id) } catch { problem = error.localizedDescription }
+            problem = await model.testDatabase(of: project.id)
             isTesting = false
         }
     }
@@ -120,7 +124,7 @@ struct ConnectedDatabase: View {
     private var columns: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Hidden columns").font(.controlStrong)
-            Text(verbatim: "What's in a column with one of these words in its name never leaves the database: \(DatabaseWords.alwaysHidden.joined(separator: ", ")).")
+            Text(verbatim: DatabaseWords.alwaysHidden)
                 .font(.control).lineSpacing(2).foregroundStyle(Theme.second).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             LinesEditor(lines: link.hiddenColumns, addTitle: "Hide", prompt: "For example: salary", emptyNote: "Add the names of other columns that nobody should see.", save: hide)
                 .frame(maxWidth: 560, alignment: .leading)

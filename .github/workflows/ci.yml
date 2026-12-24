@@ -77,6 +77,13 @@ jobs:
           if grep -rq "Zx9-very" "$RUNNER_TEMP/pa"; then echo "::error::The password is in a file"; exit 1; fi
           pa disconnect "Orders Portal"
           pa "Orders Portal" | grep "None is connected"
+          # What the README gives for removing everything finds what's left in the Keychain.
+          service="Personal Assistant databases"
+          if security find-generic-password -s "$service" >/dev/null 2>&1; then echo "::error::The string stayed after disconnecting"; exit 1; fi
+          echo "postgresql://owner:Zx9-very%25secret@localhost:$TEST_POSTGRES_PORT/orders" | pa connect "Orders Portal"
+          security find-generic-password -s "$service" >/dev/null
+          eval "$(grep "security delete-generic-password" README.md)"
+          if security find-generic-password -s "$service" >/dev/null 2>&1; then echo "::error::The README's command left a string"; exit 1; fi
       - name: What the servers said
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP"/servers/*.txt

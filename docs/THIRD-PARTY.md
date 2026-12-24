@@ -8,7 +8,6 @@ Pinned in `Package.resolved`. Their licence files are copied into the app when i
 | --- | --- | --- | --- |
 | [Argmax OSS](https://github.com/argmaxinc/WhisperKit): WhisperKit, SpeakerKit and their shared ArgmaxCore | 1.2.0 | Speech to text, and telling speakers apart | [MIT](https://github.com/argmaxinc/WhisperKit/blob/v1.2.0/LICENSE), copyright 2024 argmax, inc. |
 | Parts of [swift-transformers](https://github.com/huggingface/swift-transformers), changed by Argmax and inside ArgmaxCore | With the above | Reading the models' word lists | [Apache 2.0](https://github.com/argmaxinc/WhisperKit/blob/v1.2.0/NOTICES), copyright 2022 Hugging Face SAS |
-
 | [PostgresNIO](https://github.com/vapor/postgres-nio) and [MySQLNIO](https://github.com/vapor/mysql-nio) | 1.33.3, 1.10.0 | Talking to a project's database | MIT, copyright Vapor |
 | [SwiftNIO](https://github.com/apple/swift-nio), [NIO SSL](https://github.com/apple/swift-nio-ssl), [NIO Transport Services](https://github.com/apple/swift-nio-transport-services) | 2.106.1, 2.37.8, 1.28.1 | Network and TLS for those two | Apache 2.0 |
 | [Swift Crypto](https://github.com/apple/swift-crypto), [Swift ASN.1](https://github.com/apple/swift-asn1) | 4.5.2, 1.7.6 | Signing in to a database | Apache 2.0 |

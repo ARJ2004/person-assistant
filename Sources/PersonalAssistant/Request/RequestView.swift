@@ -51,7 +51,6 @@ private struct RequestScreen: View {
             now?.lookups = model.lookups(ofRequest: requestID)
             let project = now?.request.projectID
             now?.databaseLink = model.databaseLink(of: project)
-            model.databasePreview?.fill(&now)
             details = now
             isGone = details == nil
             watch = details?.state.isWorking == true || details?.state == .stuck ? model.runWatch(requestID) : nil

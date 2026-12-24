@@ -4,12 +4,14 @@ import Foundation
 public struct HiddenColumns: Sendable {
     static let mark = "(hidden)"
 
-    /// A name that has one of these as a word of its own.
-    private static let words: Set<String> = [
-        "password", "passwd", "pwd", "passcode", "passphrase", "secret", "token", "otp", "pin", "pan", "card", "cvv", "cvc", "hash", "salt",
-        "ifsc", "aadhaar", "aadhar", "credential", "apikey"]
-    private static let pairs: Set<String> = [
-        "apikey", "privatekey", "secretkey", "accesskey", "encryptionkey", "accountnumber", "accountno", "acctnumber", "acctno"]
+    /// What hides a column in every project: a name that has one of these as a word of its own. The app shows this list, so
+    /// it's the only one. Two words count side by side, however they're joined.
+    public static let names = [
+        "password", "passwd", "pwd", "passcode", "passphrase", "secret", "token", "credential", "api_key", "private_key", "access_key", "encryption_key",
+        "otp", "pin", "hash", "salt", "card", "cvv", "cvc", "account_number", "account_no", "acct_number", "acct_no", "ifsc", "pan", "aadhaar", "aadhar"]
+
+    private static let words = Set(names.filter { !$0.contains("_") })
+    private static let pairs = Set(names.filter { $0.contains("_") }.map { $0.replacingOccurrences(of: "_", with: "") })
     /// Long enough to mean the same inside a longer word, such as userpassword.
     private static let parts = ["password", "passwd", "token", "aadhaar", "aadhar", "apikey", "privatekey", "accountnumber"]
 
@@ -30,7 +32,7 @@ public struct HiddenColumns: Sendable {
         let whole = Self.plain(name)
         if own.contains(whole) { return true }
         let words = Self.split(name).map { $0.count > 3 && $0.hasSuffix("s") && !$0.hasSuffix("ss") ? String($0.dropLast()) : $0 }
-        if words.contains(where: { Self.words.contains($0) || $0.hasSuffix("secret") }) { return true }
+        if words.contains(where: { Self.words.contains($0) || Self.pairs.contains($0) || $0.hasSuffix("secret") }) { return true }
         if zip(words, words.dropFirst()).contains(where: { Self.pairs.contains($0 + $1) }) { return true }
         let joined = words.joined()
         return Self.parts.contains { joined.contains($0) }

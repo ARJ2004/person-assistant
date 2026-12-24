@@ -11,7 +11,7 @@ class AssistantTestCase: XCTestCase {
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("PersonalAssistant-\(UUID().uuidString)", isDirectory: true)
-        assistant = try Assistant(paths: AppPaths(root: root), engines: [])
+        assistant = try Assistant(paths: AppPaths(root: root), engines: [], secrets: MemorySecrets())
     }
     override func tearDown() async throws {
         assistant = nil

@@ -4,7 +4,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/home-dark.jpg">
-  <img alt="The home screen: seven things that need attention, with the one that has waited longest and blocks work at the top" src="docs/pictures/home-light.jpg">
+  <img alt="The home screen: eight things that need attention, with the one that has waited longest and blocks work at the top" src="docs/pictures/home-light.jpg">
 </picture>
 
 *Everything in the pictures is made up.*
@@ -23,6 +23,8 @@ A native Mac app for developers who get change requests from clients in chats, e
 - **Learns a project:** a guide drafted from the code and your answers, short skills, and tests from past requests that show whether the guide helps.
 
 ![A question with three choices, one of them suggested, beside the client's own words](docs/pictures/questions-light.jpg)
+
+![The part of a report that says what's in the database now: three sentences, each with the rows it rests on, and a button to look again](docs/pictures/database-light.jpg)
 
 ## What it needs
 
@@ -98,12 +100,14 @@ Everything is in `~/Library/Application Support/Personal Assistant`, outside you
 
 To remove everything:
 
-1. In the app, turn off "Open Personal Assistant when I log in", if it's on. Then remove each project in its settings, archived ones too. This deletes its requests, chats and meetings, the copies made for changes, and the conversations that Claude Code or Codex kept for them. Your code stays, and so do branches that hold work.
+1. In the app, turn off "Open Personal Assistant when I log in", if it's on. Then remove each project in its settings, archived ones too. This deletes its requests, chats and meetings, its connection string in the Keychain, the copies made for changes, and the conversations that Claude Code or Codex kept for them. Your code stays, and so do branches that hold work.
 2. Quit the app and drag it from Applications to the Trash.
-3. Run this in Terminal. It deletes what's left, such as the speech models and meetings with no project, and takes back the permissions:
+3. Run this in Terminal. It deletes what's left: the data folder with the speech models and meetings that have no project, the link that version 0.1.1 left at the app's old name, connection strings still in the Keychain, the settings of its windows and the permissions:
 
 ```bash
-rm -rf ~/Library/Application\ Support/Person\ Assistant
+rm -rf ~/Library/Application\ Support/Personal\ Assistant
+rm -f ~/Library/Application\ Support/Person\ Assistant
+while security delete-generic-password -s "Personal Assistant databases" >/dev/null 2>&1; do :; done
 defaults delete io.github.arj2004.personalassistant
 tccutil reset All io.github.arj2004.personalassistant
 ```
@@ -132,7 +136,7 @@ Every push is built and tested on GitHub's Macs (macOS 15, and a recording's scr
 - Accuracy on real calls, with people talking over each other. The first real recording showed a crash that's fixed in 0.1.1. A recording on a Retina screen is now played in every test run.
 - The real Codex program. Only its flags and events, as documented, are tested.
 - A hosted database, such as one at a cloud provider. Only servers on the test Mac were tried.
-- Any version of macOS other than 15, and use for more than a few minutes.
+- Any version of macOS other than 15, apart from the screens of a recording on 26, and use for more than a few minutes.
 
 ## Troubleshooting
 

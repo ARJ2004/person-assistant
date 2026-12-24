@@ -5,6 +5,7 @@
 - Connect a project to its database: PostgreSQL, MySQL, MariaDB or an SQLite file. The app sees in the project's files which one it uses, and asks for the connection string once for each project.
 - From then on, a request like "move this invoice back to in progress" is looked up in the database too: the record, its status, the rows that belong to it and its history. The report shows each query and what came back, and statements about data are checked like statements about code. Chat can look things up as well.
 - It only reads. Queries that could change something are refused by the app and by the database, results are limited, and columns that look like passwords, tokens or card numbers stay hidden.
+- Look again runs a report's queries once more and shows what has changed since. A report from before the database was connected can be taken up again with it.
 - The connection string is kept in the Mac's Keychain. The AI never sees it.
 - `pa database` connects, tests and asks from a terminal.
 - After a call is turned into text, Claude or ChatGPT puts misheard words right with the project's own names, words and guide, before requests are looked for. The app checks each change: no number, date, amount or "not" changes unless the other speech model heard it that way, and no line is added or moved. Corrected words have a dotted line, what was heard is one press away, and one line or all of them can be put back. Switch it off in Settings.

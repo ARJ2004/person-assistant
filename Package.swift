@@ -52,7 +52,7 @@ let package = Package(
         .executableTarget(name: "fake-claude"),
         .testTarget(name: "AssistantCoreTests", dependencies: ["AssistantCore", "fake-claude"]),
         .testTarget(name: "DatabaseKitTests", dependencies: ["DatabaseKit", "AssistantCore"]),
-        .testTarget(name: "PersonalAssistantTests", dependencies: ["PersonalAssistant", "AssistantCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "PersonalAssistantTests", dependencies: ["PersonalAssistant", "AssistantCore", "DatabaseKit"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(
             name: "MeetingKitTests",
             dependencies: ["MeetingKit", "MeetingKitRealtime"],
