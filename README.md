@@ -132,17 +132,17 @@ Every push is built and tested on GitHub's Macs (macOS 15, and a recording's scr
 - The whole path from paste to report, change and pull request text, with a stand-in for Claude Code. It includes quitting and crashing at each step, being signed out, a plan limit and bad answers.
 - Look-ups on real PostgreSQL, MySQL, MariaDB and SQLite, with a pooler, TLS and SSH: writes refused by each layer on its own, time limits, stops, hidden columns, and a password that never leaves the Keychain.
 - The flags with the real Claude Code, signed out, in a project made to break the limits: each kind of run got only the tools it should have, and the project's own hooks, servers and settings didn't run. No AI answered.
-- Speech to text with the real models, on short clips spoken by macOS's own voices.
+- Speech to text with the real models, on short clips spoken by macOS's own voices, also as a meeting with two tracks through the whole app. The models were compared on [open recordings of real speech](docs/SPEECH.md).
 - The microphone and call recording code start on a real Mac, but with no permission there, so all they gave was silence.
 - The app in the zip opens and draws its screens on a Mac without the build files, and `Scripts/install.sh` installs and updates it.
-
+- The update from 0.1.1: the app itself on the data of the old one, and a meeting's way from its old text to the new one with a stand-in for the models, with a quit in every step, no internet and a full disk.
 - Correcting a meeting's text, with a stand-in for Claude Code: bad answers, instructions hidden in a transcript, a plan limit, a quit and a crash in the middle, and data from an earlier version.
 
 **Not proven yet:**
 
 - How many misheard words a real Claude Code puts right on real calls. The app's checks on what it changes are tested.
 - A run with a signed-in Claude Code, and how good the reports are on real requests.
-- Accuracy on real calls, with people talking over each other. The first real recording showed a crash that's fixed in 0.1.1. A recording on a Retina screen is now played in every test run.
+- Accuracy on real calls, with people talking over each other, and how long turning a call into text takes on a Mac with a Neural Engine. The first real recording showed a crash that's fixed in 0.1.1. A recording on a Retina screen is now played in every test run.
 - The real Codex program. Only its flags and events, as documented, are tested.
 - A hosted database, such as one at a cloud provider. Only servers on the test Mac were tried.
 - Any version of macOS other than 15, apart from the screens of a recording on 26, and use for more than a few minutes.
