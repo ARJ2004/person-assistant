@@ -128,7 +128,8 @@ final class DatabaseScreenTests: AssistantTestCase {
     }
 
     func testMadeUpDatabasesNeverReachTheRealApp() throws {
-        let model = AppModel(assistant: assistant), project = try assistant.addProject(name: "Orders Portal", folders: [root])
+        let model = AppModel(assistant: assistant), project = newID()
+        try assistant.store.save(Project(id: project, name: "Orders Portal"))
         XCTAssertNil(model.databasePreview)
         XCTAssertNil(model.databaseLink(of: project))
         XCTAssertFalse(model.isDatabaseDeclined(project))
