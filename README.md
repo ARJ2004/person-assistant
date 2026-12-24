@@ -4,7 +4,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/home-dark.jpg">
-  <img alt="The home screen: seven things that need attention, with the one that has waited longest and blocks work at the top" src="docs/pictures/home-light.jpg">
+  <img alt="The home screen: eight things that need attention, with the one that has waited longest and blocks work at the top" src="docs/pictures/home-light.jpg">
 </picture>
 
 *Everything in the pictures is made up.*
@@ -23,6 +23,8 @@ A native Mac app for developers who get change requests from clients in chats, e
 - **Learns a project:** a guide drafted from the code and your answers, short skills, and tests from past requests that show whether the guide helps.
 
 ![A question with three choices, one of them suggested, beside the client's own words](docs/pictures/questions-light.jpg)
+
+![The part of a report that says what's in the database now: three sentences, each with the rows it rests on, and a button to look again](docs/pictures/database-light.jpg)
 
 ## What it needs
 

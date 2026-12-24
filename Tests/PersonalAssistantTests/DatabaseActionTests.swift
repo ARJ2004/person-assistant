@@ -362,7 +362,7 @@ final class DatabaseActionTests: XCTestCase {
         try change(file, "UPDATE invoices SET status = 'in progress' WHERE id = 1")
         again = await model.lookAgain(id)
         let difference = try XCTUnwrap(again.differences.first)
-        XCTAssertEqual(RowChanges(difference).words, ["INV-1023: status was paid, and is now in progress"])
+        XCTAssertEqual(RowChanges(difference).words, ["status was paid, and is now in progress"])
         XCTAssertEqual(try details().lookups.first?.rows, [["INV-1023", "paid"]], "What the report rests on stays")
         await databases.close(project)
         try FileManager.default.removeItem(at: file)
