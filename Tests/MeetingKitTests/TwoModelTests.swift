@@ -104,6 +104,8 @@ final class TwoModelTests: FolderTestCase {
         XCTAssertEqual(progress.values.filter { $0.stage == .preparingModel }.map(\.pass), [1, 2])
         XCTAssertTrue(progress.values.filter { $0.stage != .separatingSpeakers }.allSatisfy { $0.passes == 2 })
         XCTAssertTrue(fractions.contains(SpeechMeter.firstPass))
+        let steps = progress.values.reduce(into: [String]()) { list, now in if list.last != "\(now.pass) \(now.stage)" { list.append("\(now.pass) \(now.stage)") } }
+        XCTAssertEqual(steps, ["1 preparingModel", "1 transcribing", "2 preparingModel", "2 transcribing", "1 separatingSpeakers"])
         XCTAssertTrue(fractions.contains(SpeechMeter.end))
         XCTAssertEqual(fractions.last, 1)
     }

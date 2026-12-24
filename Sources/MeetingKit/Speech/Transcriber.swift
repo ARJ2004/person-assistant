@@ -168,6 +168,8 @@ public actor Transcriber {
         let length = tracks.flatMap(\.pieces).reduce(0) { $0 + $1.duration }
         let meter = SpeechMeter(from: 0, to: second == nil ? SpeechMeter.end : SpeechMeter.firstPass, total: length, report: firstPass)
         let engine = try await engine(for: first, named: shown(first), at: 0, progress: firstPass)
+        // The model is ready, so say that it listens. The first stretch alone can take a while.
+        meter.reach(0)
         // A model with one language, or a call in one, leaves nothing to find out.
         let choosesLanguage = first.language == .detected && options.languages.count != 1
         let onlyLanguage = options.languages.count == 1 ? options.languages.first.map { LanguageGuess(code: $0, probability: 1) } : nil
@@ -223,6 +225,7 @@ public actor Transcriber {
         guard length > 0 else { return }
         let meter = SpeechMeter(from: SpeechMeter.firstPass, to: SpeechMeter.end, total: length, report: progress)
         let engine = try await engine(for: model, named: name, at: SpeechMeter.firstPass, progress: progress)
+        meter.reach(0)
         var finished: TimeInterval = 0
         for index in tracks.indices where heard[index].stretches.contains(where: \.needsSecond) {
             // The same sound with the same languages is cut the same way, so none of it has to stay in memory.
