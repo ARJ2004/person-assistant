@@ -38,6 +38,18 @@ jobs:
           # Without this, the exit code is tail's and a failed test looks green.
           set -o pipefail
           swift test --skip-build --parallel --skip DatabaseKitTests --skip LookupTests --xunit-output results.xml 2>&1 | tail -150
+      - name: Where a test crashed
+        if: failure()
+        run: |
+          sleep 5
+          for report in $(ls -t ~/Library/Logs/DiagnosticReports/xctest*.ips 2>/dev/null | head -2); do
+            tail -n +2 "$report" | python3 -I -c '
+          import json, sys
+          crash = json.load(sys.stdin)
+          print(crash["exception"], crash.get("asi"))
+          thread = next(t for t in crash["threads"] if t.get("triggered"))
+          for frame in thread["frames"][:60]: print(" ", crash["usedImages"][frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))'
+          done
       # On their own, because they start many processes and the recorder's tests go by the clock.
       - name: Test look-ups
         if: ${{ !cancelled() }}

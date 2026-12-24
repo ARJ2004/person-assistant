@@ -60,7 +60,7 @@ final class CorrectionTests: AppTestCase {
                                             "Woh sab line wala part pe nahin", "Only 50 orders are left"])
         XCTAssertEqual(result.map(\.heardText), [lines[0].text, lines[1].text, nil, nil])
         XCTAssertEqual(result.map(\.fix), [.assistant, .assistant, nil, nil])
-        XCTAssertEqual(result.map(\.unclear), [nil, nil, "The first words make no sense", "Could be \"15 orders\""])
+        XCTAssertEqual(result.map(\.unclear), ["First heard as \"16 January\"", nil, "The first words make no sense", "Could be \"15 orders\""])
         XCTAssertEqual(result.map(\.speaker), ["Client", "You", "Client", "Client"])
         let after = try XCTUnwrap(try app.store.meeting(id))
         XCTAssertEqual(after.state, .sorted)

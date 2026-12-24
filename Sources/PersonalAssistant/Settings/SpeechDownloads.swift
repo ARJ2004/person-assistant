@@ -45,8 +45,8 @@ final class SpeechDownloads {
     }
 
     func look() {
-        let isInstalled = isInstalled
         Task {
+            let isInstalled = isInstalled
             // Counts every file of every model, so it's done away from the main thread.
             installed = await Task.detached {
                 let parts = Set((SpeechModel.all + [.speakers]).flatMap(\.parts).filter(isInstalled))

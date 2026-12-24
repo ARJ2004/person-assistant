@@ -217,7 +217,11 @@ enum GuardedWords {
     static func areNegated(_ old: [String], _ new: [String]) -> Bool {
         let gone = Set(old).subtracting(new), came = Set(new).subtracting(old)
         func isNegation(_ one: String, of other: String) -> Bool {
-            other.count > 3 && one.hasSuffix(other) && negatingStarts.contains(String(one.dropLast(other.count)))
+            let start = String(one.dropLast(other.count))
+            guard other.count > 3, one.hasSuffix(other), negatingStarts.contains(start) else { return false }
+            // In "this patch" for "dispatch" the start was heard too, as a word of its own.
+            let before = old.firstIndex(of: other).flatMap { $0 > 0 ? old[$0 - 1] : nil } ?? new.firstIndex(of: other).flatMap { $0 > 0 ? new[$0 - 1] : nil }
+            return before.map { SoundAlike.skeleton(of: Array($0)) != SoundAlike.skeleton(of: Array(start)) } ?? true
         }
         return gone.contains { one in came.contains { isNegation(one, of: $0) || isNegation($0, of: one) } }
     }
@@ -246,7 +250,7 @@ enum GuardedWords {
     private static let states: Set<String> = Set("""
     approve approved approval disapprove disapproved reject rejected rejection accept accepted decline declined cancel cancelled canceled confirm confirmed \
     open opened close closed done undone complete completed incomplete finish finished pending ready fix fixed resolve resolved unresolved \
-    paid unpaid pay charge charged refund refunded send sent receive received deliver delivered ship shipped skip skipped return returned \
+    paid unpaid charge charged refund refunded send sent receive received deliver delivered ship shipped skip skipped return returned \
     hold allow allowed block blocked enable enabled disable disabled active inactive valid invalid draft final delete deleted remove removed \
     all every only any both each few many most some except sirf keval sabhi सभी सिर्फ केवल
     """.split(whereSeparator: \.isWhitespace).map(String.init))
