@@ -14,8 +14,14 @@ struct Stretch {
 
     /// The lines to keep.
     var lines: [RawSegment] {
-        StretchChoice.keepsSecond(first: first, second: second)
-            ? StretchChoice.lines(second, beside: first) : StretchChoice.lines(first, beside: second)
+        if !second.isEmpty { return StretchChoice.lines(second, beside: first) }
+        guard needsSecond else { return first }
+        // The Hinglish model heard nothing here, so the general one's Hindi is what there is.
+        return first.map {
+            var line = $0
+            line.text = EnglishLetters.write(line.text)
+            return line
+        }
     }
 }
 
@@ -27,9 +33,11 @@ extension LanguageGuess {
     var isClearlyEnglish: Bool { code == StretchChoice.english && probability >= Self.clearlyEnglish }
 }
 
-/// Decides, for one stretch of speech, which model does it and whose text is kept.
+/// Decides, for one stretch of speech, which model does it.
 ///
-/// The limits were measured on open recordings of real speech. docs/SPEECH.md has the numbers and how to get them again.
+/// Where the Hinglish model hears anything, its text is kept: on Hindi and on both in one sentence it made fewer
+/// mistakes than the general one. The other text stays next to it for the correction. The limits were measured on
+/// open recordings of real speech. docs/SPEECH.md has the numbers and how to get them again.
 enum StretchChoice {
     static let english = "en"
     static let hindi = "hi"
@@ -38,9 +46,6 @@ enum StretchChoice {
     static func needsSecondModel(_ guess: LanguageGuess) -> Bool {
         [english, hindi].contains(guess.code) && !guess.isClearlyEnglish
     }
-
-    /// True when the Hinglish model's text is the better one. Both come without what the models made up.
-    static func keepsSecond(first: [RawSegment], second: [RawSegment]) -> Bool { !second.isEmpty }
 
     /// Puts the version that isn't kept next to the lines it belongs to, by time.
     static func lines(_ kept: [RawSegment], beside other: [RawSegment]) -> [RawSegment] {
