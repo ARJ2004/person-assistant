@@ -51,6 +51,26 @@ final class WholeTests: XCTestCase {
         try await look("mysql://owner:Zx9-very%25secret@127.0.0.1:\(Servers.port("TEST_MYSQL_PORT"))/orders", isPostgres: false)
     }
 
+    /// The statements the app gives the user to copy, run as they are.
+    func testTheScriptForAUserWhoMayOnlyRead() async throws {
+        try await Fixture.postgres()
+        try await Fixture.mysql("TEST_MYSQL_PORT")
+        for (string, isPostgres) in [("postgresql://WHO@localhost:\(try Servers.port("TEST_POSTGRES_PORT"))/orders", true), ("mysql://WHO@127.0.0.1:\(try Servers.port("TEST_MYSQL_PORT"))/orders", false)] {
+            func run(_ statements: [String]) async throws {
+                if isPostgres { try await Writer.postgres(statements) } else { try await Writer.mysql("TEST_MYSQL_PORT", statements) }
+            }
+            let link = try await assistant.connectDatabase(string.replacingOccurrences(of: "WHO", with: "owner:Zx9-very%25secret"), sshHost: nil, for: project)
+            let script = assistant.readOnlyUserScript(for: link).replacingOccurrences(of: "<choose a password>", with: "chosen")
+            try await run(script.split(separator: "\n").filter { !$0.hasPrefix("--") }.map(String.init))
+            let reader = try await assistant.connectDatabase(string.replacingOccurrences(of: "WHO", with: "assistant_reader:chosen"), sshHost: nil, for: project)
+            XCTAssertEqual(reader.canWrite, false)
+            let answer = try await assistant.askDatabase("SELECT count(*) FROM payments", of: project)
+            XCTAssertEqual(answer.rows, [["200"]], answer.problem ?? "")
+            try await assistant.disconnectDatabase(of: project)
+            try await run(isPostgres ? ["DROP OWNED BY assistant_reader", "DROP ROLE assistant_reader"] : ["DROP USER assistant_reader"])
+        }
+    }
+
     /// On this Mac's own keychain, under a name that's only for this test.
     func testTheKeychain() throws {
         let keychain = KeychainSecrets(service: "Personal Assistant test \(newID())")

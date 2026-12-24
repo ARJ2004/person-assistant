@@ -56,6 +56,21 @@ jobs:
         run: |
           set -o pipefail
           swift test --skip-build --filter DatabaseKitTests 2>&1 | grep -v "passed (\|started\.$" | tail -150
+      # The same from a terminal, with the Mac's real Keychain.
+      - name: Read a database with pa
+        if: ${{ !cancelled() }}
+        run: |
+          pa() { .build/debug/pa database "$@" --data "$RUNNER_TEMP/pa"; }
+          mkdir -p "$RUNNER_TEMP/orders-code"
+          .build/debug/pa add "Orders Portal" "$RUNNER_TEMP/orders-code" --data "$RUNNER_TEMP/pa"
+          echo "postgresql://owner:Zx9-very%25secret@localhost:$TEST_POSTGRES_PORT/orders" | pa connect "Orders Portal"
+          pa test "Orders Portal" | grep "It works"
+          pa ask "Orders Portal" "SELECT number, card_number FROM invoices" 2>&1 | grep "hides"
+          pa ask "Orders Portal" "SELECT number, status FROM invoices ORDER BY id" | grep "INV-1023 | paid"
+          if pa ask "Orders Portal" "DELETE FROM invoices"; then echo "::error::It ran a change"; exit 1; fi
+          if grep -rq "Zx9-very" "$RUNNER_TEMP/pa"; then echo "::error::The password is in a file"; exit 1; fi
+          pa disconnect "Orders Portal"
+          pa "Orders Portal" | grep "None is connected"
       - name: What the servers said
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP"/servers/*.txt

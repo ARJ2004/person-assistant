@@ -157,7 +157,7 @@ There's no Xcode project: open `Package.swift` in Xcode, or use the command line
 
 ```bash
 swift build                             # everything
-swift test                              # all tests. The ones that need a speech model or a device are skipped
+swift test                              # all tests. The ones that need a speech model, a device or a database server are skipped
 Scripts/build-app.sh debug              # dist/Personal Assistant.app
 swift run pa doctor                     # is Claude Code or Codex there, and signed in?
 swift run pa database "Orders Portal"   # which database a project uses, and whether it's connected
