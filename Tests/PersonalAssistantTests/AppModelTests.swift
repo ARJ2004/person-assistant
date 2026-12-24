@@ -66,7 +66,7 @@ final class AppModelTests: AssistantTestCase {
         let model = AppModel(assistant: assistant)
         let heard = try XCTUnwrap(model.attention.first { $0.meetingID == ids.meeting })
         XCTAssertEqual(model.title(of: heard), "Weekly call")
-        XCTAssertEqual(model.waitingCount(in: ids.hr), 2)
+        XCTAssertEqual(model.waitingCount(in: ids.hr), 3)
     }
 
     func testARunTheUserStoppedIsNotCalledAFault() {

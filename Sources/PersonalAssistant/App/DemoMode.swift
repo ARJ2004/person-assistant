@@ -27,6 +27,8 @@ final class DemoMode {
     }
 
     func begin(_ model: AppModel, quickPaste: QuickPasteController) {
+        model.databasePreview = ids.map(DatabasePreview.init)
+        model.refresh()
         if let rehearsal = Rehearsal.fromArguments() { return rehearsal.begin(model) }
         guard let pictures, let ids else { return }
         try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
@@ -61,7 +63,7 @@ final class DemoMode {
             try? await Task.sleep(for: .milliseconds(700))
             if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
             quickPaste.hide()
-            for (title, view, height) in [("tall-report", AnyView(RequestView(requestID: ids.report)), 3400.0), ("tall-meeting", AnyView(MeetingView(meetingID: ids.meeting)), 1300),
+            for (title, view, height) in [("tall-report", AnyView(RequestView(requestID: ids.report)), 4300.0), ("tall-meeting", AnyView(MeetingView(meetingID: ids.meeting)), 1300),
                                           ("tall-change", AnyView(RequestView(requestID: ids.change)), 1500)] {
                 let frame = NSRect(x: 0, y: 0, width: 1048, height: height)
                 let tall = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -103,6 +105,11 @@ final class DemoMode {
             try? await Task.sleep(for: .milliseconds(600))
             Self.capture(window, to: pictures.appendingPathComponent("narrow-\(title).png"))
         }
+        model.askingDatabase = DatabaseAsk(project: project)
+        try? await Task.sleep(for: .milliseconds(900))
+        if let sheet = window.attachedSheet { Self.capture(sheet, to: pictures.appendingPathComponent("narrow-database-sheet.png")) } else { print("demo: no sheet") }
+        model.askingDatabase = nil
+        try? await Task.sleep(for: .milliseconds(500))
         model.pretend(ShellPictures.signedOut, for: .claudeCode)
         for (title, screen) in ShellPictures.longWords(model, project: project) + [("long-home", .home), ("signed-out-new-chat", .chat(nil))] {
             model.screen = screen
@@ -120,7 +127,7 @@ final class DemoMode {
 
     private func extraViews(_ model: AppModel) -> [(String, AnyView)] {
         [("first-start", AnyView(FirstStartView().frame(width: 880, height: 620))),
-         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))] + ShellPictures.views(model)
+         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))] + (ids.map { DatabasePictures.views(model, $0) } ?? []) + ShellPictures.views(model)
     }
 
     /// Asks the window server, so the picture is what a person would see.

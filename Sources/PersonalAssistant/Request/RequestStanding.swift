@@ -63,12 +63,19 @@ struct WorkingBar: View {
             }
         } else {
             StandingBar(title: title, detail: "You can do something else. It carries on, also when this window is closed.") {
-                if let watch { LiveLine(live: model.current(watch), stop: stop) } else {
+                if let watch { LiveLine(live: live(watch), stop: stop) } else {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                     stopButton
                 }
             }
         }
+    }
+
+    /// A look-up that's running says more than what the program did last.
+    private func live(_ watch: RunWatch) -> LiveRun {
+        var live = model.current(watch)
+        if let lookup = details.lookups.last, lookup.state == .waiting { live.activity = lookup.headline }
+        return live
     }
 
     /// The program is at work, whatever the last look at it said.
@@ -195,6 +202,11 @@ struct UnderWayStep: View {
 
     var body: some View {
         ClientWords(details: details)
+        if !details.lookups.isEmpty {
+            AsideSection(title: "Looked up in the database") {
+                VStack(spacing: 6) { ForEach(details.lookups) { LookupRow(lookup: $0) } }
+            }.padding(.top, 10)
+        }
         if details.state != .stuck { next.padding(.top, 10) }
     }
 

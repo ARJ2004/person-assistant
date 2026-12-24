@@ -26,6 +26,12 @@ final class AppModel {
     /// A problem to show in an alert.
     var problem: String?
     var isAddingProject = false
+    /// The project whose database is being connected, in a sheet.
+    var askingDatabase: DatabaseAsk?
+    /// What each project's files say about its database.
+    var databaseGuesses: [RowID: [DatabaseGuess]] = [:]
+    /// Made-up databases, for pictures alone. Nil in the app people use.
+    @ObservationIgnored var databasePreview: DatabasePreview?
 
     private(set) var settings: AppSettings
     private(set) var projects: [Project] = []
@@ -75,11 +81,11 @@ final class AppModel {
             // One that's still being saved is newer than what the store has.
             if savesLeft == 0 { settings = store.appSettings() }
             projects = try store.projects()
-            attention = try store.attention()
+            attention = try store.attention() + (databasePreview?.items ?? [])
             itemProjects = Dictionary(uniqueKeysWithValues: attention.compactMap { item in
                 (item.projectID ?? request(item.requestID)?.projectID).map { (item.id, $0) }
             })
-            let waiting = Set(attention.compactMap(\.requestID))
+            let waiting = Set(attention.filter { $0.kind != .database }.compactMap(\.requestID))
             working = try store.requests(states: [.preparing, .investigating, .changing]).filter { !waiting.contains($0.id) }
             drafts = try store.requests(states: [.draft])
             recent = try store.requests(states: [.done, .declined, .cancelled, .approved], limit: 12)
@@ -193,7 +199,10 @@ final class AppModel {
 
     /// Goes to the screen where an item is dealt with.
     func open(_ item: AttentionItem) {
-        if let request = item.requestID { screen = .request(request) } else if let meeting = item.meetingID {
+        if item.kind == .database, let project = projectID(of: item) {
+            // One that's connected already has a problem, and that's dealt with in the settings.
+            if databaseLink(of: project) == nil { askingDatabase = DatabaseAsk(project: project) } else { screen = .projectSettings(project) }
+        } else if let request = item.requestID { screen = .request(request) } else if let meeting = item.meetingID {
             screen = .meeting(meeting)
         } else if item.kind == .guide || item.dedupeKey.hasPrefix("setup:"), let project = item.projectID {
             screen = .projectSettings(project)

@@ -10,33 +10,47 @@ struct ReportStep: View {
     let watch: RunWatch?
     @State private var hasMovedOn = false
     @State private var clashes: [Clash] = []
+    @State private var again = LookedAgain()
+    /// The look-up a claim's button went to.
+    @State private var wantedLookup: String?
 
     private enum Part: String, CaseIterable, Identifiable {
-        case request = "1. Request", today = "2. Today", change = "3. What would change", options = "4. Options",
+        case request = "1. Request", today = "2. Today", data = "In the database now", change = "3. What would change", options = "4. Options",
              test = "5. Test and undo", reply = "6. Reply", more = "Ask more"
         var id: String { rawValue }
     }
 
     var body: some View {
-        let drafts = WorkDrafts.shared.request(details.request.id)
+        let drafts = WorkDrafts.shared.request(details.request.id), database = databasePart
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    top(reader)
+                    top(reader, hasDatabase: database != nil)
                     notices
-                    parts(drafts)
+                    parts(drafts, database: database)
                     AskMorePart(details: details, watch: watch).id(Part.more)
                     ReportPart(title: "So far") {
-                        RequestTimeline(events: details.timeline)
+                        RequestTimeline(events: details.timeline, lookups: details.lookups)
                         if !details.files.isEmpty { RequestFiles(files: details.files) }
                     }
                 }
                 .padding(.horizontal, 36).padding(.bottom, 36).frame(maxWidth: 1240, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .environment(\.showLookup) { label in
+                wantedLookup = label
+                // After the list it may be in has opened.
+                Task { reader.scrollTo(DatabaseNow.place(label), anchor: .top) }
+            }
             .onChange(of: drafts.askRequests) { withAnimation(nil) { reader.scrollTo(Part.more, anchor: .top) } }
         }
-        .task(id: report.id) { await look() }
+        .task(id: report.id) {
+            again = LookedAgain()
+            await look()
+        }
+        .task(id: details.request.projectID) {
+            if details.databaseLink == nil, details.state == .reportReady, let project = details.request.projectID { await model.findDatabase(of: project) }
+        }
         .task(id: model.revision) {
             let assistant = model.assistant, id = details.request.id
             clashes = await Task.detached { assistant.clashes(of: id) }.value
@@ -49,12 +63,47 @@ struct ReportStep: View {
         hasMovedOn = await model.assistant.codeHasChanged(since: report, project: project)
     }
 
-    private func top(_ reader: ScrollViewProxy) -> some View {
+    // MARK: The database
+
+    private var databasePart: DatabasePartState? {
+        guard let project = details.request.projectID else { return nil }
+        return .of(details, guesses: model.databaseGuesses[project] ?? [], isDeclined: model.isDatabaseDeclined(project))
+    }
+
+    @ViewBuilder private func databaseSection(_ part: DatabasePartState) -> some View {
+        switch part {
+        case .findings(let findings):
+            ReportPart(title: "In the database now", note: "What the app's look-ups brought back. It only reads.") {
+                DatabaseNow(findings: findings, link: details.databaseLink, again: again, wanted: wantedLookup, lookAgain: lookAgain)
+            }
+        case .missing(let reason):
+            ReportPart(title: "In the database now") { DatabaseMissing(reason: reason) { connectOrLook(reason) } }
+        }
+    }
+
+    private func lookAgain() {
+        again.isLooking = true
+        let id = details.request.id
+        Task {
+            var result = LookedAgain(at: Date())
+            do { result.differences = try await model.lookAgain(id) } catch { result.problem = error.localizedDescription }
+            again = result
+        }
+    }
+
+    private func connectOrLook(_ reason: DatabaseMissing.Reason) {
+        let id = details.request.id
+        if reason == .notLookedAt { model.perform { try await model.assistant.investigateWithDatabase(id) } } else if let project = details.request.projectID {
+            model.askingDatabase = DatabaseAsk(project: project, request: id)
+        }
+    }
+
+    private func top(_ reader: ScrollViewProxy, hasDatabase: Bool) -> some View {
         let sure = details.claims.filter { $0.verdict == .confirmed }.count
         let unsure = details.claims.filter { $0.verdict == .notConfirmed }.count
         return MainAndActions {
             WrappingRow(spacing: 18, lineSpacing: 4) {
-                ForEach(Part.allCases) { part in
+                ForEach(Part.allCases.filter { $0 != .data || hasDatabase }) { part in
                     Button(part.rawValue) { reader.scrollTo(part, anchor: .top) }.buttonStyle(.textLink).font(.control)
                 }
             }
@@ -100,7 +149,7 @@ struct ReportStep: View {
         }
     }
 
-    @ViewBuilder private func parts(_ drafts: RequestDrafts) -> some View {
+    @ViewBuilder private func parts(_ drafts: RequestDrafts, database: DatabasePartState?) -> some View {
         ReportPart(title: "1. The request") {
             Text(verbatim: report.body.oneLine).font(.system(size: 17, weight: .semibold)).lineSpacing(4).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -109,6 +158,7 @@ struct ReportStep: View {
         ReportPart(title: "2. How it works today", note: "Click a file to open it at that line in your editor.") {
             ClaimList(claims: claims(report.body.today), projectID: details.request.projectID)
         }.id(Part.today)
+        if let database { databaseSection(database).id(Part.data) }
         ReportPart(title: "3. What would change") {
             ChangeList(changes: report.body.changes, claims: claims, projectID: details.request.projectID)
             let rest = leftOver
@@ -167,15 +217,20 @@ struct ClaimFiles: View {
     let projectID: RowID?
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            ForEach(lookups, id: \.self) { LookupButton(label: $0) }
             ForEach(places, id: \.self) { place in
                 FileButton(path: place.file, line: place.line, projectID: projectID, quote: place.quote)
                 if place.matches == false { Text("The quote isn't there now").font(.small).foregroundStyle(Theme.risk) }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
+    private var lookups: [String] {
+        var seen: Set<String> = []
+        return claims.flatMap(\.evidence).compactMap(\.lookupLabel).filter { seen.insert($0).inserted }
+    }
     private var places: [Evidence] {
         var seen: Set<String> = []
-        return claims.flatMap(\.evidence).filter { seen.insert("\($0.file):\($0.line)").inserted }.prefix(5).map { $0 }
+        return claims.flatMap(\.evidence).filter { $0.lookupLabel == nil && seen.insert("\($0.file):\($0.line)").inserted }.prefix(5).map { $0 }
     }
 }
 
