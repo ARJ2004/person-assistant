@@ -57,12 +57,26 @@ struct WorkingBar: View {
     }
 
     var body: some View {
-        StandingBar(title: title, detail: "You can do something else. It carries on, also when this window is closed.") {
-            if let watch {
-                LiveLine(live: model.current(watch)) { model.perform { try await model.assistant.stop(details.request.id) } }
-            } else { ProgressView().controlSize(.small) }
+        if let trouble = model.trouble(with: model.engine(of: details.project)), !isRunning {
+            StandingBar(title: trouble.need, detail: trouble.why, needsUser: !trouble.endsByItself) { stopButton } more: {
+                EngineFix(trouble: trouble, isMain: true)
+            }
+        } else {
+            StandingBar(title: title, detail: "You can do something else. It carries on, also when this window is closed.") {
+                if let watch { LiveLine(live: model.current(watch), stop: stop) } else {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    stopButton
+                }
+            }
         }
     }
+
+    /// The program is at work, whatever the last look at it said.
+    private var isRunning: Bool { watch.map { model.live[$0.runID] != nil } ?? false }
+    private var stopButton: some View {
+        Button(action: stop) { Label("Stop", systemImage: "stop.fill") }.buttonStyle(.small).help("Stops this. What was found so far is saved.")
+    }
+    private func stop() { model.perform { try await model.assistant.stop(details.request.id) } }
 }
 
 struct StuckBar: View {
@@ -76,16 +90,16 @@ struct StuckBar: View {
 
     var body: some View {
         let missing = details.missingFolders.first
+        let isInSettings = missing == nil && reason.localizedCaseInsensitiveContains("settings of") && details.project != nil
+        let again = details.item(.stuck)?.isUsersStop == true ? "Carry on" : "Try again"
         StandingBar(title: reason, detail: details.item(.stuck)?.why ?? "What was found so far is saved.", needsUser: true) {
             if let missing {
                 Button("Choose folder…") { choose(insteadOf: missing) }.buttonStyle(.main)
-                Button("Try again", action: tryAgain).buttonStyle(.normal).disabled(isTrying)
-            } else {
-                Button("Try again", action: tryAgain).buttonStyle(.main).disabled(isTrying)
+            } else if isInSettings, let project = details.project {
+                Button("Project settings") { model.screen = .projectSettings(project.id) }.buttonStyle(.main)
             }
-            if reason.localizedCaseInsensitiveContains("settings of"), let project = details.project {
-                Button("Project settings") { model.screen = .projectSettings(project.id) }.buttonStyle(.normal)
-            }
+            Button(isTrying ? "Starting…" : again, action: tryAgain)
+                .buttonStyle(AppButtonStyle(kind: missing != nil || isInSettings ? .normal : .main)).disabled(isTrying)
         }
     }
 
@@ -149,7 +163,7 @@ struct DraftStep: View {
                  : "Is this the right project? The work starts in its folders.")
                 .font(.control).foregroundStyle(Theme.second)
             WrappingRow {
-                Button("Start") { start() }.buttonStyle(.main).keyboardShortcut(.return, modifiers: .command)
+                Button(isStarting ? "Starting…" : "Start") { start() }.buttonStyle(.main).keyboardShortcut(.return, modifiers: .command)
                     .disabled(details.request.projectID == nil || details.sources.isEmpty || isStarting)
                 if let openDraft {
                     Button("Change the message") { openDraft(details.request.id) }.buttonStyle(.normal)
@@ -186,7 +200,7 @@ struct UnderWayStep: View {
 
     private var next: some View {
         AsideSection(title: "What happens next") {
-            PointList(points: details.brief == nil
+            PointList(points: details.state == .preparing
                       ? ["The app sorts the message and looks through the project, without changing anything.",
                          "If something isn't clear, it asks you up to three questions.",
                          "You check the brief before the investigation starts."]

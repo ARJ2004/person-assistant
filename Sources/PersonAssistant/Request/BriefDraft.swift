@@ -2,8 +2,8 @@ import AssistantCore
 import Foundation
 
 /// The brief as the user is changing it. Rows keep an id of their own, so typing in one doesn't move the others.
-struct BriefDraft: Equatable {
-    struct Row: Identifiable, Equatable {
+struct BriefDraft: Codable, Equatable {
+    struct Row: Codable, Identifiable, Equatable {
         let id: UUID
         var text: String
         var isGuess = false

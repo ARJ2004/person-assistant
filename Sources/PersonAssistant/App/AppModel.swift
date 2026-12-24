@@ -38,9 +38,15 @@ final class AppModel {
     /// What each run is doing, by run id. A running check of a change uses the change's id.
     private(set) var live: [RowID: LiveRun] = [:]
     private(set) var probes: [EngineID: EngineProbe] = [:]
+    /// Engines that are being looked at right now.
+    private(set) var checking: Set<EngineID> = []
     /// Goes up after each saved change, so a detail screen knows to read again.
     private(set) var revision = 0
+    /// The project of each open item, so counting them in the sidebar reads nothing.
+    private var itemProjects: [RowID: RowID] = [:]
     @ObservationIgnored private var isRefreshing = false
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var savesLeft = 0
     @ObservationIgnored var onAttention: (([AttentionItem]) -> Void)?
 
     init(assistant: Assistant) {
@@ -66,9 +72,13 @@ final class AppModel {
 
     func refresh() {
         do {
-            settings = store.appSettings()
+            // One that's still being saved is newer than what the store has.
+            if savesLeft == 0 { settings = store.appSettings() }
             projects = try store.projects()
             attention = try store.attention()
+            itemProjects = Dictionary(uniqueKeysWithValues: attention.compactMap { item in
+                (item.projectID ?? request(item.requestID)?.projectID).map { (item.id, $0) }
+            })
             let waiting = Set(attention.compactMap(\.requestID))
             working = try store.requests(states: [.preparing, .investigating, .changing]).filter { !waiting.contains($0.id) }
             drafts = try store.requests(states: [.draft])
@@ -86,8 +96,26 @@ final class AppModel {
     func request(_ id: RowID?) -> Request? { id.flatMap { try? store.request($0) } }
 
     /// The project an item belongs to, also when it's about a request or a meeting.
-    func projectID(of item: AttentionItem) -> RowID? { item.projectID ?? request(item.requestID)?.projectID }
+    func projectID(of item: AttentionItem) -> RowID? { itemProjects[item.id] ?? item.projectID }
     func waitingCount(in project: RowID) -> Int { attention.filter { projectID(of: $0) == project }.count }
+
+    /// What an item is about: the request's or the meeting's own name.
+    func title(of item: AttentionItem) -> String {
+        if let request = request(item.requestID) { return store.name(of: request) }
+        if let id = item.meetingID, let meeting = meetings.first(where: { $0.id == id }) { return meeting.title }
+        return item.need
+    }
+
+    /// False for a screen about something that was deleted.
+    func exists(_ screen: Screen) -> Bool {
+        switch screen {
+        case .home, .history, .meetings, .settings, .chat(nil): true
+        case .project(let id), .projectSettings(let id): project(id) != nil
+        case .request(let id): request(id) != nil
+        case .chat(let id?): chats.contains { $0.id == id }
+        case .meeting(let id): meetings.contains { $0.id == id }
+        }
+    }
 
     /// What a request, chat or meeting is doing now, in plain words. Nil when nothing is running for it.
     func activity(of owner: RowID) -> LiveRun? {
@@ -95,8 +123,7 @@ final class AppModel {
             return (try? store.changes(of: owner))?.last.flatMap { live[$0.id] }
         }
         if let found = live[run.id] { return found }
-        let isPaused = attention.contains { $0.dedupeKey == "engine:\(run.engine.rawValue)" }
-        return LiveRun(activity: isPaused ? "Waiting for \(run.engine.programName)" : "Waiting for a free slot", text: "", startedAt: run.queuedAt)
+        return LiveRun(activity: engineItem(run.engine) != nil ? "Waiting for \(run.engine.programName)" : "Waiting for a free slot", text: "", startedAt: run.queuedAt)
     }
 
     // MARK: Doing
@@ -112,10 +139,57 @@ final class AppModel {
         var next = settings
         change(&next)
         settings = next
-        perform { [next] in try await self.assistant.save(next) }
+        // One after the other. Two at once could reach the disk in the wrong order and undo the newer one.
+        let before = saving
+        savesLeft += 1
+        saving = Task { [next] in
+            await before?.value
+            do { try await assistant.save(next) } catch { problem = error.localizedDescription }
+            savesLeft -= 1
+        }
     }
 
-    func checkEngine(_ engine: EngineID) async { probes[engine] = await assistant.check(engine) }
+    func settingsSaved() async { await saving?.value }
+
+    // MARK: Claude Code and Codex
+
+    func checkEngine(_ engine: EngineID) async {
+        // A program the user has just chosen has to be saved before it can be looked at.
+        await saving?.value
+        checking.insert(engine)
+        let probe = await assistant.check(engine)
+        checking.remove(engine)
+        probes[engine] = probe
+    }
+
+    /// Looks again, and lets waiting work go on when it can.
+    func retryEngine(_ engine: EngineID) async {
+        await checkEngine(engine)
+        let failure = probes[engine]?.failure
+        // With a new problem, such as signed out after it was installed, the item has to say the new thing.
+        if failure == nil || known(engine).map({ $0.failure != failure }) == true { await assistant.tryAgain(engine) }
+    }
+
+    /// After the user was away, most likely in Terminal. A plan limit ends by itself, so it isn't tried each time.
+    func lookAtEnginesAgain() {
+        for engine in EngineID.allCases where !checking.contains(engine) {
+            let isWaiting = known(engine)?.endsByItself == false
+            if isWaiting || probes[engine]?.isReady == false { Task { await retryEngine(engine) } }
+        }
+    }
+
+    func engineItem(_ engine: EngineID) -> AttentionItem? { attention.first { $0.dedupeKey == "engine:\(engine.rawValue)" } }
+    private func known(_ engine: EngineID) -> EngineTrouble? { engineItem(engine).flatMap { EngineTrouble($0) } }
+    /// What keeps an engine from working now. Nil while it's ready, or not looked at yet.
+    func trouble(with engine: EngineID) -> EngineTrouble? {
+        // The newest look counts, except that a plan limit doesn't show in it.
+        if let failure = probes[engine]?.failure {
+            return EngineTrouble(engine: engine, failure: failure)
+        }
+        return known(engine).flatMap { $0.endsByItself || probes[engine] == nil ? $0 : nil }
+    }
+    /// For pictures of states this machine isn't in.
+    func pretend(_ probe: EngineProbe?, for engine: EngineID) { probes[engine] = probe }
 
     /// Goes to the screen where an item is dealt with.
     func open(_ item: AttentionItem) {

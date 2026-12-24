@@ -35,7 +35,7 @@ struct ChatList: View {
             if !model.chats.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.third).accessibilityHidden(true)
-                    TextField("Search chats", text: Binding(get: { words }, set: { words = $0 })).textFieldStyle(.plain).font(.control).onExitCommand { words = "" }
+                    TextField("Search chats", text: Binding(get: { words }, set: { words = $0 }), prompt: Text.prompt("Search chats")).textFieldStyle(.plain).font(.control).onExitCommand { words = "" }
                     if !words.isEmpty { SymbolButton("Clear the search", symbol: "xmark.circle.fill") { words = "" } }
                 }
                 .padding(.horizontal, 9).frame(height: 30).background(Theme.panel, in: RoundedRectangle(cornerRadius: 6))
@@ -77,6 +77,7 @@ struct ChatList: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
             .background(isOn ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(RoundedRectangle(cornerRadius: 6))
+            .hoverShade().help(chat.title)
         }
         .buttonStyle(.plain).accessibilityAddTraits(isOn ? [.isSelected] : [])
         .contextMenu {

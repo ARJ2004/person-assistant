@@ -39,13 +39,14 @@ struct NewChatScreen: View {
                     }
                     Text("\(engine.subscriptionName) reads this project's code to answer. It can't change files or run commands, and it uses your own subscription through \(engine.programName).")
                         .font(.reading).lineSpacing(3).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
+                    if let trouble = model.trouble(with: engine) { EngineNotice(trouble: trouble) }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Some ways to start").font(.controlStrong).padding(.top, 8)
                         ForEach(Self.starts, id: \.self) { question in
                             Button { send(question, in: project) } label: {
                                 Text(question).font(.reading).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
                                     .padding(.horizontal, 13).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle()).ledgerPanel()
+                                    .contentShape(Rectangle()).ledgerPanel().hoverShade()
                             }.buttonStyle(.plain).disabled(isStarting)
                         }
                     }

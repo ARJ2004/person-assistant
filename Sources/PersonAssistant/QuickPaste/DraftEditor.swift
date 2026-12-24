@@ -40,8 +40,13 @@ final class DraftEditor {
     /// Told each time the draft being edited changes, so the paste window can find it again after a restart.
     @ObservationIgnored var onChangeOfDraft: (RowID?) -> Void = { _ in }
 
+    /// Every editor that's open, so quitting in the middle of a word loses nothing.
+    private static let open = NSHashTable<DraftEditor>.weakObjects()
+    static func saveAll() { for editor in open.allObjects where editor.saving != nil { editor.save() } }
+
     init(model: AppModel, project: RowID? = nil) {
         self.model = model
+        defer { Self.open.add(self) }
         startProject = project
         isLoading = true
         projectID = project

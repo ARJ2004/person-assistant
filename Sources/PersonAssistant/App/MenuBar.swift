@@ -6,12 +6,15 @@ import SwiftUI
 struct MenuBarLabel: View {
     let count: Int
     var isRecording = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         HStack(spacing: 4) {
             if isRecording { Image(systemName: "record.circle") } else { Image(nsImage: Self.icon) }
             if count > 0 { Text("\(count)") }
         }
+        // The label is always there, also when the app starts with its window closed.
+        .onAppear { MainWindowOpener.open = { openWindow(id: "main") } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Person Assistant\(isRecording ? ", recording a meeting" : ""), \(count == 0 ? "nothing needs you" : "\(count) need your attention")")
     }
@@ -56,14 +59,16 @@ struct MenuBarContent: View {
             MenuButton(title: "Open Person Assistant") { go {} }
             MenuButton(title: "Settings", detail: "⌘,") { go { model.screen = .settings } }
             line
-            MenuButton(title: "Quit", detail: "⌘Q") { close(); NSApp.terminate(nil) }
+            if delegate.isFinishing {
+                Text("Quits by itself when the running work is done.").font(.small).foregroundStyle(Theme.second)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.bottom, 4)
+            }
+            MenuButton(title: delegate.isFinishing ? "Quit now" : "Quit", detail: "⌘Q") { close(); NSApp.terminate(nil) }
         }
         .padding(6).frame(width: 340).background(Theme.panel).foregroundStyle(Theme.ink)
         .background(WindowFinder(window: $window))
         .onChange(of: model.revision, initial: true) {
-            titles = Dictionary(uniqueKeysWithValues: model.attention.compactMap { item in
-                (model.request(item.requestID)).map { (item.id, model.store.name(of: $0)) }
-            })
+            titles = Dictionary(uniqueKeysWithValues: model.attention.prefix(6).map { ($0.id, model.title(of: $0)) })
         }
     }
 
@@ -86,11 +91,11 @@ private struct MenuItemRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: item.kind.symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.onMarker)
+                Image(systemName: item.symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.onMarker)
                     .frame(width: 18, height: 18).background(Theme.marker, in: RoundedRectangle(cornerRadius: 3))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(.controlStrong).lineLimit(2).multilineTextAlignment(.leading)
-                    Waited(since: item.createdAt, prefix: "\(item.kind.shortLabel), waiting").font(.small).foregroundStyle(Theme.second)
+                    Waited(since: item.createdAt, prefix: "\(item.shortLabel), waiting").font(.small).foregroundStyle(Theme.second)
                 }
                 Spacer(minLength: 0)
             }

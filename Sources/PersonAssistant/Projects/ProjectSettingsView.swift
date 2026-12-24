@@ -48,7 +48,7 @@ struct ProjectSettingsView: View {
 
     private func nameAndFolders(_ project: Project) -> some View {
         SettingsSection(title: "Name and folders", note: "Renaming changes nothing on disk.") {
-            Field(title: "Name") { SavingField(value: project.name) { name in change { $0.name = name } } }.frame(maxWidth: 320)
+            Field(title: "Name") { SavingField(value: project.name, isRequired: true) { name in change { $0.name = name } } }.frame(maxWidth: 320)
             Field(title: "Words clients use for it", note: "The app suggests this project when a message has these words. Separate them with commas.") {
                 SavingField(prompt: "orders, purchase order, delivery", value: project.words) { words in change { $0.words = words } }
             }.frame(maxWidth: 560)

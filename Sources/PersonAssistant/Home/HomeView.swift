@@ -10,7 +10,16 @@ struct HomeView: View {
 
     var body: some View {
         ScreenScroll {
-            if showsStart, let first { EmptyHome(editor: first, projectID: projectID) } else { lists }
+            VStack(alignment: .leading, spacing: 18) {
+                if let project = model.project(projectID) {
+                    HStack(alignment: .top, spacing: 12) {
+                        Text(verbatim: project.name).font(.screenTitle).lineLimit(2).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        Button("Project settings") { model.screen = .projectSettings(project.id) }.buttonStyle(.small)
+                    }
+                }
+                if showsStart, let first { EmptyHome(editor: first, projectID: projectID) } else { lists }
+            }
         }
         .onChange(of: model.revision, initial: true) {
             page = HomePage(model, project: projectID)
@@ -34,7 +43,7 @@ struct HomeView: View {
                 RequestSection(title: "Approved, to finish", note: "Do the work or start the change, then mark it done", rows: page.approved)
             }
             if !page.drafts.isEmpty { DraftSection(rows: page.drafts) }
-            if !page.done.isEmpty { RequestSection(title: "Done", rows: page.done, linksToAll: true) }
+            if !page.done.isEmpty { RequestSection(title: "Finished", rows: page.done, linksToAll: true) }
         }
     }
 }
@@ -56,17 +65,14 @@ struct SectionHead<Trailing: View>: View {
 private struct WaitingSection: View {
     let rows: [HomePage.Waiting]
     let projectID: RowID?
-    @Environment(AppModel.self) private var model
     @Environment(\.isNarrow) private var isNarrow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHead(title: title, isScreenTitle: true) {
+            SectionHead(title: "Needs your attention", isScreenTitle: projectID == nil) {
                 WaitingCount(count: rows.count)
                 Spacer(minLength: 8)
-                if let projectID {
-                    Button("Project settings") { model.screen = .projectSettings(projectID) }.buttonStyle(.small)
-                } else if rows.count > 1 && !isNarrow {
+                if rows.count > 1 && !isNarrow {
                     Text("What blocks work comes first, then the longest wait").font(.control).foregroundStyle(Theme.second)
                         .lineLimit(1).layoutPriority(-1)
                 }
@@ -77,21 +83,18 @@ private struct WaitingSection: View {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         if index > 0 { Rule() }
-                        WaitingRow(row: row, isFirst: index == 0)
+                        WaitingRow(row: row, isFirst: index == 0, showsProject: projectID == nil)
                     }
                 }.ledgerPanel()
             }
         }
-    }
-    private var title: String {
-        guard let name = model.project(projectID)?.name else { return "Needs your attention" }
-        return "Needs your attention, \(name)"
     }
 }
 
 private struct WaitingRow: View {
     let row: HomePage.Waiting
     let isFirst: Bool
+    let showsProject: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.isNarrow) private var isNarrow
 
@@ -100,10 +103,10 @@ private struct WaitingRow: View {
             if !isNarrow { labels.frame(width: 156, alignment: .leading) }
             VStack(alignment: .leading, spacing: 4) {
                 if isNarrow { labels }
-                Text(row.title).font(.system(size: isFirst ? 17 : 15, weight: .semibold))
+                Text(row.title).font(.system(size: isFirst ? 17 : 15, weight: .semibold)).lineLimit(4)
                 Text(row.detail).font(.reading)
                 if !row.why.isEmpty { Text(row.why).font(.control).foregroundStyle(Theme.second) }
-                if case .engine(let problem) = row.action { EngineFix(problem: problem, isMain: isFirst).padding(.top, 6) }
+                if case .engine(let trouble) = row.action { EngineFix(trouble: trouble, isMain: isFirst).padding(.top, 6) }
                 if case .guideLine = row.action { guideButtons.padding(.top, 6) }
             }
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
@@ -116,15 +119,20 @@ private struct WaitingRow: View {
         }
         .padding(.horizontal, 20).padding(.vertical, isFirst ? 20 : 15)
         .background(isFirst ? Theme.markerSoft : .clear)
+        // The whole row works like its button, which is what the keyboard and VoiceOver use.
+        .contentShape(Rectangle())
+        .onTapGesture { if opens { model.open(row.item) } }
+        .hoverShade(radius: 0, isOn: opens)
         .accessibilityElement(children: .contain)
     }
 
+    private var opens: Bool { if case .open = row.action { true } else { false } }
     private var labels: some View {
         VStack(alignment: .leading, spacing: 5) {
-            WaitingTag(title: row.item.kind.shortLabel, symbol: row.item.kind.symbol)
+            WaitingTag(title: row.item.shortLabel, symbol: row.item.symbol)
             HStack(spacing: 12) {
-                Text(row.project).font(.control).foregroundStyle(Theme.second)
-                if isNarrow { waited }
+                if showsProject { Text(row.project).font(.control).foregroundStyle(Theme.second).lineLimit(isNarrow ? 1 : 2) }
+                if isNarrow { waited.fixedSize() }
             }
         }
     }
@@ -138,35 +146,6 @@ private struct WaitingRow: View {
         }
     }
     private func settle(_ add: Bool) { model.perform { try model.assistant.settleGuideLine(row.item, add: add) } }
-}
-
-/// The command that fixes Claude Code or Codex, and a button to go on.
-struct EngineFix: View {
-    let problem: EngineProblem
-    var isMain = false
-    @Environment(AppModel.self) private var model
-    @State private var isTrying = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let command = problem.action {
-                TerminalCommand(command: command)
-            }
-            HStack(spacing: 8) {
-                Button(isTrying ? "Trying…" : "Try again", action: tryAgain)
-                    .buttonStyle(AppButtonStyle(kind: isMain ? .main : .normal)).disabled(isTrying)
-                if problem.action != nil { Button("Open Terminal", action: openTerminal).buttonStyle(.normal) }
-            }
-        }
-    }
-    private func tryAgain() {
-        isTrying = true
-        model.perform {
-            defer { isTrying = false }
-            await model.checkEngine(problem.engine)
-            await model.assistant.tryAgain(problem.engine)
-        }
-    }
 }
 
 // MARK: Working
@@ -204,11 +183,11 @@ private struct WorkingRow: View {
             Button { model.screen = .request(row.id) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     if isNarrow { labels }
-                    Text(row.title).font(.readingStrong)
+                    Text(row.title).font(.readingStrong).lineLimit(3)
                     Text(now?.activity ?? "Getting started").font(.control).foregroundStyle(Theme.second)
                 }
                 .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).hoverShade(radius: 4)
             }.buttonStyle(.plain)
             if !isNarrow {
                 Group {

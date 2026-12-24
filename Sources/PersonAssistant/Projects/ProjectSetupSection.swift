@@ -10,7 +10,7 @@ struct ProjectSetupSection: View {
     @State private var guideFile: URL?
     @State private var guide = ""
     @State private var isRunning = false
-    @State private var isEditing = false
+    private var isEditing: Bool { WorkDrafts.shared.guides[project.id]?.isByHand == true }
 
     var body: some View {
         SettingsSection(title: "Project guide", note: "A short text about this project. Every request in it uses the guide.") {
@@ -21,7 +21,7 @@ struct ProjectSetupSection: View {
                     GuideReview(project: project, draft: .init(guide: draft.guide, commands: draft.commands, words: draft.words), current: guideFile)
                 }
             } else if isEditing {
-                GuideReview(project: project, draft: .init(guide: guide), current: guideFile, cancel: { isEditing = false })
+                GuideReview(project: project, draft: .init(guide: guide), current: guideFile, cancel: { WorkDrafts.shared.guides[project.id] = nil })
             } else { saved }
         }
         .onChange(of: model.revision, initial: true, load)
@@ -53,7 +53,9 @@ struct ProjectSetupSection: View {
         }
         HStack(spacing: 8) {
             Button(guideFile == nil ? "Run setup" : "Run setup again", action: start).buttonStyle(.normal)
-            Button(guideFile == nil ? "Write it myself" : "Edit the guide") { isEditing = true }.buttonStyle(.normal)
+            Button(guideFile == nil ? "Write it myself" : "Edit the guide") {
+                WorkDrafts.shared.guides[project.id] = GuideTyping(isByHand: true)
+            }.buttonStyle(.normal)
             if let guideFile { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([guideFile]) }.buttonStyle(.quiet) }
         }
         Text("Setup uses your plan. It changes nothing in the folders until you save the guide.").font(.control).foregroundStyle(Theme.second)
@@ -77,9 +79,17 @@ private struct SetupQuestions: View {
     let project: Project
     let questions: [QuestionDraft]
     @Environment(AppModel.self) private var model
-    @State private var answers: [Int: String] = [:]
-    @State private var typed: [Int: String] = [:]
     @State private var isSending = false
+
+    /// Kept outside, so looking something up in another screen loses no answer.
+    private var typing: SetupTyping {
+        get {
+            let texts = questions.map(\.text)
+            guard let kept = WorkDrafts.shared.setups[project.id], kept.questions == texts else { return SetupTyping(questions: texts) }
+            return kept
+        }
+        nonmutating set { WorkDrafts.shared.setups[project.id] = newValue }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -98,13 +108,14 @@ private struct SetupQuestions: View {
             if !question.depends.isEmpty {
                 Text(question.depends).font(.control).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
             }
-            Picker(question.text, selection: Binding(get: { answers[index] ?? "" }, set: { answers[index] = $0 })) {
+            Picker(question.text, selection: Binding(get: { typing.answers[index] ?? "" }, set: { typing.answers[index] = $0 })) {
                 ForEach(choices(question), id: \.self) { Text($0 == question.suggestion ? "\($0) (suggested)" : $0).tag($0) }
                 Text("Something else").tag(Self.other)
                 Text("Skip this one").tag("")
             }.pickerStyle(.radioGroup).labelsHidden()
-            if answers[index] == Self.other {
-                TextField("Your answer", text: Binding(get: { typed[index] ?? "" }, set: { typed[index] = $0 }), axis: .vertical)
+            if typing.answers[index] == Self.other {
+                TextField("Your answer", text: Binding(get: { typing.typed[index] ?? "" }, set: { typing.typed[index] = $0 }),
+                          prompt: Text.prompt("Your answer"), axis: .vertical)
                     .fieldLook().lineLimit(1...4).frame(maxWidth: 520).accessibilityLabel("Your answer to question \(index + 1)")
             }
         }
@@ -116,13 +127,14 @@ private struct SetupQuestions: View {
     }
     private func send() {
         let list = questions.indices.map { index -> String in
-            let answer = answers[index] == Self.other ? typed[index] ?? "" : answers[index] ?? ""
+            let answer = typing.answers[index] == Self.other ? typing.typed[index] ?? "" : typing.answers[index] ?? ""
             return answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Skip" : answer
         }
         isSending = true
         model.perform {
             defer { isSending = false }
             try await model.assistant.answerSetup(project, answers: list)
+            WorkDrafts.shared.setups[project.id] = nil
         }
     }
 }
@@ -140,10 +152,7 @@ private struct GuideReview: View {
     /// Set when the saved guide is opened for editing by hand. Then there are no commands or words to settle.
     var cancel: (() -> Void)?
     @Environment(AppModel.self) private var model
-    @State private var text = ""
-    @State private var chosen: Set<String> = []
-    @State private var words = ""
-    @State private var inRepository = false
+    @State private var typing = GuideTyping()
     @State private var problem: String?
 
     var body: some View {
@@ -152,15 +161,15 @@ private struct GuideReview: View {
                 WaitingTag(title: "Please check", symbol: "book")
                 Text("Correct anything that's wrong. Short and true beats complete.").font(.reading)
             }
-            TextEditor(text: $text).font(.code).scrollContentBackground(.hidden).padding(8).frame(height: 340)
+            TextEditor(text: $typing.text).font(.code).scrollContentBackground(.hidden).padding(8).frame(height: 340)
                 .background(Theme.panel).clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.control, lineWidth: 1)).accessibilityLabel("Guide")
             if !commands.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Check commands to allow").font(.controlStrong)
                     ForEach(commands, id: \.command) { command in
-                        Toggle(isOn: Binding(get: { chosen.contains(command.command) }, set: { isOn in
-                            if isOn { chosen.insert(command.command) } else { chosen.remove(command.command) }
+                        Toggle(isOn: Binding(get: { typing.chosen.contains(command.command) }, set: { isOn in
+                            if isOn { typing.chosen.insert(command.command) } else { typing.chosen.remove(command.command) }
                         })) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(command.command).font(.code)
@@ -171,24 +180,25 @@ private struct GuideReview: View {
                     Text("The app runs the ticked ones on a separate copy after a change.").font(.small).foregroundStyle(Theme.second)
                 }
             }
-            if cancel == nil { Field(title: "Words clients use for it") { TextField("orders, delivery", text: $words).fieldLook() }.frame(maxWidth: 520) }
-            Picker("Where to keep it", selection: $inRepository) {
+            if cancel == nil { Field(title: "Words clients use for it") { TextField("Words clients use for it", text: $typing.words, prompt: Text.prompt("orders, delivery")).fieldLook() }.frame(maxWidth: 520) }
+            Picker("Where to keep it", selection: $typing.inRepository) {
                 Text("Only on this Mac").tag(false)
                 Text("In the repository, as \(repositoryFile)").tag(true)
             }.pickerStyle(.radioGroup).font(.reading)
-            if inRepository {
+            if typing.inRepository {
                 Text(replaces ? "This replaces what's in \(repositoryFile) now. Git shows the difference." : "This makes a new file. It isn't committed for you.")
                     .font(.control).foregroundStyle(Theme.second)
             }
             if let problem { ProblemNote(text: problem) }
             HStack(spacing: 8) {
                 Button("Save the guide", action: save).buttonStyle(.main).keyboardShortcut("s")
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(typing.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if let cancel { Button("Cancel", action: cancel).buttonStyle(.normal) }
             }
         }
         .padding(18).ledgerPanel()
         .onChange(of: draft, initial: true, fill)
+        .onChange(of: typing) { WorkDrafts.shared.guides[project.id] = typing }
     }
 
     /// What setup found, and what the user already had. Only what they had is ticked by itself.
@@ -202,16 +212,20 @@ private struct GuideReview: View {
     private var replaces: Bool { isInRepository }
 
     private func fill() {
-        text = draft.guide
-        inRepository = isInRepository
-        chosen = Set(project.checkCommands)
-        words = draft.words.isEmpty ? project.words : draft.words.joined(separator: ", ")
+        let isByHand = cancel != nil
+        if let kept = WorkDrafts.shared.guides[project.id], kept.isByHand == isByHand, kept.base == draft.guide, !kept.text.isEmpty {
+            typing = kept
+            return
+        }
+        typing = GuideTyping(base: draft.guide, text: draft.guide, words: draft.words.isEmpty ? project.words : draft.words.joined(separator: ", "),
+                             chosen: Set(project.checkCommands), inRepository: isInRepository, isByHand: isByHand)
     }
     private func save() {
-        let list = cancel == nil ? commands.map(\.command).filter(chosen.contains) : project.checkCommands
+        let list = cancel == nil ? commands.map(\.command).filter(typing.chosen.contains) : project.checkCommands
         do {
-            try model.assistant.saveGuide(text, for: project, inRepository: inRepository, commands: list,
-                                          words: (cancel == nil ? words : project.words).components(separatedBy: ","))
+            try model.assistant.saveGuide(typing.text, for: project, inRepository: typing.inRepository, commands: list,
+                                          words: (cancel == nil ? typing.words : project.words).components(separatedBy: ","))
+            WorkDrafts.shared.guides[project.id] = nil
             cancel?()
         } catch { problem = error.localizedDescription }
     }

@@ -26,6 +26,8 @@ struct AddProjectForm: View {
     @State private var problem: String?
     @State private var added: Project?
     @State private var scan: ProjectScan?
+    @State private var guessedName = ""
+    @State private var isStarting = false
     @FocusState private var isNaming: Bool
 
     var body: some View {
@@ -33,17 +35,18 @@ struct AddProjectForm: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if !step.isEmpty { StepHead(step: step) }
-                    if let added { AddedProject(project: added, scan: scan, folders: folders) } else { form }
-                    if let problem { ProblemNote(text: problem) }
+                    if let added { AddedProject(project: added, scan: scan, folders: folders) { problem = $0 } } else { form }
                 }.padding(.horizontal, 40).padding(.vertical, 26).frame(maxWidth: .infinity, alignment: .leading)
             }
+            // Beside the button that caused it, because the page above can be scrolled away from it.
+            if let problem { ProblemNote(text: problem).padding(.horizontal, 40).padding(.bottom, 12).frame(maxWidth: .infinity, alignment: .leading) }
             StartFoot(note: added == nil ? "Nothing in these folders is changed" : "Setup reads the code and uses your plan. Nothing in the folders is changed.") {
                 if let added {
                     Button("Not now") { done(added.id) }.buttonStyle(.normal).keyboardShortcut(.cancelAction)
-                    Button("Set it up") { setUp(added) }.buttonStyle(.main).keyboardShortcut(.return)
+                    Button(isStarting ? "Starting…" : "Set it up") { setUp(added) }.buttonStyle(.main).keyboardShortcut(.defaultAction).disabled(isStarting)
                 } else {
                     Button(cancelTitle, action: cancel).buttonStyle(.normal).keyboardShortcut(.cancelAction)
-                    Button("Add project", action: add).buttonStyle(.main).keyboardShortcut(.return)
+                    Button("Add project", action: add).buttonStyle(.main).keyboardShortcut(.defaultAction)
                         .disabled(folders.isEmpty || name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -70,9 +73,9 @@ struct AddProjectForm: View {
                 }
             }.modifier(FolderDrop(add: take))
         }
-        Field(title: "Name") { TextField("Orders Portal", text: $name).fieldLook().focused($isNaming) }.frame(maxWidth: 380)
+        Field(title: "Name") { TextField("Name", text: $name, prompt: Text.prompt("For example: Orders Portal")).fieldLook().focused($isNaming) }.frame(maxWidth: 380)
         Field(title: "Words clients use for it", note: "Optional. The app suggests this project when a message has these words. Separate them with commas.") {
-            TextField("orders, purchase order, delivery", text: $words).fieldLook()
+            TextField("Words clients use for it", text: $words, prompt: Text.prompt("For example: orders, purchase order, delivery")).fieldLook()
         }.frame(maxWidth: 560)
     }
 
@@ -90,7 +93,10 @@ struct AddProjectForm: View {
     private func take(_ urls: [URL]) {
         folders += urls.filter { url in !folders.contains { $0.path == url.path } }
         problem = nil
-        if name.isEmpty, let first = folders.first { name = ProjectName.guess(from: first.lastPathComponent) }
+        if name.isEmpty || name == guessedName, let first = folders.first {
+            guessedName = ProjectName.guess(from: first.lastPathComponent)
+            name = guessedName
+        }
         if !folders.isEmpty { isNaming = true }
     }
 
@@ -106,7 +112,9 @@ struct AddProjectForm: View {
         } catch { problem = error.localizedDescription }
     }
     private func setUp(_ project: Project) {
+        isStarting = true
         Task {
+            defer { isStarting = false }
             do {
                 try await model.assistant.startSetup(project)
                 done(project.id)
@@ -127,6 +135,8 @@ struct AddedProject: View {
     let project: Project
     let scan: ProjectScan?
     let folders: [URL]
+    /// An alert can't open over a sheet, so a problem is handed to whoever shows this.
+    var report: (String?) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @State private var blocked = Project.defaultBlockedFiles
 
@@ -157,7 +167,8 @@ struct AddedProject: View {
             newest.blockedFiles += files
             try model.assistant.save(newest)
             blocked = newest.blockedFiles
-        } catch { model.problem = error.localizedDescription }
+            report(nil)
+        } catch { report(error.localizedDescription) }
     }
     private func found(_ scan: ProjectScan) -> String {
         let files = "\(scan.fileCount.formatted()) file\(scan.fileCount == 1 ? "" : "s")"

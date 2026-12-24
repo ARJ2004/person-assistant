@@ -22,7 +22,7 @@ struct RequestHeader: View {
         VStack(alignment: .leading, spacing: 9) {
             facts
             title
-            if request.state != .draft { TabRow(items: tabs, current: current, pick: pick) } else { Color.clear.frame(height: 9) }
+            if !tabs.isEmpty { TabRow(items: tabs, current: current, pick: pick) } else { Color.clear.frame(height: 9) }
         }
         .padding(.horizontal, 36).padding(.top, 22).frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) { Rule() }
@@ -44,8 +44,8 @@ struct RequestHeader: View {
     private var facts: some View {
         HStack(alignment: .center, spacing: 14) {
             WrappingRow(spacing: 14, lineSpacing: 6) {
-                if let item = details.items.first { MarkerTag(kind: item.kind) }
-                StateLabel(state: request.state)
+                // What waits says more than the state, and beside "Brief to check" a "Preparing" would sound like a contradiction.
+                if let item = details.items.first { WaitingTag(title: item.label, symbol: item.symbol) } else { StateLabel(state: request.state) }
                 if let project = details.project {
                     Button(project.name) { model.screen = .project(project.id) }.buttonStyle(.plain).font(.control).foregroundStyle(Theme.second)
                         .help("Show everything of \(project.name)")
@@ -72,12 +72,7 @@ struct RequestHeader: View {
     }
 
     private var tabs: [TabRow<RequestTab>.Item] {
-        RequestTab.allCases.map { tab in
-            let isOpen = details.has(tab)
-            let isPast = RequestTab.allCases.drop { $0 != tab }.dropFirst().contains(where: details.has)
-            let title = isOpen ? tab.label : isPast && tab == .questions ? "No questions" : "\(tab.label), not ready yet"
-            return .init(tab: tab, title: title, isOpen: isOpen, isDone: details.isDone(tab))
-        }
+        RequestTab.allCases.filter(details.has).map { .init(tab: $0, title: $0.label, isDone: details.isDone($0)) }
     }
 
     // MARK: Menu
@@ -131,6 +126,7 @@ struct RequestHeader: View {
         model.perform {
             model.screen = .home
             try await model.assistant.deleteRequest(request.id)
+            WorkDrafts.shared.forget(request: request.id)
         }
     }
 }
@@ -142,6 +138,7 @@ struct ScoreCaseSheet: View {
     let details: RequestDetails
     @State private var chosen: Set<String> = []
     @State private var more = ""
+    @State private var problem: String?
 
     /// Files the report found something in, offered as a start.
     private var files: [String] {
@@ -170,14 +167,15 @@ struct ScoreCaseSheet: View {
             }
             Text("Other parts, one on each line").font(.controlStrong)
             GrowingText(text: $more, label: "Other parts, one on each line", prompt: "A file, a table or a screen", minHeight: 70, maxHeight: 140)
+            if let problem { ProblemNote(text: problem) }
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }.buttonStyle(.normal).keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.buttonStyle(.normal).keyboardShortcut(.cancelAction)
                 Button("Save test") {
-                    model.perform {
+                    do {
                         try model.assistant.addScoreCase(from: details.request.id, expected: expected)
                         dismiss()
-                    }
+                    } catch { problem = error.localizedDescription }
                 }.buttonStyle(.main).keyboardShortcut(.return, modifiers: .command).disabled(expected.isEmpty)
             }
         }

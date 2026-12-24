@@ -61,23 +61,33 @@ struct MainAndAside: Layout {
 
     private func isWide(_ width: CGFloat) -> Bool { width >= smallestMain + spacing + asideWidth }
 
+    /// Where each view goes. The third one, when there is one, goes above the aside, or above everything on a narrow window.
+    private func places(in width: CGFloat, _ subviews: Subviews) -> (frames: [CGRect], height: CGFloat) {
+        let widths = widths(in: width) + [isWide(width) ? asideWidth : width]
+        let heights = subviews.enumerated().map { $1.sizeThatFits(ProposedViewSize(width: widths[min($0, 2)], height: nil)).height }
+        var frames = zip(widths, heights).map { CGRect(x: 0, y: 0, width: $0, height: $1) }
+        func gap(after height: CGFloat) -> CGFloat { height > 0 ? 28 : 0 }
+        let top = frames.count > 2 ? frames[2].height : 0
+        guard frames.count > 1 else { return (frames, frames.first?.height ?? 0) }
+        if isWide(width) {
+            frames[1].origin = CGPoint(x: widths[0] + spacing, y: top + gap(after: top))
+            if frames.count > 2 { frames[2].origin.x = widths[0] + spacing }
+        } else {
+            frames[0].origin.y = top + gap(after: top)
+            frames[1].origin.y = frames[0].maxY + 28
+        }
+        return (frames, frames.map(\.maxY).max() ?? 0)
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width(or: 900)
-        let heights = widths(in: width).enumerated().map { index, width in
-            subviews.indices.contains(index) ? subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)).height : 0
-        }
-        return CGSize(width: width, height: isWide(width) ? heights.max() ?? 0 : heights.reduce(28, +))
+        return CGSize(width: width, height: places(in: width, subviews).height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let widths = widths(in: bounds.width)
-        guard let main = subviews.first else { return }
-        let mainProposal = ProposedViewSize(width: widths[0], height: nil)
-        main.place(at: bounds.origin, proposal: mainProposal)
-        guard subviews.count > 1 else { return }
-        let place = isWide(bounds.width) ? CGPoint(x: bounds.minX + widths[0] + spacing, y: bounds.minY)
-            : CGPoint(x: bounds.minX, y: bounds.minY + main.sizeThatFits(mainProposal).height + 28)
-        subviews[1].place(at: place, proposal: ProposedViewSize(width: widths[1], height: nil))
+        for (view, frame) in zip(subviews, places(in: bounds.width, subviews).frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(width: frame.width, height: nil))
+        }
     }
 
     private func widths(in width: CGFloat) -> [CGFloat] {

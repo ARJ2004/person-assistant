@@ -187,11 +187,10 @@ struct ToggleStyleButton: ButtonStyle {
     }
 }
 
-/// Underlined tabs. One that can't be opened yet says so.
+/// Underlined tabs.
 struct TabRow<Tab: Hashable>: View {
     struct Item: Identifiable {
         var tab: Tab, title: String
-        var isOpen = true
         var isDone = false
         var count = 0
         var id: Tab { tab }
@@ -203,12 +202,8 @@ struct TabRow<Tab: Hashable>: View {
     var body: some View {
         WrappingRow(spacing: 22, lineSpacing: 0) {
             ForEach(items) { item in
-                if item.isOpen {
-                    Button { pick(item.tab) } label: { label(item) }.buttonStyle(.plain)
-                        .accessibilityAddTraits(item.tab == current ? [.isSelected] : [])
-                } else {
-                    Text(verbatim: item.title).font(.control).foregroundStyle(Theme.third).frame(minHeight: 34)
-                }
+                Button { pick(item.tab) } label: { label(item) }.buttonStyle(.plain).hoverShade(radius: 4)
+                    .accessibilityAddTraits(item.tab == current ? [.isSelected] : [])
             }
         }
     }
@@ -245,7 +240,7 @@ struct SymbolButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(Theme.second).frame(width: 26, height: 24)
-                .contentShape(Rectangle())
+                .contentShape(Rectangle()).hoverShade(radius: 5)
         }.buttonStyle(.plain).accessibilityLabel(label).help(label)
     }
 }
@@ -346,58 +341,6 @@ extension AppModel {
     func current(_ watch: RunWatch) -> LiveRun { live[watch.runID] ?? watch.waiting }
 
     func engine(of project: Project?) -> EngineID { project?.engine ?? settings.engine }
-}
-
-/// Text that hasn't been sent yet. It outlives the screen it's typed on, so going to look at something else loses nothing.
-@MainActor @Observable
-final class WorkDrafts {
-    static let shared = WorkDrafts()
-    @ObservationIgnored private var requests: [RowID: RequestDrafts] = [:]
-    /// What the list of chats is searched for.
-    var chatSearch = ""
-    /// By chat id. A new chat uses "new".
-    var chats: [String: String] = [:]
-
-    func request(_ id: RowID) -> RequestDrafts {
-        if let found = requests[id] { return found }
-        let made = RequestDrafts()
-        requests[id] = made
-        return made
-    }
-}
-
-@MainActor @Observable
-final class RequestDrafts {
-    var answers = AnswerSheet()
-    private var briefDraft: BriefDraft?
-    var isEditingBrief = false
-    /// The guess that "Change" was pressed on, so its box takes the focus.
-    var briefRowToEdit: UUID?
-    var change = ""
-    var question = ""
-    var declineReason = ""
-    var fix = ""
-    /// The option looked at, and the report it belongs to. A newer report starts from its first one again.
-    private var option: (report: RowID, index: Int)?
-    /// Goes up when "Ask more" is pressed at the top, so the box below the report takes the focus.
-    var askRequests = 0
-    /// The reply as the user changed it, by report and language.
-    var replies: [String: String] = [:]
-
-    func brief(for brief: Brief) -> BriefDraft {
-        if let briefDraft, briefDraft.briefID == brief.id { return briefDraft }
-        let made = BriefDraft(brief)
-        // Later, because this is asked for while a screen is being drawn.
-        Task { if self.briefDraft?.briefID != brief.id { self.briefDraft = made } }
-        return made
-    }
-    func save(_ draft: BriefDraft) { briefDraft = draft }
-
-    func option(of report: Report) -> Int {
-        guard let option, option.report == report.id, report.body.options.indices.contains(option.index) else { return 0 }
-        return option.index
-    }
-    func choose(_ index: Int, of report: Report) { option = (report.id, index) }
 }
 
 extension Int {

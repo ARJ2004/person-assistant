@@ -63,9 +63,13 @@ private struct MainWindow: View {
     private var place: Screen { if case .chat = model.screen { .chat(nil) } else { model.screen } }
 
     private func goBack() {
-        guard let last = earlier.popLast() else { return }
-        isGoingBack = true
-        model.screen = last
+        // What was deleted in the meantime is passed over.
+        while let last = earlier.popLast() {
+            guard last != model.screen, model.exists(last) else { continue }
+            isGoingBack = true
+            model.screen = last
+            return
+        }
     }
 }
 

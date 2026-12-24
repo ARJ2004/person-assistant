@@ -83,21 +83,49 @@ struct AppButtonStyle: ButtonStyle {
     enum Kind { case main, normal, quiet, risk }
     var kind: Kind = .normal
     var isSmall = false
-    @Environment(\.isEnabled) private var isEnabled
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: kind == .main ? .semibold : .medium)).lineLimit(1)
-            .padding(.horizontal, isSmall ? 9 : 13).frame(minHeight: isSmall ? 28 : 32)
-            .foregroundStyle(kind == .main ? Theme.window : kind == .risk ? Theme.risk : kind == .quiet ? Theme.link : Theme.ink)
-            .background(kind == .main ? Theme.ink : kind == .quiet ? .clear : Theme.panel, in: RoundedRectangle(cornerRadius: 6))
-            .overlay {
-                if kind == .normal || kind == .risk {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(kind == .risk ? Theme.risk : Theme.control, lineWidth: 1)
+    func makeBody(configuration: Configuration) -> some View { Look(style: self, configuration: configuration) }
+
+    /// A view of its own, so it can know where the pointer is.
+    private struct Look: View {
+        let style: AppButtonStyle
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: style.kind == .main ? .semibold : .medium)).lineLimit(1)
+                .padding(.horizontal, style.isSmall ? 9 : 13).frame(minHeight: style.isSmall ? 28 : 32)
+                .foregroundStyle(text)
+                .background(fill, in: RoundedRectangle(cornerRadius: 6))
+                .overlay { if isHovered && isEnabled { RoundedRectangle(cornerRadius: 6).fill(veil) } }
+                .overlay {
+                    if style.kind == .normal || style.kind == .risk {
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(!isEnabled ? Theme.line : style.kind == .risk ? Theme.risk : Theme.control, lineWidth: 1)
+                    }
                 }
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .contentShape(RoundedRectangle(cornerRadius: 6)).onHover { isHovered = $0 }
+        }
+        /// A button that can't be pressed is flat and grey, but its words can still be read.
+        private var text: Color {
+            guard isEnabled else { return Theme.third }
+            switch style.kind {
+            case .main: return Theme.window
+            case .risk: return Theme.risk
+            case .quiet: return Theme.link
+            case .normal: return Theme.ink
             }
-            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        private var fill: Color {
+            switch style.kind {
+            case .main: isEnabled ? Theme.ink : Theme.line
+            case .quiet: .clear
+            case .normal, .risk: isEnabled ? Theme.panel : .clear
+            }
+        }
+        private var veil: Color { style.kind == .main ? Theme.window.opacity(0.14) : Theme.ink.opacity(0.06) }
     }
 }
 extension ButtonStyle where Self == AppButtonStyle {
@@ -115,11 +143,30 @@ extension View {
         self.padding(padding).background(Theme.panel).clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line, lineWidth: 1))
     }
+    /// A soft shade under the pointer, for a row or card that can be pressed.
+    func hoverShade(radius: CGFloat = 6, isOn: Bool = true) -> some View { modifier(HoverShade(radius: radius, isOn: isOn)) }
+
     func fieldLook() -> some View {
         textFieldStyle(.plain).font(.control).padding(.horizontal, 9).frame(minHeight: 32)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.control, lineWidth: 1))
     }
+}
+
+private struct HoverShade: ViewModifier {
+    let radius: CGFloat
+    let isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+    func body(content: Content) -> some View {
+        content.overlay { if isHovered && isEnabled && isOn { RoundedRectangle(cornerRadius: radius).fill(Theme.ink.opacity(0.05)).allowsHitTesting(false) } }
+            .onHover { isHovered = $0 }
+    }
+}
+
+extension Text {
+    /// The words in an empty field. The system's own grey is too light to read.
+    static func prompt(_ words: String) -> Text { Text(words).foregroundStyle(Theme.third) }
 }
 
 struct Rule: View { var body: some View { Rectangle().fill(Theme.line).frame(height: 1).accessibilityHidden(true) } }
@@ -164,7 +211,7 @@ struct EmptyNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.readingStrong).foregroundStyle(Theme.ink)
-            Text(detail).font(.reading).foregroundStyle(Theme.second)
+            Text(detail).font(.reading).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(16).ledgerPanel()
     }
 }

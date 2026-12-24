@@ -120,18 +120,32 @@ private struct EngineLine: View {
     var body: some View {
         let engine = model.settings.engine
         VStack(alignment: .leading, spacing: 4) {
-            if let probe = model.probes[engine] {
-                if probe.isReady {
-                    line("\(engine.programName), signed in", "checkmark")
-                } else {
-                    Button { model.screen = .settings } label: { line("\(engine.programName) isn't ready", "exclamationmark.triangle") }
-                        .buttonStyle(.plain).foregroundStyle(Theme.risk).help("See what's wrong in Settings")
-                }
-            } else { line("\(engine.programName)", "circle.dotted") }
-            if let usage = planUsage(of: engine), usage.isWarning {
-                line(usage.used.map { "Plan is \($0.formatted(.percent.precision(.fractionLength(0)))) used" } ?? "Plan is nearly used up", "gauge.high")
+            if let trouble = model.trouble(with: engine), !trouble.endsByItself {
+                needsYou(trouble)
+            } else if model.trouble(with: engine) != nil {
+                line("\(engine.subscriptionName) plan limit reached. Work goes on by itself later.", "gauge.high").padding(.horizontal, 8)
+            } else if model.probes[engine] != nil {
+                line("\(engine.programName) is ready", "checkmark").padding(.horizontal, 8)
+            } else { line("Looking for \(engine.programName)", "circle.dotted").padding(.horizontal, 8) }
+            if model.trouble(with: engine) == nil, let usage = planUsage(of: engine), usage.isWarning {
+                line(usage.used.map { "Plan is \($0.formatted(.percent.precision(.fractionLength(0)))) used" } ?? "Plan is nearly used up", "gauge.high").padding(.horizontal, 8)
             }
-        }.padding(.horizontal, 8).foregroundStyle(Theme.second)
+        }.foregroundStyle(Theme.second)
+    }
+    /// Yellow, because nothing can run before the user has done it.
+    private func needsYou(_ trouble: EngineTrouble) -> some View {
+        Button { model.screen = .settings } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle").font(.system(size: 12, weight: .medium)).padding(.top, 1).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(trouble.short).font(.controlStrong)
+                    Text(model.checking.contains(trouble.engine) ? "Checking again" : "Work waits until then. See how.").font(.small)
+                }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.onMarker).padding(.horizontal, 8).padding(.vertical, 7)
+            .background(Theme.marker, in: RoundedRectangle(cornerRadius: 6)).contentShape(RoundedRectangle(cornerRadius: 6)).hoverShade()
+        }.buttonStyle(.plain).help("\(trouble.need). Settings shows what to do.")
     }
     /// The usage comes with a run's events, and those change `live`.
     private func planUsage(of engine: EngineID) -> PlanUsage? {
