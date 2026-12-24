@@ -23,7 +23,7 @@ struct MeetingStage: View {
             case .failed: failed
             case .recorded: recorded
             case .ready: ready
-            case .correcting: reading("Correcting misheard words before requests are looked for")
+            case .correcting: reading("Correcting misheard words" + (meeting.correction?.isBeforeSearch == false ? "" : " before requests are looked for"))
             case .finding: reading("Looking for requests in what was said")
             case .sorted: sorted
             }

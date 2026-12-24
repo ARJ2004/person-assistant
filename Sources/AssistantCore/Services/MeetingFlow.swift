@@ -151,8 +151,11 @@ struct MeetingFlow: Sendable {
     /// Keeps the quotes of heard requests true to a line whose words changed.
     func follow(_ old: Segment, to new: Segment) throws {
         for var heard in try store.allHeardRequests(of: old.meetingID) where heard.start == old.start && heard.speaker == old.speaker {
-            guard !Self.plain(new.text).contains(Self.plain(heard.quote)) else { continue }
-            heard.quote = WordDiff.quote(heard.quote, from: old.text, to: new.text) ?? new.text
+            guard !new.text.contains(heard.quote) else { continue }
+            let moved = WordDiff.quote(heard.quote, from: old.text, to: new.text)
+            // Commas and capitals don't count, so it can still be the same words.
+            if moved == nil, Self.plain(new.text).contains(Self.plain(heard.quote)) { continue }
+            heard.quote = moved ?? new.text
             try store.save(heard)
         }
     }

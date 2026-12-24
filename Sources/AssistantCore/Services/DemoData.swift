@@ -365,11 +365,13 @@ public enum DemoData {
         let store = assistant.store
         for (id, title, state) in [(rare.corrected, "Call with the warehouse", Meeting.State.sorted), (rare.correcting, "Stock review", .correcting),
                                    (rare.uncorrected, "Planning call", .sorted), (rare.older, "Kick-off with the client", .sorted)] {
-            var meeting = Meeting(id: id, title: title, appName: "Google Meet", state: state, projectIDs: [ids.portal], audioFolder: "meetings/\(id)", duration: 1320,
+            // This one's project has no words for its calls yet.
+            let project = id == rare.uncorrected ? ids.hr : ids.portal
+            var meeting = Meeting(id: id, title: title, appName: "Google Meet", state: state, projectIDs: [project], audioFolder: "meetings/\(id)", duration: 1320,
                                   startedAt: startedAt, endedAt: startedAt.addingTimeInterval(1320))
             if id != rare.older {
                 meeting.textSetup = TextSetup(model: "best")
-                meeting.correction = CorrectionNote(engine: .claudeCode, parts: [.init(project: ids.portal, next: nil, problem: id == rare.uncorrected
+                meeting.correction = CorrectionNote(engine: .claudeCode, parts: [.init(project: project, next: nil, problem: id == rare.uncorrected
                     ? "The AI service was too busy. Nothing is lost. Try again in a few minutes." : nil)])
             }
             try store.save(meeting)
@@ -382,6 +384,7 @@ public enum DemoData {
                     unclear: isCorrected ? line.unclear : nil))
             }
         }
+        try store.saveSetting(SpeechWords.key(ids.portal), SpeechWords.Offers(open: ["part payment"]))
         let run = Run(id: newID(), meetingID: rare.correcting, projectID: ids.portal, engine: .claudeCode, stage: .correct, attempt: 1, state: .running, priority: 1,
                       spec: RunSpec(access: .readProject, conversation: .oneOff, workingFolder: "/", prompt: "", rules: "", schema: nil, maxTurns: 1, timeout: 1),
                       queuedAt: Date())

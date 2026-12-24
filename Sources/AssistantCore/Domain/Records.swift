@@ -299,6 +299,8 @@ public struct CorrectionNote: Codable, Sendable, Hashable {
     public var parts: [Part]
     /// The state the meeting goes back to. Nil when the search for requests comes next.
     var returnsTo: Meeting.State?
+    /// The search for requests comes right after it.
+    public var isBeforeSearch: Bool { returnsTo == nil }
     /// The user put every line back.
     public var isPutBack = false
     public var problem: String? { parts.compactMap(\.problem).first }

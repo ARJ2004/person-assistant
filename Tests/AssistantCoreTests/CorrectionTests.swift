@@ -106,9 +106,10 @@ final class CorrectionTests: AppTestCase {
         let project = try await app.addProject()
         let id = try meeting([project], (0..<250).map { ("Client", "Line \($0) about the in voice", nil) })
         try app.play([
+            .init(when: Self.finding, answer: found()),
             .init(when: Self.correcting, answer: fixes([(1, [("in voice", "invoice", true)]), (120, [("in voice", "invoice", true)]), (121, [("in voice", "invoice", true)])])),
             .init(when: "121. Client", answer: fixes([(121, [("in voice", "invoice", true)]), (1, [("Line 0", "Line zero", true)])])),
-            .init(when: "241. Client", answer: fixes([(250, [("in voice", "invoice", true)])])), .init(when: Self.finding, answer: found())])
+            .init(when: "241. Client", answer: fixes([(250, [("in voice", "invoice", true)])]))])
         try await app.assistant.correctTranscript(of: id)
         try await waitUntilRead(id)
         let changed = try app.store.segments(of: id).enumerated().filter { $0.element.fix != nil }.map(\.offset)
@@ -163,7 +164,7 @@ final class CorrectionTests: AppTestCase {
     func testAProblemInTheMiddleGoesOnFromThere() async throws {
         let project = try await app.addProject()
         let id = try meeting([project], (0..<200).map { ("Client", "Line \($0) about the in voice", nil) })
-        try app.play([.init(when: Self.correcting, answer: fixes([(1, [("in voice", "invoice", true)])])), .init(when: "121. Client", act: "crash"), .init(when: Self.finding, answer: found())])
+        try app.play([.init(when: Self.finding, answer: found()), .init(when: Self.correcting, answer: fixes([(1, [("in voice", "invoice", true)])])), .init(when: "121. Client", act: "crash")])
         try await app.assistant.correctTranscript(of: id)
         try await waitUntilRead(id)
         XCTAssertEqual(try texts(id)[0], "Line 0 about the invoice", "What was done stays")

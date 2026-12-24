@@ -239,8 +239,9 @@ final class RecorderModelTests: AssistantTestCase {
     }
 
     func testTheProjectsWordsReachTheModel() async throws {
-        let folder = root.appendingPathComponent("code", isDirectory: true)
+        let folder = root.deletingLastPathComponent().appendingPathComponent("code-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
         let project = try assistant.addProject(name: "Orders Portal", folders: [folder])
         try assistant.setSpeechWords(["GRN", "dispatch"], of: project)
         let recorder = try make()

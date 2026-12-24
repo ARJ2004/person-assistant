@@ -93,7 +93,8 @@ struct SpeechWordsSheet: View {
                 Text("They're used from the next meeting on. To use them for this one, correct it again or turn it into text again from its menu.")
                     .font(.control).lineSpacing(2).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
             }
-            ScrollView { SpeechWordsEditor(project: model.project(project.id) ?? project).frame(maxWidth: .infinity, alignment: .leading) }.frame(minHeight: 180, maxHeight: 380)
+            ScrollView { SpeechWordsEditor(project: model.project(project.id) ?? project).frame(maxWidth: .infinity, alignment: .leading) }
+                .frame(minHeight: 180, idealHeight: 330, maxHeight: 420)
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.main).keyboardShortcut(.cancelAction)

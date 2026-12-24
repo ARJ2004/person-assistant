@@ -153,16 +153,17 @@ private enum MarkedLines {
         if let found = known.object(forKey: key) { return found.text }
         var result = AttributedString(text)
         func place(_ range: Range<String.Index>) -> Range<AttributedString.Index>? { Range(NSRange(range, in: text), in: result) }
-        if !isChecked {
-            for mark in Highlighter.marks(in: text) {
-                guard let place = place(mark.range) else { continue }
-                result[place].backgroundColor = Theme.marker
-                result[place].foregroundColor = Theme.onMarker
-            }
+        let marks = isChecked ? [] : Highlighter.marks(in: text)
+        for mark in marks {
+            guard let place = place(mark.range) else { continue }
+            result[place].backgroundColor = Theme.marker
+            result[place].foregroundColor = Theme.onMarker
         }
         if let heard {
             for range in WordDiff.changed(in: text, from: heard) {
-                if let place = place(range) { result[place].swiftUI.underlineStyle = Text.LineStyle(pattern: .dot, color: Theme.second) }
+                // On yellow, the light grey of the dark look can't be seen.
+                let color = marks.contains { $0.range.overlaps(range) } ? Theme.onMarker : Theme.second
+                if let place = place(range) { result[place].swiftUI.underlineStyle = Text.LineStyle(pattern: .dot, color: color) }
             }
         }
         known.setObject(Entry(result), forKey: key)

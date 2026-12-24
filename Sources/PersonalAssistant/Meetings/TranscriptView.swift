@@ -26,6 +26,7 @@ struct TranscriptView: View {
         _opened = State(initialValue: opened)
     }
 
+    private var isBeingMadeAgain: Bool { meeting.isTextBeingMadeAgain || model.recorder.speech.jobs[meeting.id] != nil }
     private var isShared: Bool { meeting.projectIDs.count > 1 }
     private var projects: [Project] { meeting.projectIDs.compactMap { model.project($0) } }
     private var shown: [Segment] {
@@ -59,7 +60,7 @@ struct TranscriptView: View {
         let id = segment.id
         return TranscriptRow(
             segment: segment, projects: isShared ? projects : [], isChosen: chosen.contains(id), isEditing: editing == id, isOpen: opened.contains(id),
-            isLocked: meeting.isTextBeingMadeAgain, text: $text, play: play,
+            isLocked: isBeingMadeAgain, text: $text, play: play,
             choose: { choose(segment) }, edit: { text = segment.text; editing = id }, save: { save(segment) }, close: { editing = nil },
             open: { if opened.contains(id) { opened.remove(id) } else { opened.insert(id) } },
             putBack: { putBack(id) }, accept: { accept($0, for: segment) },
@@ -71,7 +72,7 @@ struct TranscriptView: View {
 
     private var tools: some View {
         MainAndActions(smallestMain: 200) {
-            if meeting.isTextBeingMadeAgain {
+            if isBeingMadeAgain {
                 Text("This text is being made again. You can correct lines in the new one.").font(.control).foregroundStyle(Theme.second)
                     .fixedSize(horizontal: false, vertical: true)
             } else if isShared { markWords } else {

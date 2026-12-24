@@ -6,8 +6,8 @@ import SwiftUI
 @MainActor
 enum MeetingPictures {
     static func views(_ model: AppModel, _ ids: DemoData.Ids, _ rare: DemoData.RareIds) -> [(String, AnyView)] {
-        func transcript(_ id: RowID, height: CGFloat = 860) -> some View {
-            MeetingScreen(meetingID: id, tab: .transcript, opened: [rare.correctedLine]).frame(width: 1048, height: height)
+        func transcript(_ id: RowID, width: CGFloat = 1048, height: CGFloat = 860) -> some View {
+            MeetingScreen(meetingID: id, tab: .transcript, opened: [rare.correctedLine]).frame(width: width, height: height)
         }
         func dark(_ view: some View) -> AnyView { AnyView(view.preferredColorScheme(.dark)) }
         let corrected = Pretend(usable: .best) { transcript(rare.corrected, height: 960) }
@@ -24,7 +24,7 @@ enum MeetingPictures {
             ("text-older", AnyView(Pretend(usable: .best) { transcript(rare.older) })),
             ("text-older-dark", dark(Pretend(usable: .best) { transcript(rare.older) })),
             ("text-again", AnyView(Pretend(usable: .best, jobs: [rare.older: .init(words: "Turning speech into text", fraction: 0.42)]) { transcript(rare.older) })),
-            ("text-narrow", AnyView(Pretend(usable: .best) { transcript(rare.corrected).frame(width: 640) })),
+            ("text-narrow", AnyView(Pretend(usable: .best) { transcript(rare.corrected, width: 660, height: 900) })),
             ("model-better", AnyView(Pretend(usable: .hinglish, missing: [.multilingual], isNew: true) { meetings })),
             ("model-better-dark", dark(Pretend(usable: .hinglish, missing: [.multilingual], isNew: true) { meetings })),
             ("model-downloading", AnyView(Pretend(usable: .hinglish, missing: [.multilingual], download: .running(0.37), isNew: true) { meetings })),
@@ -47,6 +47,7 @@ enum MeetingPictures {
         var body: some View {
             content.onAppear {
                 model.update { $0.speechModelBefore = isNew ? "hinglish" : nil }
+                model.recorder.closeTrial()
                 model.recorder.speech.pretend(usable: usable, missing: missing, download: download, jobs: jobs)
             }
         }
