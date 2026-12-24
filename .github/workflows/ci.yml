@@ -107,39 +107,6 @@ jobs:
             base64 -b 4000 -i "${f%.png}.jpg"
             echo "PICTURE END"
           done
-  temporary-pictures:
-    # Only on this branch: the .app can't be put together until the packages' own files are dealt with in build-app.sh.
-    name: Temporary pictures
-    runs-on: macos-15
-    timeout-minutes: 40
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/cache@v4
-        with:
-          path: .build
-          key: temporary-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            temporary-${{ github.ref_name }}-
-            screens-${{ github.event.repository.name }}-main-
-      - name: Build
-        run: |
-          set -o pipefail
-          swift build --product PersonalAssistant 2>&1 | Scripts/ci-filter.sh
-      - name: Take pictures
-        run: |
-          .build/debug/PersonalAssistant --demo "$RUNNER_TEMP/demo" --pictures "$PWD/pictures" &
-          app=$!
-          for _ in $(seq 150); do kill -0 $app 2>/dev/null || break; sleep 1; done
-          kill $app 2>/dev/null && echo "The app didn't finish"
-          cd pictures
-          for f in *.png; do
-            sips -s format jpeg -s formatOptions 65 --resampleWidth 1400 "$f" --out "${f%.png}.jpg" >/dev/null
-            echo "PICTURE ${f%.png}.jpg"
-            base64 -b 4000 -i "${f%.png}.jpg"
-            echo "PICTURE END"
-          done
   long-recording:
     name: A recording on a Retina screen
     # The newest macOS, because this is where a window that kept resizing itself once ended a real recording.

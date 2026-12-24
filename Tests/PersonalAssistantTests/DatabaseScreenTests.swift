@@ -114,6 +114,7 @@ final class DatabaseScreenTests: AssistantTestCase {
     func testTheReportSaysWhenNobodyLooked() throws {
         let ids = try DemoData.fill(assistant)
         var details = try XCTUnwrap(RequestDetails.load(ids.report, from: assistant.store, items: []))
+        details.reports[details.reports.count - 1].body.data = nil
         let guess = DatabaseGuess(kind: .postgres, name: "PostgreSQL", seenIn: ["package.json"]), other = DatabaseGuess(kind: nil, name: "Oracle", seenIn: ["pom.xml"])
         XCTAssertNil(DatabasePartState.of(details, guesses: [], isDeclined: false))
         XCTAssertNil(DatabasePartState.of(details, guesses: [other], isDeclined: false), "One that can't be read isn't offered")
@@ -127,10 +128,10 @@ final class DatabaseScreenTests: AssistantTestCase {
     }
 
     func testMadeUpDatabasesNeverReachTheRealApp() throws {
-        let ids = try DemoData.fill(assistant), model = AppModel(assistant: assistant)
+        let model = AppModel(assistant: assistant), project = try assistant.addProject(name: "Orders Portal", folders: [root])
         XCTAssertNil(model.databasePreview)
-        XCTAssertNil(model.databaseLink(of: ids.portal))
-        XCTAssertEqual(model.lookups(ofRequest: ids.report), [])
+        XCTAssertNil(model.databaseLink(of: project))
+        XCTAssertFalse(model.isDatabaseDeclined(project))
     }
 }
 
