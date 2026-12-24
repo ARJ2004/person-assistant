@@ -2,12 +2,28 @@ import CoreML
 import Foundation
 import WhisperKit
 
+/// How the model is asked. The defaults are the ones that did best in docs/SPEECH.md.
+struct WhisperChoices: Equatable, Sendable {
+    /// Tries again with more chance in it when the text repeats itself or the model is unsure.
+    var retries = 3
+    var logProbThreshold: Float? = -1
+    var windowClipTime: Float = 1
+}
+
+/// Which language a stretch is in.
+struct LanguageGuess: Equatable, Sendable {
+    let code: String
+    /// How sure the model is, from 0 to 1, among the languages it could choose from.
+    let probability: Double
+}
+
 /// Whisper through WhisperKit, reading only files that are already on this Mac.
 final class WhisperEngine: SpeechEngine, @unchecked Sendable {
     // The transcriber gives it one stretch at a time.
     private let kit: WhisperKit
     private let language: SpeechModel.Language
     private let tokenizer: WhisperTokenizer
+    var choices = WhisperChoices()
 
     init(model: SpeechModel, folder: URL) async throws {
         let configuration = WhisperKitConfig(
@@ -26,7 +42,17 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
         language = model.language
     }
 
+    func language(of samples: [Float], among languages: [String]) async throws -> LanguageGuess {
+        kit.tokenizer = LimitedLanguageTokenizer(tokenizer, languages: languages)
+        let found = try await kit.detectLangauge(audioArray: samples)
+        return LanguageGuess(code: found.language, probability: Double(exp(found.langProbs[found.language] ?? 0)))
+    }
+
     func transcribe(_ samples: [Float], languages: [String]) async throws -> [RawSegment] {
+        try await transcribe(samples, languages: languages, words: [])
+    }
+
+    func transcribe(_ samples: [Float], languages: [String], words: [String]) async throws -> [RawSegment] {
         let code: String?
         switch language {
         case .fixed(let fixed): code = fixed
@@ -37,12 +63,15 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
             task: .transcribe,
             language: code,
             temperature: 0,
-            temperatureFallbackCount: 3,
+            temperatureFallbackCount: choices.retries,
             usePrefillPrompt: true,
             detectLanguage: code == nil,
             skipSpecialTokens: true,
             withoutTimestamps: false,
-            suppressBlank: true
+            windowClipTime: choices.windowClipTime,
+            promptTokens: words.isEmpty ? nil : tokenizer.encode(text: " " + words.joined(separator: ", ") + "."),
+            suppressBlank: true,
+            logProbThreshold: choices.logProbThreshold
         )
         let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
         let length = Double(samples.count) / SpeechAudio.sampleRate

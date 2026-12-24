@@ -12,6 +12,7 @@ final class PieceWriter {
     private let folder: URL
     private let track: RecordingTrack
     private let pieceFrames: Int
+    private let bitRate: UInt32
     /// A hole this long starts a new piece, so later speech keeps its place in time.
     private let longestGap: TimeInterval = 0.5
     private let longestDrift: TimeInterval = 0.1
@@ -32,9 +33,10 @@ final class PieceWriter {
         var end: TimeInterval { start + Double(frames) / SpeechAudio.sampleRate }
     }
 
-    init(folder: URL, track: RecordingTrack, pieceLength: TimeInterval = 60) {
+    init(folder: URL, track: RecordingTrack, pieceLength: TimeInterval = 60, bitRate: UInt32 = PieceWriter.bitRate) {
         self.folder = folder
         self.track = track
+        self.bitRate = bitRate
         pieceFrames = max(1, Int(pieceLength * SpeechAudio.sampleRate))
     }
 
@@ -133,7 +135,7 @@ final class PieceWriter {
         guard ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &size, &converter) == noErr,
               let converter
         else { return }
-        var rate = Self.bitRate
+        var rate = bitRate
         guard AudioConverterSetProperty(
             converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size), &rate
         ) == noErr else { return }
