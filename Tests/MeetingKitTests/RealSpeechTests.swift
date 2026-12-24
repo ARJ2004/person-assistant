@@ -128,6 +128,34 @@ final class RealSpeechTests: FolderTestCase {
         assertHears(["login", "page", "slow", "phone", "today"], in: segments)
     }
 
+    /// Real voices in a made-up room: the caller comes out of the speakers and back into the microphone.
+    func testTheCallerFromTheSpeakersIsNotWrittenAsTheUser() async throws {
+        let store = store()
+        try await download(.tiny, into: store)
+        let first = try say("The new report shows the wrong total for every customer.", voice: "Samantha")
+        let second = try say("Can you fix it before the audit starts on Monday?", voice: "Samantha")
+        let own = try say("Yes, I will send you a new version tomorrow evening.", voice: "Rishi")
+        let gap = Tone.silence(seconds: 2.5)
+        let call = Tone.silence(seconds: 1) + first + gap + Tone.silence(seconds: Double(own.count) / 16_000) + gap + second
+        var random = SeededRandom(seed: 4)
+        var microphone = (0..<(call.count + 8_000)).map { _ in Float.random(in: -0.001...0.001, using: &random) }
+        // The straight way and a few walls.
+        for (delay, level) in [(0.09, 0.2), (0.107, 0.1), (0.131, 0.09), (0.17, 0.06), (0.22, 0.04), (0.31, 0.02)] as [(Double, Float)] {
+            let late = Int(delay * 16_000)
+            for (index, sample) in call.enumerated() where index + late < microphone.count { microphone[index + late] += sample * level }
+        }
+        let place = 16_000 + first.count + gap.count
+        for (index, sample) in own.enumerated() { microphone[place + index] += sample }
+        let start = Date()
+        let segments = try await Transcriber(store: store).transcribe(result(microphone: microphone, call: call), model: .tiny)
+        report("Speakers without headphones, tiny", segments, since: start)
+        let you = segments.filter { $0.track == .microphone }
+        assertHears(["send", "version", "tomorrow"], in: you)
+        let words = you.map(\.text).joined(separator: " ").lowercased()
+        for word in ["report", "customer", "audit", "monday"] { XCTAssertFalse(words.contains(word), "The caller is written twice: \(words)") }
+        assertHears(["report", "customer", "monday"], in: segments.filter { $0.track == .call })
+    }
+
     func testNoiseBecomesNothing() async throws {
         let store = store()
         try await download(.tiny, into: store)
@@ -241,6 +269,19 @@ final class LiveAudioTests: FolderTestCase {
         print("LIVE microphone: \(samples.count) samples at \(rate) Hz, peak \(Loudness.peak(samples))")
         XCTAssertEqual(Double(samples.count - before) / rate, 3, accuracy: 0.5)
         await eventually { (try? own.value(kAudioProcessPropertyIsRunningInput, initial: UInt32(1))) != 1 }
+    }
+
+    /// The whole recorder on real devices, as a test recording uses it. On a Mac without permissions the
+    /// microphone gives silence, and the check has to say so rather than fail.
+    func testTheWholeRecorderOnRealDevices() async throws {
+        try XCTSkipUnless(MicrophonePermission.current == .allowed, "The microphone isn't allowed here")
+        let recorder = MeetingRecorder()
+        try await recorder.start(folder: folder.appendingPathComponent("try"), captureCallAudio: true)
+        try await Task.sleep(nanoseconds: 4_000_000_000)
+        let status = await recorder.currentStatus
+        let result = await recorder.stop()
+        print("LIVE recorder: \(status), \(RecordingCheck(of: result, status: status)), \(result.micPieces.map(\.duration))")
+        XCTAssertGreaterThan(result.micPieces.reduce(0) { $0 + $1.duration }, 3)
     }
 
     /// Prints what the Mac gives for the sound of another app. It needs the system audio permission,
