@@ -49,7 +49,7 @@ final class DatabaseStandIn: DatabaseReading, @unchecked Sendable {
 final class ScriptedEngine: Engine, @unchecked Sendable {
     let id = EngineID.claudeCode
     private let lock = NSLock()
-    private var answers: [(words: String, answer: String)] = [], seen: [String] = []
+    private var answers: [(words: String, answer: String)] = [], seen: [String] = [], conversations: Set<String> = []
 
     func play(_ answers: [(words: String, answer: String)]) { lock.withLock { self.answers = answers } }
     var prompts: [String] { lock.withLock { seen } }
@@ -60,6 +60,7 @@ final class ScriptedEngine: Engine, @unchecked Sendable {
     func launch(_ spec: RunSpec, folder: URL, probe: EngineProbe) async throws -> RunHandle {
         let answer = lock.withLock {
             seen.append(spec.prompt)
+            if case .new(let conversation) = spec.conversation { conversations.insert(conversation) }
             return answers.first { spec.prompt.contains($0.words) }?.answer
         }
         let (events, continuation) = AsyncStream.makeStream(of: RunEvent.self)
@@ -69,7 +70,7 @@ final class ScriptedEngine: Engine, @unchecked Sendable {
         return RunHandle(process: nil, events: events) {}
     }
     func reattach(_ spec: RunSpec, folder: URL, process: ProcessMark?) async -> RunHandle? { nil }
-    func canResume(_ conversation: String) async -> Bool { true }
+    func canResume(_ conversation: String) async -> Bool { lock.withLock { conversations.contains(conversation) } }
     func forget(_ conversation: String) async {}
 }
 
