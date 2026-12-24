@@ -2,34 +2,17 @@ import CoreML
 import Foundation
 import WhisperKit
 
-/// How the model is asked. The defaults are the ones that did best in docs/SPEECH.md.
-struct WhisperChoices: Equatable, Sendable {
-    /// Tries again with more chance in it when the text repeats itself or the model is unsure.
-    var retries = 3
-    var logProbThreshold: Float? = -1
-    var windowClipTime: Float = 1
-}
-
-/// Which language a stretch is in.
-struct LanguageGuess: Equatable, Sendable {
-    let code: String
-    /// How sure the model is, from 0 to 1, among the languages it could choose from.
-    let probability: Double
-}
-
 /// Whisper through WhisperKit, reading only files that are already on this Mac.
 final class WhisperEngine: SpeechEngine, @unchecked Sendable {
     // The transcriber gives it one stretch at a time.
     private let kit: WhisperKit
     private let language: SpeechModel.Language
     private let tokenizer: WhisperTokenizer
-    var choices = WhisperChoices()
 
-    init(model: SpeechModel, folder: URL, compute: ModelComputeOptions? = nil) async throws {
+    init(model: SpeechModel, folder: URL) async throws {
         let configuration = WhisperKitConfig(
             modelFolder: folder.path,
             tokenizerFolder: folder,
-            computeOptions: compute,
             verbose: false,
             logLevel: .error,
             // Loads the parts of a large model one at a time, which keeps the peak of memory down.
@@ -61,7 +44,7 @@ final class WhisperEngine: SpeechEngine, @unchecked Sendable {
             task: .transcribe,
             language: code,
             temperature: 0,
-            temperatureFallbackCount: choices.retries,
+            temperatureFallbackCount: 3,
             usePrefillPrompt: true,
             detectLanguage: code == nil,
             skipSpecialTokens: true,
