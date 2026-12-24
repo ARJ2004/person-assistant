@@ -222,9 +222,10 @@ Each item shows the project, the request, one sentence on what's needed, why it 
 | MTG-7 | Mark names, amounts and numbers for the user to confirm |
 | MTG-8 | Let the user delete a recording and keep the text, or delete both |
 | MTG-9 | Keep names and words that people say in a project's calls. The user types, pastes or picks them, and a word they corrected by hand is offered once |
-| MTG-10 | Before requests are looked for, let the user's own AI put misheard words right, with the project's words and guide. It never adds a line, and never changes a number, a date, an amount, a "not" or who spoke by itself |
-| MTG-11 | Show what was corrected, keep what was heard, and put one line or all of them back with one press. Mark what couldn't be made out, to listen to |
-| MTG-12 | Turn a recording into text again with today's model and words. The old text stays until the new one is complete, and requests that were kept stay |
+| MTG-10 | Before requests are looked for, let the user's own AI put misheard words right, with the project's words and guide. It never adds a line, and never changes who spoke. A number, a date, an amount, a "not", a status or a person changes only when the other speech model heard it that way, and the user is asked to check it |
+| MTG-11 | Show what was corrected, keep what was heard, and put one line or all of them back with one press. Mark what has to be checked, to listen to |
+| MTG-12 | Turn a recording into text again with today's model and words. The old text stays until the new one is complete, and requests that were kept stay. One button on a meeting from an earlier version, which also gets the models that are missing |
+| MTG-13 | Say what each download is for and how large it is. What's here does the work until it's done. Nothing is downloaded or deleted without being asked for |
 
 Apple's own speech tools have no on-device Hindi, as far as we could find. The starting candidates are WhisperKit with a Hinglish model, and Shruti. Both must be tested on real recordings before this part is built.
 
@@ -360,7 +361,7 @@ Before building, collect five to ten past requests with known answers, and run t
 
 - Claude Code: [scripted runs](https://code.claude.com/docs/en/headless.md), [commands](https://code.claude.com/docs/en/cli-reference.md), [questions and approvals](https://code.claude.com/docs/en/agent-sdk/user-input.md), [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), [plan usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)
 - Codex: [scripted runs](https://learn.chatgpt.com/codex/non-interactive-mode), [app server](https://learn.chatgpt.com/docs/app-server), [ChatGPT plan in local apps](https://developers.openai.com/siwc/token-sharing-open-source)
-- Speech: [WhisperKit](https://github.com/argmaxinc/WhisperKit), [Hinglish model](https://huggingface.co/nitinh/whisperkit-hinglish-coreml), [Shruti](https://huggingface.co/udgamlabs/shruti)
+- Speech: [WhisperKit](https://github.com/argmaxinc/WhisperKit), [Hinglish model of 0.1](https://huggingface.co/nitinh/whisperkit-hinglish-coreml), [the one since 0.2](https://huggingface.co/kumargaurav9013/whisper-hindi2hinglish-apex-coreml), [Shruti](https://huggingface.co/udgamlabs/shruti)
 - Recording other apps' sound: [AudioCap sample](https://github.com/insidegui/AudioCap)
 - Studies: [project guide files](https://arxiv.org/html/2602.11988v3), [skills](https://www.skillsbench.ai/blogs/skillsbench-1-1), [asking before acting](https://arxiv.org/html/2603.26233), [adding code context first](https://www.alphaxiv.org/abs/2603.05744)
 
@@ -383,8 +384,8 @@ The requirements above are as they were. The first version was built from them o
 **Different from the plan:**
 
 - The releases in section 12 weren't built one after the other, so the two weeks of real use between them haven't happened.
-- The tests before R1 and the baseline in section 11 haven't been done, so none of its measures has a value yet. Speech was tried only on short clips, not on past recordings.
+- The tests before R1 and the baseline in section 11 haven't been done, so none of its measures has a value yet. The speech models were compared on open recordings, in [SPEECH.md](SPEECH.md), and not yet on a user's own calls.
 - Added: chat about a project, and answers to follow-up questions under a report.
-- WhisperKit was chosen for speech. Shruti wasn't compared.
+- WhisperKit was chosen for speech, with two models that share a call since 0.2.0. Shruti wasn't compared.
 
 **Open questions in section 14:** the name stays Personal Assistant, and the icon is a ruled page with one marked line. Recordings are kept until the user deletes them. The other two are still open.

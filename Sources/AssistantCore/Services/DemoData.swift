@@ -207,7 +207,7 @@ public enum DemoData {
 
             // A meeting with requests to sort.
             try store.save(Meeting(id: ids.meeting, title: "Weekly call", appName: "Google Meet", state: .sorted, projectIDs: [ids.portal, ids.hr],
-                                   audioFolder: "meetings/demo", duration: 2040, startedAt: ago(150), endedAt: ago(116)))
+                                   audioFolder: "meetings/demo", duration: 2040, startedAt: ago(150), endedAt: ago(116), textSetup: TextSetup(model: "best")))
             for (start, speaker, project, text) in [
                 (372.0, "Client, purchasing team", ids.portal, "Woh jo 12 orders hain na, unki delivery date 15 January kar dena, supplier ne dispatch aage kar diya hai."),
                 (384, "You", ids.portal, "Theek hai, list bhej dijiye, check karke batate hain."),
@@ -328,7 +328,7 @@ public enum DemoData {
                 try store.insert(ChatMessage(id: newID(), chatID: rare.problemChat, author: author, text: text, createdAt: ago(200)))
             }
             try store.save(Meeting(id: rare.transcript, title: "Call in Google Chrome", appName: "Google Chrome", state: .ready, projectIDs: [ids.portal, ids.hr],
-                                   audioFolder: "meetings/demo2", duration: 940, startedAt: ago(1500), endedAt: ago(1480)))
+                                   audioFolder: "meetings/demo2", duration: 940, startedAt: ago(1500), endedAt: ago(1480), textSetup: TextSetup(model: "best")))
             for index in 0..<24 {
                 let words = index % 4 == 0 ? "Invoice OP-20431 ka amount 2 lakh 40 hazaar hai, Friday tak bhej dena."
                     : "Haan theek hai, main check karke batata hoon, uske baad hum dekhte hain ki kya karna hai."

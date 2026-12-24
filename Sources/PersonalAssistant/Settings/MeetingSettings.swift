@@ -101,6 +101,9 @@ private struct ModelRow: View {
                     ProgressView(value: progress).frame(maxWidth: 320).padding(.top, 4).accessibilityLabel("Downloading \(speech.name)")
                     Text("\(progress.formatted(.percent.precision(.fractionLength(0)))) of \(left)").font(.small).monospacedDigit()
                         .foregroundStyle(Theme.second)
+                } else if isInstalled, speech.parts.count > 1 {
+                    // Its two halves have said so.
+                    EmptyView()
                 } else if isInstalled {
                     Label("On this Mac, \(Self.size(speech))" + (speech == .hinglish && !isAtWork ? ". Not used any more, so you can delete it" : ""), systemImage: "checkmark")
                         .font(.small).foregroundStyle(Theme.good)

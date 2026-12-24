@@ -175,7 +175,8 @@ struct CorrectionFlow: Sendable {
         }
         var result = lines.mapValues { line in
             var line = line
-            line.unclear = nil
+            // Reading once more doesn't answer what only the user can say.
+            if line.unclear?.hasPrefix(Self.firstHeard) != true { line.unclear = nil }
             return line
         }
         var seen: Set<RowID> = []
@@ -189,7 +190,7 @@ struct CorrectionFlow: Sendable {
                 result[line.id]?.unclear = Self.short("Could be \"\(maybe)\"")
             } else if let first = checked.toCheck.first {
                 // Two programs heard two things, and it matters which one was said.
-                result[line.id]?.unclear = Self.short("First heard as \"\(first)\"")
+                result[line.id]?.unclear = Self.short("\(Self.firstHeard) \"\(first)\"")
             }
         }
         for (id, line) in result where line != lines[id] {
@@ -197,6 +198,8 @@ struct CorrectionFlow: Sendable {
             if let old = lines[id], old.text != line.text { try meetings.follow(old, to: line) }
         }
     }
+
+    private static let firstHeard = "First heard as"
 
     /// A note from the AI, as one short line.
     private static func short(_ text: String) -> String {

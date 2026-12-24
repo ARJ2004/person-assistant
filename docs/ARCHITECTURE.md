@@ -321,12 +321,17 @@ The AI doesn't write lines. It names words in a line and what was meant, and `Mi
 
 - The words have to be in that line, and the line has to be in the batch. What the user has changed, checked or put back is never touched.
 - The new words have to sound like the old ones: `SoundAlike` compares the consonants, with those that are easily mixed up written the same. A word the project expects may sound a little less alike.
-- Numbers, amounts, dates and "not", in English, Hinglish and Hindi, have to stay the same, and so do pairs such as before and after. The one exception is when the other speech model heard exactly the new words in the same place.
+- What was agreed has to stay the same. That's numbers, amounts, dates and "not", in English, Hinglish and Hindi, pairs such as before and after, a status such as approved, paid or open, "all" and "only", and who is meant: I, you, we, or a person's name. "Paid" and "unpaid" sound alike, and so do two names on the project's list.
+- The one exception is when the other speech model heard exactly the new words in the same place. The change is made then, and the line says what was heard first and asks the user to check it, because one of the two is wrong.
 - No line breaks, links, markup or second sentence, and never most of a line at once.
 
-A change that isn't sure, or that would touch a number, becomes a mark on the line for the user. `heard_text` keeps the line as it was heard, and `other_text` what the other model heard. The quotes of heard requests follow a line when its words change.
+A change that isn't sure, or that would change what was agreed and sounds right, becomes a mark on the line for the user. The search for requests sees that mark, and is told not to build a request on such a line alone. `heard_text` keeps the line as it was heard, and `other_text` what the other model heard. The quotes of heard requests follow a line when its words change.
 
-**Making a text again.** `meeting.text_again_json` remembers that it was asked for, so it carries on after a quit or a crash. The old text can be read until `Assistant.setText` replaces it in one transaction. Speaker names and project marks go to the lines said at the same time. `text_setup_json` says what a text was made with, and the app offers to make an older one again.
+**Two models.** `SpeechModel.best` has two parts. The app always asks the `Transcriber` for the pair, and `SpeechModelStore.ready(for:)` says what can do the work now: the parts that are here, and the older model in the place of the Hindi one. A text remembers what stood in, so it's offered again when the pair is complete. The first pass hears everything and tells the languages, the second hears what isn't clearly English again. [SPEECH.md](SPEECH.md) has the measurements. Only one large model is in memory at a time, and with less than 12 GB it goes before speakers are told apart. `SpeechProgress` names the pass, so the screen can say which model listens.
+
+**Downloads.** `SpeechDownloads` holds them for Settings and for the Meetings page, so both show the same one. `isGettingSpeechModel` in the settings remembers one the user asked for, and the next launch goes on with it. One that the user stopped waits. Nothing is downloaded or deleted without a press.
+
+**Making a text again.** `meeting.text_again_json` remembers that it was asked for, so it carries on after a quit or a crash, and which model it waits for when that one is still being downloaded. The old text can be read until `Assistant.setText` replaces it in one transaction. Speaker names and project marks go to the lines said at the same time. `text_setup_json` says what a text was made with, and the app offers to make an older one again.
 
 ### 3.7 Making a change
 
@@ -678,7 +683,7 @@ Swift looks for a package's resource files beside `Contents`, where a signed app
 | Workflow | When | What it does |
 | --- | --- | --- |
 | [CI](../.github/workflows/ci.yml) | Each push to `main` and `work/**`, and pull requests | Five jobs: builds and tests, with the pinned packages, then the tests of `DatabaseKit` on real servers. The flags with the real Claude Code. Pictures of the screens. A recording played for minutes on a virtual Retina screen. On `main`, speech with real models and the real audio devices |
-| [Ready-to-open app](../.github/workflows/app.yml) | `main`, or by hand | Builds from nothing, zips, unzips, checks what came out, and uploads it. Also installs and updates with `install.sh`, using only the Command Line Tools |
+| [Ready-to-open app](../.github/workflows/app.yml) | `main`, or by hand | Builds from nothing, zips, unzips, checks what came out, and uploads it. Also installs and updates with `install.sh`, using only the Command Line Tools, and updates a Mac that has 0.1.1 with its data |
 | [Release](../.github/workflows/release.yml) | A tag `v*` | Checks that the tag fits the version, builds as above, and makes a draft release with the zip and its SHA-256 |
 
 ## 10. Tests
@@ -695,7 +700,8 @@ They need no sign-in, no network and no permission.
 | Correcting a meeting | The whole path with `fake-claude`: bad answers, hidden instructions, a plan limit, stops, a quit and a crash in the middle, two projects, and a database from an earlier version. The checks on their own, with made-up mishearings | `CorrectionTests`, `MishearingCheckTests` |
 | Codex | Its events and arguments, from its documentation | `CodexTests` |
 | Recording and speech | Made-up tones and stand-ins for devices. Damaged voice notes. Downloads from a local stand-in | `Tests/MeetingKitTests` |
-| Real speech | Clips spoken by macOS's voices, through the real models. Off unless asked for | `RealSpeechTests` |
+| Real speech | Clips spoken by macOS's voices, through the real models, and a two-track meeting through the whole app. Off unless asked for | `RealSpeechTests`, `RealSpeechPathTests` |
+| The update from 0.1.1 | Its data, its speech model and a poor text with a request kept from it, up to the new requests, with a quit in every step, no internet and a full disk | `UpdateFromFirstVersionTests` |
 | App logic | Mostly without windows. A few tests open one, for sizes and for the field that holds a connection string | `Tests/PersonalAssistantTests` |
 | What the buttons for a database do | The app's own engine, SQLite files, a made-up server, and the AI's part played inside the test | `DatabaseActionTests` |
 | Screens | Pictures on made-up data, looked at by a person | `--demo --pictures` |
@@ -767,6 +773,7 @@ There's no automated test that clicks through the app, and no accessibility audi
 | MTG-10 | Built | `CorrectionFlow`, `MishearingCheck`. Not with a signed-in Claude Code yet |
 | MTG-11 | Built | `segment.heard_text`, `segment.unclear`, `TranscriptNotes`, `putBack` |
 | MTG-12 | Built | `SpeechWork.textAgain`, `Assistant.setText`, `MeetingText.carryOver` |
+| MTG-13 | Built | `SpeechDownloads`, `SpeechModelStore.ready(for:)`, `BetterModelCard` |
 | SET-1 | Built | `ProjectScanner` finds languages and commands. Modules and tables are the AI's part of the guide |
 | SET-2 | Built | Up to six questions |
 | SET-3 | Built | `SetupFlow.save`. A repository that has a guide keeps its own file name |
@@ -815,7 +822,7 @@ Most dangerous first.
 | S2 | Are the reports better than plain Claude Code on five to ten past requests? | If not, the main feature isn't worth much | The PRD's baseline, with scores |
 | S3 | How far can a hostile message bend a report? | T2 and T3 rest on the user noticing | Twenty hostile messages, one in a picture and one in a sheet |
 | S4 | Do Anthropic's rules for `-p` on a plan change, or does `--bare` become its default? | Either one stops the app | Read [the help page](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) and the changelog before each release. CI catches changed flags |
-| S5 | Is speech good enough on real calls in mixed Hindi and English? | Names and amounts have to be right | Past recordings, scored by hand. Only short clips by macOS's voices were tried |
+| S5 | Is speech good enough on real calls in mixed Hindi and English? | Names and amounts have to be right | Past recordings, scored by hand. Open recordings of real speech were measured, in [SPEECH.md](SPEECH.md), but no real work call |
 | S6 | Does call recording work with real call apps, Bluetooth headphones, and a change of device? | A refused permission gives silence and no error | A few real calls. Nothing with permission was tried |
 | S7 | Can real projects be built and tested in a fresh working copy? | It has no `.env` and no installed packages | Two real projects of different kinds |
 | S8 | Does the real Codex accept these flags and send these events? | Written from its documentation | One request with a ChatGPT plan |

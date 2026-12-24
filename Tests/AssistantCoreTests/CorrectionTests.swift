@@ -80,10 +80,17 @@ final class CorrectionTests: AppTestCase {
         let kept = FileManager.default.enumerator(atPath: app.config.path)?.compactMap { $0 as? String }.filter { $0.contains(first.session) } ?? []
         XCTAssertEqual(kept, [], "The call isn't left in Claude Code's own files")
 
+        // Correcting once more finds nothing new, and the date is still for the user to check.
+        try app.play([.init(when: Self.correcting, answer: fixes([]))])
+        try await app.assistant.correctAgain(id)
+        try await waitUntilRead(id)
+        XCTAssertEqual(try app.store.segments(of: id).map(\.unclear), ["First heard as \"16 January\"", nil, nil, nil])
+        try app.play([.init(when: Self.finding, answer: found())])
+
         // Once is enough: looking again only looks.
         try await app.assistant.correctTranscript(of: id)
         try await waitUntilRead(id)
-        XCTAssertEqual(app.sent(with: Self.correcting).count, 1)
+        XCTAssertEqual(app.sent(with: Self.correcting).count, 2)
     }
 
     func testInstructionsInATranscriptDoNothing() async throws {

@@ -29,6 +29,8 @@ The first run of "now" gave 20.0 for the meeting. A test with made-up voices the
 4. What is English with at least 0.99 keeps the general model's text. The Hinglish model hears the rest, and its text is kept. The other version is kept next to it (`otherText`).
 5. If the Hinglish model hears nothing, the general model's text stands in, in English letters.
 
+Until both models are downloaded, the app works with what's there: the old model stands in for the Hindi one, and such a text is offered again later.
+
 A call in English never loads the second model. The code is in `LanguageRuns` and `StretchChoice`.
 
 Why 0.99 and by piece: in a meeting of 6.7 minutes with 32 English pieces, every one was at 0.999 or more. Of 39 pieces with Hindi in them, those of two seconds or more were under 0.99, except one that said "recommendation of a strategy". Asked for a whole stretch of 27 seconds whose second half was Hindi, the model said English with 0.996, and the Hindi was lost.

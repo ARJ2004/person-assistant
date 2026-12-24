@@ -31,7 +31,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 - A Mac with Apple silicon and macOS 14.4 or later
 - [Claude Code](https://code.claude.com/docs/en/setup) 2.1.259 or later, signed in with a Claude plan. Codex, signed in with ChatGPT, works too, with [weaker limits](docs/ARCHITECTURE.md#codex)
 - To build it, Apple's Command Line Tools 16.3 or later (`xcode-select --install`) or Xcode 16.3 or later. Running the tests needs Xcode
-- For meetings and voice notes, about 1.5 GB of disk for the two speech models
+- For meetings and voice notes, a download of 1.48 GB: 630 MB to hear English, 837 MB to hear Hindi and mixed sentences, and 16 MB to tell speakers apart. Until it's done, keep about 2.2 GB free
 
 No API key is used. If one is set on your Mac, the app leaves it out of every run.
 
@@ -57,9 +57,18 @@ The script builds the app, puts it in Applications and opens it. The first build
 
 Use ⌘1 to ⌘5 for the main screens. Press Esc in the paste window to close it and keep a draft.
 
-For [meetings](docs/pictures/meeting-light.jpg), download the speech model on the Meetings screen first. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
+For [meetings](docs/pictures/meeting-light.jpg), download the speech models on the Meetings screen first. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
 
-Speech to text mishears names and terms most. In a project's settings, add the ones people say in its calls: the app suggests some from the guide, a `GLOSSARY.md` and your own corrections. A recording can be turned into text again at any time, from the meeting's menu.
+### Improve the text of your calls
+
+Speech to text mishears names and terms most. These steps help:
+
+1. **Get both speech models.** One hears English, the other Hindi and mixed sentences. If you used version 0.1, the Meetings page says what's left to download. Your old model does the work until then, and meetings you already have keep their text.
+2. **Add names and words.** In the project's settings, under Names and words people say in calls, add people, products, codes and short forms. The app suggests some from the guide, a `GLOSSARY.md`, your corrections and the names of speakers.
+3. **Turn older meetings into text again.** Open the meeting and press the button at the top. It downloads what's missing first. The text you have stays until the new one is complete, and requests you kept stay.
+4. **Check the lines with a yellow mark.** Claude or ChatGPT puts misheard words right, and what was heard is one press away. Where it matters, such as a number, a "not", a status or a name, you're asked to listen.
+
+Turning a call into text runs on your Mac after the call. The app shows which model is listening and how far it is. How long that takes depends on the Mac, and hasn't been measured on one with a Neural Engine yet. Once both models are here, delete the old one in Settings under Meetings: it takes 893 MB and isn't used any more.
 
 ### Connecting a database
 

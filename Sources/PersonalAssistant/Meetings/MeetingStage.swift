@@ -33,7 +33,7 @@ struct MeetingStage: View {
     }
 
     private func working(_ job: SpeechWork.Job) -> some View {
-        NoticeRow(text: job.words, detail: (job.isPreparing ? "The first time, macOS fits the model to this Mac, and the bar stands still. " : "This happens on this Mac. ")
+        NoticeRow(text: job.words, detail: (job.isPreparing ? "The first time takes longer, because macOS fits the model to this Mac. " : "This happens on this Mac. ")
                   + (hasText ? "The text you have stays until the new one is complete." : "You can do something else."), symbol: "text.viewfinder") {
             if let fraction = job.fraction {
                 ProgressView(value: fraction).frame(width: 240).accessibilityLabel(job.words)

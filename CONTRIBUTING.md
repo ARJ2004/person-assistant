@@ -24,7 +24,7 @@ CI builds and tests with Xcode 16.4, checks the flags with the newest real Claud
 - **The database.** A step in `Schema.steps` is never edited once it's been released. Add a new one.
 - **Claude Code's flags** live only in `ClaudeCodeEngine.swift` and `ClaudeStream.swift`. After changing them, run `Scripts/check-claude.sh`. It needs no sign-in and reaches no AI.
 - **Packages.** After changing `Package.swift`, run `swift package resolve` and commit `Package.resolved`. CI fails when they don't fit.
-- **Speech tests** download about 1.6 GB: `RUN_SPEECH_TESTS=1 RUN_HINGLISH_TEST=1 swift test --filter RealSpeechTests`. CI runs them on `main`.
+- **Speech tests** download about 2.5 GB: `RUN_SPEECH_TESTS=1 RUN_HINGLISH_TEST=1 swift test --filter RealSpeech`. Set `SPEECH_MODELS_FOLDER` to keep the models. CI runs them on `main`.
 
 ## Making a release
 
