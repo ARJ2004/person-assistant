@@ -347,7 +347,7 @@ final class DatabaseActionTests: XCTestCase {
         try play(investigation: [("What the app looked up for you", try JSON.encode(report(evidence: inRows, data: [.init(text: "INV-1023 is paid now.", lookup: "L1")]))),
                                  ("database is connected now", try JSON.encode(looking))], quote: inRows)
         model.investigateWithDatabase(id)
-        await eventually("There's no second report", within: 20) { try details().reports.count == 2 && model.attention.contains { $0.requestID == id && $0.kind == .report } }
+        try await eventually("There's no second report", within: 20) { try details().reports.count == 2 && model.attention.contains { $0.requestID == id && $0.kind == .report } }
         XCTAssertNil(model.problem)
         guard case .findings(let findings)? = DatabasePartState.of(try details(), guesses: [], isDeclined: false) else { return XCTFail("The part is missing") }
         XCTAssertEqual(findings.groups.map(\.texts), [["INV-1023 is paid now."]])

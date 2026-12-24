@@ -519,7 +519,7 @@ The AI also gets a file with the tables, columns, types and foreign keys, made b
 
 Limits: 15 seconds, 50 rows, 500 characters of a value, 20,000 of a result. One connection for each project, closed after two idle minutes. A stop also ends the statement on the server, over a second connection. Quitting waits a few seconds at most, whatever the network does.
 
-**Hidden columns.** `HiddenColumns` knows names such as `password`, `otp`, `card_number` and `aadhaar`, and the project can add its own. A query that names one is refused. `SELECT *` gives "(hidden)" for it, going by the column's own name in the table and not by the one the query gave it. Whole rows and JSON made of a row are refused when the table has one.
+**Hidden columns.** `HiddenColumns` knows names such as `password`, `otp`, `card_number` and `aadhaar`, and the project can add its own. A query that names one is refused. The settings show the whole list. `SELECT *` gives "(hidden)" for it, going by the column's own name in the table and not by the one the query gave it. Whole rows and JSON made of a row are refused when the table has one.
 
 **Values** are the text the database itself makes of them, so a number isn't rounded and a time isn't moved. Bytes come as hexadecimal.
 
@@ -573,6 +573,8 @@ A copy of the database is made before a migration. A database from a newer versi
   empty/                      the working folder of steps that read nothing
 ```
 
+The app was called Person Assistant until version 0.1.1. Data saved under that name moves to the new folder at the first launch, and a link stays at the old place, because working copies know their files by their whole path.
+
 Run files are deleted at launch, 30 days after their request is closed, or as set in Settings. Run and request folders with no row are deleted after a day. Recordings and models are left out of Time Machine backups.
 
 Files are written before their rows, and a run is saved as starting before its process starts. The paste window saves its draft as the user types.
@@ -581,7 +583,7 @@ Files are written before their rows, and a run is saved as starting before its p
 
 Deleting a request stops its runs, removes working copies, deletes its conversations in Claude Code's or Codex's own folder by exact id, then its files, rows and search text, and empties the write-ahead log. It's marked first, so a delete that was cut off is finished at the next launch. Removing a project does this for everything in it. The project's folders aren't touched. A branch that holds commits stays.
 
-Removing a project also deletes its connection string from the Keychain.
+Removing a project or disconnecting its database also deletes the connection string from the Keychain. Look-ups that were already made stay with their request or chat until that's deleted.
 
 Export gives one Markdown file with the words, questions, brief, report, follow-ups and decisions.
 
@@ -671,7 +673,8 @@ They need no sign-in, no network and no permission.
 | Codex | Its events and arguments, from its documentation | `CodexTests` |
 | Recording and speech | Made-up tones and stand-ins for devices. Damaged voice notes. Downloads from a local stand-in | `Tests/MeetingKitTests` |
 | Real speech | Clips spoken by macOS's voices, through the real models. Off unless asked for | `RealSpeechTests` |
-| App logic | Without windows | `Tests/PersonalAssistantTests` |
+| App logic | Mostly without windows. A few tests open one, for sizes and for the field that holds a connection string | `Tests/PersonalAssistantTests` |
+| What the buttons for a database do | The app's own engine, SQLite files, a made-up server, and the AI's part played inside the test | `DatabaseActionTests` |
 | Screens | Pictures on made-up data, looked at by a person | `--demo --pictures` |
 | Real Claude Code | Signed out | `Scripts/check-claude.sh` |
 
