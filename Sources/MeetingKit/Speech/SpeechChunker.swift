@@ -4,6 +4,9 @@ import Foundation
 struct SpeechChunk: Equatable {
     let start: TimeInterval
     let samples: [Float]
+
+    var duration: TimeInterval { Double(samples.count) / SpeechAudio.sampleRate }
+    var end: TimeInterval { start + duration }
 }
 
 /// Cuts a track into stretches of speech and leaves the silence out.
@@ -14,8 +17,9 @@ struct SpeechChunk: Equatable {
 struct SpeechChunker {
     struct Settings {
         var longestChunk: TimeInterval = 28
-        /// Speech with less silence than this in between stays together, which gives the model context.
-        var pause: TimeInterval = 1.5
+        /// Speech with less silence than this in between stays together. `LanguageRuns` joins what belongs together
+        /// over longer pauses.
+        var pause: TimeInterval = 0.5
         var padding: TimeInterval = 0.25
         /// Less speech than this in a whole stretch is a click or a cough.
         var shortestSpeech: TimeInterval = 0.15

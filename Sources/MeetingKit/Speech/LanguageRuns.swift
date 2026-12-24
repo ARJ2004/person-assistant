@@ -1,0 +1,55 @@
+import Foundation
+
+/// Joins pieces of speech that follow each other in one language, up to what the model takes at once.
+///
+/// People answer in another language than they were asked in. Heard as one stretch, the first few seconds decide the
+/// language of all of it, and the rest is lost. Cut at every pause, sentences are torn apart. So each piece between two
+/// pauses gets its language first, and what belongs together is put back together.
+struct LanguageRuns {
+    struct Run: Equatable {
+        var chunk: SpeechChunk
+        /// Nil when there's nothing to choose between.
+        var guess: LanguageGuess?
+    }
+
+    var longest: TimeInterval = 28
+    /// More silence than this ends a run. The model makes up words for a long one.
+    var longestGap: TimeInterval = 1.5
+    /// A piece shorter than this goes with its neighbours, whatever its language seems to be. "Click on save" in the
+    /// middle of a Hindi sentence is still that sentence, and one word is too little to tell.
+    var shortestSwitch: TimeInterval = 2
+
+    private var current: Run?
+
+    /// Gives a run back when this piece doesn't belong to it any more.
+    mutating func add(_ piece: SpeechChunk, _ guess: LanguageGuess?) -> Run? {
+        guard let run = current else {
+            current = Run(chunk: piece, guess: guess)
+            return nil
+        }
+        let gap = piece.start - run.chunk.end
+        guard gap <= longestGap, piece.end - run.chunk.start <= longest, belongs(piece, guess, to: run) else {
+            current = Run(chunk: piece, guess: guess)
+            return run
+        }
+        // The pause keeps its length, so that the times in the text stay right.
+        let silence = max(0, Int((gap * SpeechAudio.sampleRate).rounded()))
+        let samples = run.chunk.samples + [Float](repeating: 0, count: silence) + piece.samples
+        current = Run(chunk: SpeechChunk(start: run.chunk.start, samples: samples), guess: joined(run, guess, seconds: piece.duration))
+        return nil
+    }
+
+    mutating func finish() -> Run? {
+        defer { current = nil }
+        return current
+    }
+
+    private func belongs(_ piece: SpeechChunk, _ guess: LanguageGuess?, to run: Run) -> Bool {
+        run.guess?.isClearlyEnglish == guess?.isClearlyEnglish || min(piece.duration, run.chunk.duration) < shortestSwitch
+    }
+
+    /// The longer part decides.
+    private func joined(_ run: Run, _ guess: LanguageGuess?, seconds: TimeInterval) -> LanguageGuess? {
+        seconds > run.chunk.duration ? guess : run.guess
+    }
+}

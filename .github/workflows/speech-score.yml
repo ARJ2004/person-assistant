@@ -43,11 +43,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { half: a, model: apex, passes: "en+calls=mixed+until=190 en+calls=hindi+until=150 en+calls=english" }
-          - { half: a, model: hinglish, passes: "en+calls=mixed+until=190 en+calls=hindi+until=150" }
-          - { half: a, model: multilingual, passes: "hi+calls=mixed+until=190 hi+calls=hindi+until=150" }
-          - { half: a, model: multilingual, passes: "detect+only+pause=0.5+calls=meeting" }
-          - { half: a, model: openai_whisper-large-v3-v20240930, passes: "en+words+calls=english en+never+calls=english+until=180 en+pad=0.5+calls=english+until=180 en+level+calls=english+until=180" }
+          - { half: b, model: best, passes: "app+calls=meeting+until=300" }
+          - { half: b, model: best, passes: "app+calls=mixed,hindi+until=150" }
+          - { half: b, model: hinglish, passes: "en+pause=1.5+calls=meeting+until=300" }
+          - { half: b, model: hinglish, passes: "en+pause=1.5+calls=hindi,mixed+until=150" }
+          - { half: b, model: openai_whisper-large-v3-v20240930, passes: "en+pause=1.5+calls=english+until=180 en+pause=1.5+rate=32000+calls=english+until=180 en+pause=1.5+rate=64000+calls=english+until=180 en+pause=1.5+level+calls=english+until=180" }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4

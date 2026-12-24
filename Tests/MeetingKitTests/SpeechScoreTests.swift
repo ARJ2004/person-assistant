@@ -1,5 +1,4 @@
 import Foundation
-import WhisperKit
 import XCTest
 @testable import MeetingKit
 
@@ -16,6 +15,7 @@ final class SpeechScoreTests: FolderTestCase {
         struct Line: Encodable {
             let start, end: Double
             let text: String
+            var other: String?
             let noSpeech, confidence, compression, loudness: Float
         }
         let model, pass, call: String
@@ -52,34 +52,14 @@ final class SpeechScoreTests: FolderTestCase {
                     + turbo.sources.dropFirst()
             )
         }
-        func apex(_ folder: String?, _ files: [String]? = nil) -> ModelSource {
-            ModelSource(
-                repository: "kumargaurav9013/whisper-hindi2hinglish-apex-coreml",
-                revision: "668ef2d23517d6f3da41622aff6b46089e466104", folder: folder, keepsPath: true, files: files
-            )
-        }
         let others = [
             argmax("openai_whisper-large-v3-v20240930", size: 1_620_000_000),
             argmax("openai_whisper-large-v3_947MB", size: 948_000_000),
             argmax("openai_whisper-large-v3", size: 3_090_000_000),
-            SpeechModel(
-                id: "apex", name: "apex", summary: "", downloadSize: 838_000_000, credit: "", language: .fixed("en"),
-                sources: ["AudioEncoder", "TextDecoder", "MelSpectrogram"].map { apex($0 + ".mlmodelc") }
-                    + [apex(nil, ["config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json"])]
-            )
+            SpeechModel.apex
         ]
         return Dictionary(uniqueKeysWithValues: (SpeechModel.all + others).map { ($0.id, $0) })
     }()
-
-    /// The Macs of GitHub have no Neural Engine, and their processors alone are slower than speech.
-    private static func compute(_ name: String?) -> ModelComputeOptions? {
-        switch name {
-        case "gpu": ModelComputeOptions(melCompute: .cpuAndGPU, audioEncoderCompute: .cpuAndGPU, textDecoderCompute: .cpuAndGPU)
-        case "encoder": ModelComputeOptions(melCompute: .cpuAndGPU, audioEncoderCompute: .cpuAndGPU, textDecoderCompute: .cpuOnly)
-        case "cpu": ModelComputeOptions(melCompute: .cpuOnly, audioEncoderCompute: .cpuOnly, textDecoderCompute: .cpuOnly)
-        default: nil
-        }
-    }
 
     func testWritesDownWhatAModelHears() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -93,27 +73,25 @@ final class SpeechScoreTests: FolderTestCase {
 
         let store = SpeechModelStore(folder: folder.appendingPathComponent("models"))
         try await store.download(model)
-        let loading = Date()
-        let engine = try await WhisperEngine(model: model, folder: store.location(of: model), compute: Self.compute(environment["SPEECH_COMPUTE"]))
-        print("SCORE \(model.id) loaded in \(Int(Date().timeIntervalSince(loading))) s")
         FileManager.default.createFile(atPath: results.path, contents: nil)
         let file = try FileHandle(forWritingTo: results)
+        guard model.parts.count == 1 else {
+            return try await likeTheApp(model, store: store, samples: samples, calls: calls, passes: passes, file: file)
+        }
+        let loading = Date()
+        let engine = try await WhisperEngine(model: model, folder: store.location(of: model))
+        print("SCORE \(model.id) loaded in \(Int(Date().timeIntervalSince(loading))) s")
 
         for pass in passes {
             for call in calls where pass.wants(call.name) {
                 let started = Date()
                 var audio = try AudioReader.samples(of: samples.appendingPathComponent(call.file))
                 if let until = pass.number("until") { audio = Array(audio.prefix(Int(until * 16_000))) }
-                if let rate = pass.number("rate") { audio = try saved(audio, bitRate: UInt32(rate)) }
+                if let rate = pass.number("rate") { audio = try recorded(audio, bitRate: UInt32(rate)).flatMap(AudioReader.samples(of:)) }
                 var settings = SpeechChunker.Settings()
                 if let pause = pass.number("pause") { settings.pause = pause }
                 if let padding = pass.number("pad") { settings.padding = padding }
                 if let longest = pass.number("longest") { settings.longestChunk = longest }
-                // As it was before: at the quietest moment.
-                if pass.has("quietest") { settings.shortestSentenceBreak = 1_000 }
-                engine.choices = WhisperChoices()
-                if let retries = pass.number("retries") { engine.choices.retries = Int(retries) }
-                if pass.has("nologprob") { engine.choices.logProbThreshold = nil }
                 var chunker = SpeechChunker(settings: settings)
                 let stretches = chunker.add(audio, at: 0) + chunker.finish()
                 for stretch in stretches {
@@ -141,8 +119,41 @@ final class SpeechScoreTests: FolderTestCase {
         }
     }
 
+    /// The whole way of a recording: written down as the app does, then turned into text by both models.
+    private func likeTheApp(
+        _ model: SpeechModel, store: SpeechModelStore, samples: URL, calls: [Samples.Call], passes: [Pass], file: FileHandle
+    ) async throws {
+        let transcriber = Transcriber(store: store)
+        for pass in passes {
+            for call in calls where pass.wants(call.name) {
+                var audio = try AudioReader.samples(of: samples.appendingPathComponent(call.file))
+                if let until = pass.number("until") { audio = Array(audio.prefix(Int(until * 16_000))) }
+                let pieces = try recorded(audio, bitRate: pass.number("rate").map(UInt32.init) ?? PieceWriter.bitRate)
+                let words = pass.has("words") ? (call.words.said + call.words.never).sorted() : []
+                let started = Date()
+                let heard = try await transcriber.transcribe(
+                    RecordingResult(micPieces: [], callPieces: pieces, duration: Double(audio.count) / 16_000), model: model,
+                    options: TranscriptionOptions(separatesSpeakers: false, words: words)
+                ) { progress in
+                    if progress.stage == .preparingModel { print("SCORE loading at \(progress.fraction)") }
+                }
+                let seconds = Date().timeIntervalSince(started)
+                for (index, line) in heard.enumerated() {
+                    let row = Row(
+                        model: model.id, pass: pass.name, call: call.name, start: line.start, end: line.end, language: "", sureness: 0,
+                        lines: [.init(start: line.start, end: line.end, text: line.text, other: line.otherText,
+                                      noSpeech: 0, confidence: 0, compression: 0, loudness: 0)],
+                        seconds: index == 0 ? seconds : 0
+                    )
+                    try file.write(contentsOf: try JSONEncoder().encode(row) + Data("\n".utf8))
+                }
+                print("SCORE \(model.id) \(pass.name) \(call.name): \(audio.count / 16_000) s in \(Int(seconds)) s")
+            }
+        }
+    }
+
     /// Through the same encoder as a recording.
-    private func saved(_ audio: [Float], bitRate: UInt32) throws -> [Float] {
+    private func recorded(_ audio: [Float], bitRate: UInt32) throws -> [RecordingPiece] {
         let place = folder.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
         let writer = PieceWriter(folder: place, track: .call, bitRate: bitRate)
@@ -151,9 +162,7 @@ final class SpeechScoreTests: FolderTestCase {
             try writer.append(Array(audio[offset..<end]), endingAt: Double(end) / 16_000)
         }
         writer.closePiece()
-        var result: [Float] = []
-        for piece in writer.pieces { try AudioReader.read(piece) { result += $0 } }
-        return result
+        return writer.pieces
     }
 
     private static func evened(_ samples: [Float]) -> [Float] {

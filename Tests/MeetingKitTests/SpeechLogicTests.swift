@@ -32,7 +32,7 @@ final class SpeechChunkerTests: XCTestCase {
     }
 
     func testShortPausesStayTogether() {
-        let audio = Tone.samples(seconds: 2) + Tone.silence(seconds: 1) + Tone.samples(seconds: 2)
+        let audio = Tone.samples(seconds: 2) + Tone.silence(seconds: 0.4) + Tone.samples(seconds: 2)
         XCTAssertEqual(chunks(audio).count, 1)
     }
 
@@ -49,6 +49,16 @@ final class SpeechChunkerTests: XCTestCase {
             XCTAssertEqual(chunk.start + Double(chunk.samples.count) / 16_000, next.start, accuracy: 0.65)
             XCTAssertLessThan(Loudness.peak(Array(next.samples.prefix(400))), 0.31)
         }
+    }
+
+    func testLongSpeechIsCutAtTheLongestPause() {
+        // Words with short gaps, one real pause at 20 seconds, and a quieter but shorter gap after it.
+        let word = Tone.samples(seconds: 0.9) + Tone.samples(seconds: 0.1, level: 0.0005)
+        let talk = { (seconds: Int) in (0..<seconds).flatMap { _ in word } }
+        let audio = talk(20) + Tone.samples(seconds: 0.7, level: 0.0005) + talk(5) + Tone.silence(seconds: 0.1) + talk(6)
+        let found = chunks(audio)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[1].start, 20.45, accuracy: 0.35)
     }
 
     func testAClickIsNotSpeech() {
@@ -115,6 +125,19 @@ final class HallucinationFilterTests: XCTestCase {
         XCTAssertEqual(texts([segment("some words", loudness: -70)]), [])
         XCTAssertEqual(texts([segment("some words", confidence: -2)]), [])
         XCTAssertEqual(texts([segment("ha ha ha", compression: 6)]), [])
+    }
+
+    func testDropsNotANumber() {
+        XCTAssertEqual(texts(["nan", "NaN", "Nan.", "nan nan nan", "nan, nan"].enumerated().map { segment($1, at: Double($0) * 3) }), [])
+        let real = ["Ek naan aur dal", "Naan", "Nan bread is on the list", "Nandini will check it"]
+        XCTAssertEqual(texts(real.enumerated().map { segment($1, at: Double($0) * 3) }), real)
+        XCTAssertEqual(texts([segment("nan, the export button is missing")]), ["the export button is missing"])
+    }
+
+    func testRemovesOtherScripts() {
+        XCTAssertEqual(OtherScripts.removed(from: " Report kal tak chahiye. \u{432} \u{8FF7}"), "Report kal tak chahiye.")
+        XCTAssertEqual(OtherScripts.removed(from: " : \u{442}\u{440}\u{430}\u{444}"), "")
+        XCTAssertEqual(OtherScripts.removed(from: "Café, 2.5 lakh ka order #12"), "Café, 2.5 lakh ka order #12")
     }
 
     func testRemovesNotes() {

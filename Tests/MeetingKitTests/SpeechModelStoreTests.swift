@@ -224,6 +224,49 @@ final class SpeechModelStoreTests: FolderTestCase {
         XCTAssertFalse(store.isInstalled(model))
     }
 
+    /// The two models that work together under one name, one of them here already.
+    func testDownloadsOnlyTheMissingPart() async throws {
+        let second = SpeechModel(
+            id: "second", name: "Second", summary: "", downloadSize: 30, credit: "", language: .detected,
+            sources: [ModelSource(repository: "b/words", revision: "r2", files: ["tokenizer.json"])]
+        )
+        let both = SpeechModel(
+            id: "both", name: "Both", summary: "", downloadSize: 40, credit: "", language: .detected, sources: [], madeOf: [model, second]
+        )
+        let progress = Collector<ModelDownloadProgress>()
+        XCTAssertEqual(store.missingParts(of: both).map(\.id), ["test", "second"])
+        try await store.download(both) { progress.add($0) }
+        XCTAssertTrue(store.isInstalled(both))
+        XCTAssertEqual(progress.values.map(\.received), progress.values.map(\.received).sorted())
+        XCTAssertEqual(progress.values.last, ModelDownloadProgress(received: 40, total: 40))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.location(of: both).path))
+
+        try await store.delete(second)
+        XCTAssertFalse(store.isInstalled(both))
+        XCTAssertTrue(store.isInstalled(model))
+        FakeServer.change { $0.requests = [] }
+        try await store.download(both)
+        XCTAssertFalse(FakeServer.state.requests.contains { $0.contains("a/speech") })
+        XCTAssertTrue(store.isInstalled(both))
+
+        try await store.delete(both)
+        XCTAssertFalse(store.isInstalled(model))
+        XCTAssertFalse(store.isInstalled(second))
+    }
+
+    func testAnOlderModelStandsInUntilTheNewOneIsHere() async throws {
+        let new = SpeechModel(
+            id: "new", name: "New", summary: "", downloadSize: 30, credit: "", language: .detected,
+            sources: [ModelSource(repository: "b/words", revision: "r2", files: ["tokenizer.json"])], older: [model]
+        )
+        XCTAssertEqual(store.ready(for: new), [])
+        try await store.download(model)
+        XCTAssertEqual(store.ready(for: new), [model])
+        XCTAssertFalse(store.isInstalled(new))
+        try await store.download(new)
+        XCTAssertEqual(store.ready(for: new), [new])
+    }
+
     func testServerErrorsAreClear() async throws {
         FakeServer.change { $0.status = 404 }
         do {
@@ -243,8 +286,10 @@ final class SpeechModelStoreTests: FolderTestCase {
     }
 
     func testTheCatalogueIsComplete() {
-        XCTAssertEqual(SpeechModel.all.map(\.id), ["hinglish", "multilingual", "small"])
-        for model in SpeechModel.all + [.speakers, .tiny] {
+        XCTAssertEqual(SpeechModel.all.map(\.id), ["best", "multilingual", "small", "hinglish"])
+        XCTAssertEqual(SpeechModel.best.parts, [.multilingual, .apex])
+        XCTAssertEqual(SpeechModel.small.parts, [.small])
+        for model in (SpeechModel.all + [.speakers, .tiny]).flatMap(\.parts) {
             XCTAssertFalse(model.sources.isEmpty)
             XCTAssertGreaterThan(model.downloadSize, 1_000_000)
             for source in model.sources { XCTAssertEqual(source.revision.count, 40) }
