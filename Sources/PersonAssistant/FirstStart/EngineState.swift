@@ -15,6 +15,95 @@ extension EngineProbe {
     }
 }
 
+/// What keeps Claude Code or Codex from working, and what to do about it.
+struct EngineTrouble: Equatable {
+    let engine: EngineID
+    let failure: RunFailure
+
+    init(engine: EngineID, failure: RunFailure) { self.engine = engine; self.failure = failure }
+    init?(_ item: AttentionItem) {
+        guard item.dedupeKey.hasPrefix("engine:"), let problem = try? JSON.decode(EngineProblem.self, from: item.payload) else { return nil }
+        self.init(engine: problem.engine, failure: problem.failure)
+    }
+
+    var need: String { Wording.engineProblem(failure, engine: engine).need }
+    var why: String { Wording.engineProblem(failure, engine: engine).why }
+    /// A command for Terminal, when that's the fix.
+    var command: String? { Wording.engineProblem(failure, engine: engine).action }
+    /// A plan limit. Work goes on without the user.
+    var endsByItself: Bool { if case .planLimit = failure { true } else { false } }
+
+    /// What to do, short enough for the sidebar.
+    var short: String {
+        switch failure {
+        case .notInstalled: "Install \(engine.programName)"
+        case .tooOld: "Update \(engine.programName)"
+        case .signedOut: "Sign in to \(engine.programName)"
+        case .notSubscription: "Sign in with your \(engine.subscriptionName) plan"
+        case .planLimit: "\(engine.subscriptionName) plan limit reached"
+        default: "Check \(engine.programName)"
+        }
+    }
+}
+
+/// The steps that get Claude Code or Codex going again.
+struct EngineFix: View {
+    let trouble: EngineTrouble
+    var isMain = false
+    @Environment(AppModel.self) private var model
+    /// Set by Try again, so a look that finds the same thing says so.
+    @State private var hasTried = false
+
+    var body: some View {
+        let isChecking = model.checking.contains(trouble.engine)
+        VStack(alignment: .leading, spacing: 10) {
+            if let command = trouble.command { TerminalCommand(command: command) }
+            WrappingRow {
+                if let command = trouble.command {
+                    Button("Copy and open Terminal") { openTerminal(with: command) }.buttonStyle(AppButtonStyle(kind: isMain ? .main : .normal))
+                }
+                Button(isChecking ? "Checking…" : "Try again") {
+                    Task {
+                        hasTried = false
+                        await model.retryEngine(trouble.engine)
+                        hasTried = true
+                    }
+                }.buttonStyle(AppButtonStyle(kind: isMain && trouble.command == nil ? .main : .normal)).disabled(isChecking)
+                if case .notInstalled = trouble.failure { Button("It's installed somewhere else…", action: chooseProgram).buttonStyle(.quiet) }
+            }
+            if trouble.command != nil {
+                Text("Paste it there with ⌘V, press Return and follow what it says. The app looks again when you come back.")
+                    .font(.control).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
+            }
+            if hasTried && !isChecking { ProblemNote(text: "Nothing has changed yet. \(trouble.need).") }
+        }
+        .onChange(of: trouble) { hasTried = false }
+    }
+
+    private func chooseProgram() {
+        guard let url = FilePanels.program(message: "Choose the \(trouble.engine == .claudeCode ? "claude" : "codex") program") else { return }
+        model.update { $0.programPaths[trouble.engine] = url.path }
+        Task { await model.retryEngine(trouble.engine) }
+    }
+}
+
+/// In place of a spinner that would never end: why work waits, and how to get it going.
+struct EngineNotice: View {
+    let trouble: EngineTrouble
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if !trouble.endsByItself { WaitingTag(title: "Needs you") }
+            Text(trouble.need).font(.readingStrong)
+            Text(trouble.why).font(.control).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
+            EngineFix(trouble: trouble).padding(.top, 5)
+        }
+        .foregroundStyle(Theme.ink).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(trouble.endsByItself ? Theme.panel : Theme.markerSoft, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// Reading and accepting what Codex can't be held to. Nothing runs through it before that (ENG-8).
 struct CodexLimits: View {
     @Binding var isAccepted: Bool
@@ -59,7 +148,6 @@ struct EnginePicker: View {
 struct EngineChecks: View {
     let engine: EngineID
     @Environment(AppModel.self) private var model
-    @State private var isChecking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -68,11 +156,8 @@ struct EngineChecks: View {
             }
         }
         .ledgerPanel()
-        .task(id: engine) { if model.probes[engine] == nil { await check() } }
-        // Coming back from Terminal, the user expects to see the change.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if model.probes[engine]?.isReady != true { Task { await check() } }
-        }
+        // The app looks again by itself each time the user comes back to it.
+        .task(id: engine) { if model.probes[engine] == nil { await model.retryEngine(engine) } }
     }
 
     @ViewBuilder private func rows(_ probe: EngineProbe) -> some View {
@@ -94,15 +179,8 @@ struct EngineChecks: View {
     }
 
     private func fix(_ failure: RunFailure) -> some View {
-        let words = Wording.engineProblem(failure, engine: engine)
-        return CheckLine(kind: .needsYou, title: words.need, detail: words.why) {
-            if let command = words.action { TerminalCommand(command: command) }
-            HStack(spacing: 8) {
-                Button(isChecking ? "Checking…" : "Try again") { Task { await check() } }.buttonStyle(.normal).disabled(isChecking)
-                if words.action != nil { Button("Open Terminal", action: openTerminal).buttonStyle(.normal) }
-                if case .notInstalled = failure { Button("Choose it by hand", action: chooseProgram).buttonStyle(.quiet) }
-            }
-        }
+        let trouble = EngineTrouble(engine: engine, failure: failure)
+        return CheckLine(kind: .needsYou, title: trouble.need, detail: trouble.why) { EngineFix(trouble: trouble, isMain: true) }
     }
 
     private func version(_ probe: EngineProbe) -> String {
@@ -113,19 +191,6 @@ struct EngineChecks: View {
     private func signIn(_ probe: EngineProbe) -> String {
         guard case .subscription(let expires) = probe.signIn, let expires else { return "The app can't see your password and never asks for it." }
         return "The sign-in lasts until \(expires.formatted(date: .long, time: .omitted))."
-    }
-
-    private func check() async {
-        guard !isChecking else { return }
-        isChecking = true
-        defer { isChecking = false }
-        await model.checkEngine(engine)
-        if model.probes[engine]?.isReady == true { await model.assistant.tryAgain(engine) }
-    }
-    private func chooseProgram() {
-        guard let url = FilePanels.program(message: "Choose the \(engine == .claudeCode ? "claude" : "codex") program") else { return }
-        model.update { $0.programPaths[engine] = url.path }
-        Task { await check() }
     }
 }
 
@@ -138,13 +203,11 @@ struct CheckLine<Actions: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Group {
-                switch kind {
-                case .good: Image(systemName: "checkmark.circle").foregroundStyle(Theme.good)
-                case .needsYou: Image(systemName: "questionmark.circle").foregroundStyle(Theme.ink)
-                case .busy: ProgressView().controlSize(.small)
-                }
-            }.font(.system(size: 18)).frame(width: 20, height: 22)
+            if kind != .needsYou {
+                Group {
+                    if kind == .good { Image(systemName: "checkmark.circle").foregroundStyle(Theme.good) } else { ProgressView().controlSize(.small) }
+                }.font(.system(size: 18)).frame(width: 20, height: 22).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 5) {
                 if kind == .needsYou { WaitingTag(title: "Needs you") }
                 Text(title).font(.section)

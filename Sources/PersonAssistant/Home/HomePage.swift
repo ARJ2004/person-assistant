@@ -16,7 +16,7 @@ struct HomePage {
     enum Action {
         /// Goes to the screen where the item is dealt with.
         case open(String)
-        case engine(EngineProblem)
+        case engine(EngineTrouble)
         case guideLine
     }
     struct Working: Identifiable {
@@ -69,8 +69,8 @@ struct HomePage {
             return Waiting(item: item, title: model.store.name(of: request), detail: item.need, why: item.why, project: project,
                            action: .open(actionTitle(item, model: model)))
         }
-        if item.dedupeKey.hasPrefix("engine:"), let problem = try? JSON.decode(EngineProblem.self, from: item.payload) {
-            return Waiting(item: item, title: item.need, detail: item.why, why: "", project: "All projects", action: .engine(problem))
+        if let trouble = EngineTrouble(item) {
+            return Waiting(item: item, title: item.need, detail: item.why, why: "", project: "Every project", action: .engine(trouble))
         }
         if item.dedupeKey.hasPrefix("guide-line:") {
             return Waiting(item: item, title: item.need, detail: item.why, why: "Every later request in this project would read it.",
@@ -90,7 +90,7 @@ struct HomePage {
             return count == 0 ? "Answer" : "Answer \(Counted.of(count, "question"))"
         case .brief: return "Check brief"
         case .report: return "Review report"
-        case .stuck: return item.dedupeKey.hasPrefix("setup:") ? "Open setup" : "See what to do"
+        case .stuck: return item.isUsersStop ? "Open" : item.dedupeKey.hasPrefix("setup:") ? "Open setup" : "See what to do"
         case .permission: return "Review the step"
         case .heardRequests: return "Sort requests"
         case .change: return "Review change"

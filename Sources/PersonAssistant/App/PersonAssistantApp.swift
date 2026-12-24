@@ -21,12 +21,15 @@ struct PersonAssistantApp: App {
             }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { delegate.model?.screen = .settings; delegate.showMainWindow() }.keyboardShortcut(",")
+                    .disabled(delegate.model?.settings.finishedFirstStart != true)
             }
             GoCommands(delegate: delegate)
         }
 
         MenuBarExtra {
-            if let model = delegate.model { MenuBarContent(delegate: delegate).environment(model) }
+            if let model = delegate.model { MenuBarContent(delegate: delegate).environment(model) } else {
+                Button("Quit Person Assistant") { NSApp.terminate(nil) }.buttonStyle(.normal).padding(16)
+            }
         } label: { MenuBarLabel(count: delegate.model?.attention.count ?? 0, isRecording: delegate.model?.recorder.isBusy ?? false) }
             .menuBarExtraStyle(.window)
     }
@@ -36,11 +39,14 @@ struct StartProblem: View {
     let text: String
     var body: some View {
         VStack(spacing: 12) {
-            Text("Person Assistant couldn't open its data").font(.screenTitle)
+            Text("Person Assistant couldn't start").font(.screenTitle)
             Text(text).font(.reading).foregroundStyle(Theme.second).multilineTextAlignment(.center).textSelection(.enabled)
-            Button("Show the data folder") {
-                if let paths = try? AppPaths.standard() { NSWorkspace.shared.activateFileViewerSelecting([paths.root]) }
-            }.buttonStyle(.normal)
+            HStack(spacing: 8) {
+                Button("Show the data folder") {
+                    if let paths = try? AppPaths.standard() { NSWorkspace.shared.activateFileViewerSelecting([paths.root]) }
+                }.buttonStyle(.normal)
+                Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.main).keyboardShortcut(.defaultAction)
+            }
         }.padding(40).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.window)
     }
 }

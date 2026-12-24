@@ -66,24 +66,33 @@ private struct RequestContent: View {
         case .report?:
             if let report = details.report { ReportStep(details: details, report: report, watch: watch) }
         case .change?:
-            if let change = details.change { page { ChangeStep(details: details, change: change) } aside: { ChangeAside(details: details, change: change) } }
+            if let change = details.change { page { ChangeStep(details: details, change: change) } side: { ChangeAside(details: details, change: change) } }
         case .brief?:
-            if let brief = details.brief { page { BriefStep(details: details, brief: brief) } aside: { BriefAside(details: details, brief: brief) } }
+            if let brief = details.brief {
+                page { BriefStep(details: details, brief: brief) } first: { BriefCheck(details: details, brief: brief) } side: {
+                    BriefAside(details: details)
+                }
+            }
         case .questions?:
-            page { QuestionsStep(details: details) } aside: { RequestAside(details: details) }
+            page { QuestionsStep(details: details) } side: { RequestAside(details: details) }
                 .safeAreaInset(edge: .bottom, spacing: 0) { SendAnswersBar(details: details) }
         case nil:
             page {
                 if details.state == .draft { DraftStep(details: details) } else { UnderWayStep(details: details, watch: watch) }
-            } aside: { RequestAside(details: details, showsWords: false) }
+            } side: { RequestAside(details: details, showsWords: false) }
         }
     }
 
-    private func page(@ViewBuilder main: () -> some View, @ViewBuilder aside: () -> some View) -> some View {
+    private func page(@ViewBuilder main: () -> some View, @ViewBuilder side: () -> some View) -> some View {
+        page(main: main, first: { EmptyView() }, side: side)
+    }
+    /// `first` stands above the main part when the window is narrow, so what waits isn't below everything else.
+    private func page(@ViewBuilder main: () -> some View, @ViewBuilder first: () -> some View, @ViewBuilder side: () -> some View) -> some View {
         ScrollView {
             MainAndAside {
                 VStack(alignment: .leading, spacing: 14) { main() }.frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 26) { aside() }.frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 26) { side() }.frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) { first() }.frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 36).padding(.top, 22).padding(.bottom, 36).frame(maxWidth: 1240, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)

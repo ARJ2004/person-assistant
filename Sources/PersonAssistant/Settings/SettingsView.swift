@@ -15,8 +15,14 @@ struct SettingsView: View {
                 subscription
                 SettingsSection(title: "New request shortcut", note: "Works from any app.") {
                     ShortcutField(shortcut: model.settings.shortcut) { new in
+                        let old = model.settings.shortcut
                         model.update { $0.shortcut = new }
-                        delegate?.registerHotKey()
+                        // One that another app owns would leave the user with none at all.
+                        if let delegate, !delegate.registerHotKey() {
+                            model.update { $0.shortcut = old }
+                            delegate.registerHotKey()
+                            model.problem = "\(new.label) is already used by another app, so the shortcut is still \(old.label)."
+                        }
                     }
                 }
                 requests
@@ -38,10 +44,11 @@ struct SettingsView: View {
                 model.update { $0.engine = engine }
                 Task { await model.checkEngine(engine) }
             }
-            EngineChecks(engine: model.settings.engine)
+            EngineChecks(engine: model.settings.engine).id(model.settings.engine)
             HStack(spacing: 10) {
                 if model.probes[model.settings.engine]?.isReady == true {
-                    Button("Check again") { model.perform { await model.checkEngine(model.settings.engine) } }.buttonStyle(.small)
+                    let isChecking = model.checking.contains(model.settings.engine)
+                    Button(isChecking ? "Checking…" : "Check again") { Task { await model.retryEngine(model.settings.engine) } }.buttonStyle(.small).disabled(isChecking)
                 }
                 Text("The app never sees your password. You sign in to \(model.settings.engine.programName) yourself.")
                     .font(.control).foregroundStyle(Theme.second)
@@ -170,7 +177,7 @@ private struct PathRow: View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.controlStrong)
-                Text(path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? usual).font(.code).foregroundStyle(Theme.second)
+                Text(path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? usual).font(path != nil || usual.contains("/") ? .code : .small).foregroundStyle(Theme.second)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 if let path, !FileManager.default.fileExists(atPath: path) {
                     Text("Nothing is there any more").font(.small).foregroundStyle(Theme.risk)
@@ -190,7 +197,7 @@ private struct LoginSwitch: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            CheckRow(title: "Open Person Assistant when I log in", note: "Off until you turn it on",
+            CheckRow(title: "Open Person Assistant when I log in", note: "It then waits in the menu bar.",
                      isOn: Binding(get: { status == .enabled || status == .requiresApproval }, set: set))
             if status == .requiresApproval {
                 HStack(spacing: 8) {

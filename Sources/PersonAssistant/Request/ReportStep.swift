@@ -55,11 +55,11 @@ struct ReportStep: View {
         return MainAndActions {
             WrappingRow(spacing: 18, lineSpacing: 4) {
                 ForEach(Part.allCases) { part in
-                    Button(part.rawValue) { reader.scrollTo(part, anchor: .top) }.buttonStyle(.plain).font(.control).foregroundStyle(Theme.link)
+                    Button(part.rawValue) { reader.scrollTo(part, anchor: .top) }.buttonStyle(.textLink).font(.control)
                 }
             }
             HStack(spacing: 12) {
-                if report.checkedAt == nil { Text("The claims are being checked") } else {
+                if report.checkedAt == nil { Text("The claims are being checked") } else if sure + unsure > 0 {
                     HStack(spacing: 5) {
                         Text("\(sure)").font(.controlStrong)
                         Label("confirmed", systemImage: "checkmark").foregroundStyle(Theme.good)
@@ -272,7 +272,7 @@ struct OptionCards: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(isOn ? Theme.selected : Theme.panel, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(isOn ? Theme.ink : Theme.control, lineWidth: 1))
-        .contentShape(RoundedRectangle(cornerRadius: 6))
+        .contentShape(RoundedRectangle(cornerRadius: 6)).hoverShade(isOn: canChoose)
     }
 
     private func symbol(_ risk: ReportBody.Option.Risk) -> String {

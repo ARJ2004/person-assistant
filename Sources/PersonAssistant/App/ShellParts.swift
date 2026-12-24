@@ -54,6 +54,14 @@ extension AttentionKind {
     }
 }
 
+extension AttentionItem {
+    /// Stopping a run is the user's own choice, so it isn't called a fault.
+    var isUsersStop: Bool { kind == .stuck && need.hasPrefix("You stopped") }
+    var label: String { isUsersStop ? "Stopped by you" : kind.label }
+    var shortLabel: String { isUsersStop ? label : kind.shortLabel }
+    var symbol: String { isUsersStop ? "pause.circle" : kind.symbol }
+}
+
 extension View {
     /// A soft yellow area around something the user has to look at.
     func waitingPanel(padding: CGFloat = 16) -> some View {
@@ -148,17 +156,20 @@ struct CheckRow: View {
 struct SavingField: View {
     var prompt = ""
     let value: String
+    /// An empty one goes back to what it was.
+    var isRequired = false
     let save: (String) -> Void
     @State private var text = ""
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        TextField(prompt, text: $text).fieldLook().focused($isFocused).onSubmit(commit)
+        PromptField(prompt, prompt: prompt, text: $text).fieldLook().focused($isFocused).onSubmit(commit)
             .onChange(of: value, initial: true) { if !isFocused { text = value } }
             .onChange(of: isFocused) { if !isFocused { commit() } }
             .onDisappear(perform: commit)
     }
     private func commit() {
+        if isRequired && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = value }
         guard text != value else { return }
         save(text)
     }
@@ -192,7 +203,7 @@ struct LinesEditor: View {
                 }.ledgerPanel()
             }
             HStack(spacing: 8) {
-                TextField(prompt, text: $new).fieldLook().font(.code).onSubmit(add).accessibilityLabel(addTitle)
+                PromptField(addTitle, prompt: prompt, text: $new).fieldLook().font(.code).onSubmit(add).accessibilityLabel(addTitle)
                 Button(addTitle, action: add).buttonStyle(.small).disabled(cleaned.isEmpty || lines.contains(cleaned))
             }.frame(maxWidth: 460)
         }
@@ -212,7 +223,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.second)
-                .frame(width: 28, height: 28).contentShape(Rectangle())
+                .frame(width: 28, height: 28).contentShape(Rectangle()).hoverShade(radius: 5)
         }.buttonStyle(.plain).help(title).accessibilityLabel(title)
     }
 }
@@ -322,6 +333,10 @@ enum FilePanels {
     }
 }
 
-func openTerminal() {
+/// Opens Terminal with the command ready to paste. The app never runs it itself.
+@MainActor
+func openTerminal(with command: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(command, forType: .string)
     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
 }

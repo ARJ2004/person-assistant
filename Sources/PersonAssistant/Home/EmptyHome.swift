@@ -10,7 +10,7 @@ struct EmptyHome: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("Nothing needs you yet").font(.startTitle).accessibilityAddTraits(.isHeader)
+                Text("Nothing needs you yet").font(projectID == nil ? .startTitle : .section).accessibilityAddTraits(.isHeader)
                 Text(intro).font(.system(size: 15)).foregroundStyle(Theme.second)
             }
             if model.projects.isEmpty { addProject } else { paste }
@@ -25,7 +25,7 @@ struct EmptyHome: View {
             Text("From any app, press \(Text(model.settings.shortcut.label).fontWeight(.semibold).foregroundStyle(Theme.ink)) to paste a request without coming back here.")
                 .font(.reading).foregroundStyle(Theme.second)
         }
-        .frame(maxWidth: 860, alignment: .leading).padding(.top, 24)
+        .frame(maxWidth: 860, alignment: .leading).padding(.top, projectID == nil ? 24 : 0)
     }
 
     private var intro: String {
@@ -44,14 +44,17 @@ struct EmptyHome: View {
             MessageBox(editor: editor).frame(height: 130)
             DraftFiles(editor: editor)
             HStack(alignment: .bottom, spacing: 10) {
-                Field(title: "Project") { ProjectPicker(editor: editor).frame(width: 220) }
+                Field(title: "Project") { ProjectPicker(editor: editor).frame(width: 220).frame(minHeight: 32) }
                 Button { editor.chooseFiles() } label: { Label("Add a file", systemImage: "plus") }.buttonStyle(.normal)
                 Spacer()
                 Button(editor.isStarting ? "Starting…" : "Start") { Task { await editor.start() } }.buttonStyle(.main)
                     .keyboardShortcut(.return).disabled(!editor.canStart)
-                    .help(editor.projectID == nil ? "Choose a project first" : "Start (⌘↩)")
+                    .help(editor.whyNotStart ?? "Start (⌘↩)")
             }
             SuggestedProject(editor: editor)
+            if editor.hasContent, editor.projectID != nil || editor.suggestion == nil, let reason = editor.whyNotStart {
+                Label(reason, systemImage: "info.circle").font(.control).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
+            }
             if let problem = editor.problem { ProblemNote(text: problem) }
         }.waitingPanel(padding: 20)
     }

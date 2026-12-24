@@ -36,7 +36,7 @@ struct QuickPasteView: View {
                 HStack {
                     Button { editor.chooseFiles() } label: { Label("Add a file", systemImage: "plus") }.buttonStyle(.small)
                     Spacer()
-                    Button("This holds more than one request") { startSplit() }.buttonStyle(.textLink).font(.control)
+                    Button("Split into several requests") { startSplit() }.buttonStyle(.textLink).font(.control)
                         .disabled(editor.text.isEmpty)
                 }.padding(.top, 3)
             }
@@ -85,7 +85,7 @@ struct QuickPasteView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Label(footnote, systemImage: isMissingProject ? "info.circle" : "lock").font(.small).foregroundStyle(Theme.second)
+            Label(footnote.words, systemImage: footnote.symbol).font(.small).foregroundStyle(Theme.second)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let cut = editor.cut {
@@ -104,9 +104,15 @@ struct QuickPasteView: View {
         }.padding(.horizontal, 20).padding(.vertical, 12)
     }
 
-    private var isMissingProject: Bool { editor.cut != nil && editor.projectID == nil }
-    private var footnote: String {
-        isMissingProject ? "To start them, go back and choose a project first." : "The original is saved on this Mac, outside your code folder."
+    /// Why Start can't be pressed, when that isn't plain to see. Otherwise what happens to the message.
+    private var footnote: (words: String, symbol: String) {
+        if editor.cut != nil && editor.projectID == nil { return ("To start them, go back and choose a project first.", "info.circle") }
+        if editor.hasContent, editor.projectID != nil || editor.suggestion == nil, let reason = editor.whyNotStart { return (reason, "info.circle") }
+        let engine = model.engine(of: model.project(editor.projectID))
+        if editor.canStart, let trouble = model.trouble(with: engine) {
+            return ("\(trouble.need). A started request waits until that's fixed.", "exclamationmark.triangle")
+        }
+        return ("The original is saved on this Mac, outside your code folder.", "lock")
     }
 
     private func startSplit() {
@@ -128,7 +134,7 @@ private struct SenderField: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         HStack(spacing: 0) {
-            TextField("Client, purchasing team", text: $editor.sender).textFieldStyle(.plain).font(.control)
+            PromptField("Who sent it", prompt: "For example: Client, purchasing team", text: $editor.sender).font(.control)
             if !model.settings.senders.isEmpty {
                 Menu {
                     ForEach(model.settings.senders, id: \.self) { name in Button(name) { editor.sender = name } }

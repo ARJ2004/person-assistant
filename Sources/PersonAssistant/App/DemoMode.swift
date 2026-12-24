@@ -41,6 +41,7 @@ final class DemoMode {
             ("change", .request(ids.change)), ("chat", .chat(ids.chat)), ("chat-new", .chat(nil)), ("meetings", .meetings),
             ("meeting", .meeting(ids.meeting)), ("history", .history), ("project-settings", .projectSettings(ids.portal)), ("settings", .settings)
         ] + rareScreens
+        model.pretend(ShellPictures.ready, for: .claudeCode)
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             guard let window = NSApp.windows.first(where: { $0.title == "Person Assistant" }) else { print("demo: no window"); exit(1) }
@@ -54,6 +55,7 @@ final class DemoMode {
                 }
             }
             NSApp.appearance = NSAppearance(named: .aqua)
+            await takeNarrow(window, model, screens, project: ids.portal, to: pictures)
             quickPaste.show(draft: ShellPictures.draft(model))
             try? await Task.sleep(for: .milliseconds(700))
             if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
@@ -76,6 +78,7 @@ final class DemoMode {
                 try? await Task.sleep(for: .milliseconds(500))
                 Self.capture(window, to: pictures.appendingPathComponent("recording-\(kind).png"))
             }
+            model.pretend(.missing, for: .claudeCode)
             for (title, view) in extraViews(model) {
                 let extra = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 880, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 extra.isReleasedWhenClosed = false
@@ -87,6 +90,31 @@ final class DemoMode {
             }
             exit(0)
         }
+    }
+
+    /// The smallest window, with Claude Code signed out, long titles and Hindi.
+    private func takeNarrow(_ window: NSWindow, _ model: AppModel, _ screens: [(String, Screen)], project: RowID, to pictures: URL) async {
+        let usual = window.frame
+        window.setFrame(NSRect(x: 0, y: 0, width: 900, height: 640), display: true)
+        let wanted = ["home", "questions", "brief", "report", "change", "stuck", "chat", "history", "project-settings"]
+        for (title, screen) in screens where wanted.contains(title) {
+            model.screen = screen
+            try? await Task.sleep(for: .milliseconds(600))
+            Self.capture(window, to: pictures.appendingPathComponent("narrow-\(title).png"))
+        }
+        model.pretend(ShellPictures.signedOut, for: .claudeCode)
+        for (title, screen) in ShellPictures.longWords(model, project: project) + [("long-home", .home), ("signed-out-new-chat", .chat(nil))] {
+            model.screen = screen
+            try? await Task.sleep(for: .milliseconds(600))
+            Self.capture(window, to: pictures.appendingPathComponent("narrow-\(title).png"))
+        }
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        model.screen = .home
+        try? await Task.sleep(for: .milliseconds(600))
+        Self.capture(window, to: pictures.appendingPathComponent("narrow-signed-out-dark.png"))
+        NSApp.appearance = NSAppearance(named: .aqua)
+        window.setFrame(usual, display: true)
+        model.pretend(ShellPictures.ready, for: .claudeCode)
     }
 
     private func extraViews(_ model: AppModel) -> [(String, AnyView)] {

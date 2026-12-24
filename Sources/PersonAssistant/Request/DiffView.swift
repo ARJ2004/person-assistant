@@ -40,9 +40,11 @@ struct DiffPart: View {
         do {
             files = try await model.assistant.diff(of: change)
             problem = nil
+            WorkDrafts.shared.request(change.requestID).canSeeChange = true
         } catch is CancellationError {} catch {
             files = nil
             problem = error.localizedDescription
+            WorkDrafts.shared.request(change.requestID).canSeeChange = false
         }
     }
 }
@@ -74,7 +76,7 @@ private struct FileDiffList: View {
             Text("+\(file.added)").font(.code).foregroundStyle(Theme.good).accessibilityLabel("\(file.added) lines added")
             Text("-\(file.removed)").font(.code).foregroundStyle(Theme.risk).accessibilityLabel("\(file.removed) lines removed")
         }
-        .padding(.horizontal, 12).frame(minHeight: 32).background(isOn ? Theme.selected : .clear).contentShape(Rectangle()).help(file.path)
+        .padding(.horizontal, 12).frame(minHeight: 32).background(isOn ? Theme.selected : .clear).contentShape(Rectangle()).hoverShade(radius: 0).help(file.path)
     }
 }
 

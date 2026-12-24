@@ -125,17 +125,13 @@ private struct BriefRow: View {
     }
 }
 
-/// The guesses, the main button, and what the run may do and see.
+/// What the run may do and see.
 struct BriefAside: View {
     @Environment(AppModel.self) private var model
     let details: RequestDetails
-    let brief: Brief
-    @State private var isStarting = false
 
     var body: some View {
-        let drafts = WorkDrafts.shared.request(details.request.id)
         let engine = model.engine(of: details.project)
-        if brief.acceptedAt == nil, details.state == .preparing { check(drafts) }
         AsideSection(title: "What this run can do") {
             PointList(points: ["Read and search \(details.folders.map(\.name).joinedWithAnd)",
                                "It can't change files or run commands",
@@ -147,6 +143,18 @@ struct BriefAside: View {
         }
         if !details.files.isEmpty { RequestFiles(files: details.files) }
         RequestTimeline(events: details.timeline)
+    }
+}
+
+/// The guesses and the main button.
+struct BriefCheck: View {
+    @Environment(AppModel.self) private var model
+    let details: RequestDetails
+    let brief: Brief
+    @State private var isStarting = false
+
+    var body: some View {
+        if brief.acceptedAt == nil, details.state == .preparing { check(WorkDrafts.shared.request(details.request.id)) }
     }
 
     private func check(_ drafts: RequestDrafts) -> some View {
@@ -180,7 +188,7 @@ struct BriefAside: View {
                 }
             }
             Rule()
-            Button { start(drafts) } label: { Text("Start investigating").frame(maxWidth: .infinity) }
+            Button { start(drafts) } label: { Text(isStarting ? "Starting…" : "Start investigating").frame(maxWidth: .infinity) }
                 .buttonStyle(.main).keyboardShortcut(.return, modifiers: .command).help("Start investigating (Command-Return)")
                 .disabled(isStarting || draft.body.goal.isEmpty)
             if draft.uncheckedGuesses > 0 {

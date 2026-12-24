@@ -2,8 +2,8 @@ import AssistantCore
 import Foundation
 
 /// The user's answers before they're sent. All go together, so one answer can still change while the next is read.
-struct AnswerSheet: Equatable {
-    enum Pick: Equatable { case choice(String), typed, youDecide }
+struct AnswerSheet: Codable, Equatable {
+    enum Pick: Codable, Equatable { case choice(String), typed, youDecide }
 
     private(set) var picks: [RowID: Pick] = [:]
     var typed: [RowID: String] = [:]

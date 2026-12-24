@@ -24,6 +24,8 @@ struct ShortcutField: View {
             if let refusal { Text(refusal).font(.control).foregroundStyle(Theme.risk) }
         }
         .onDisappear(perform: stop)
+        // Otherwise the shortcut would stay switched off while the user is in another app.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stop() }
     }
 
     private func listen() {

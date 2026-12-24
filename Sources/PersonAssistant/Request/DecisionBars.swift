@@ -144,6 +144,7 @@ struct ChangeBar: View {
         let isPushed = change.state == .pushed
         StandingBar(title: isPushed ? "The branch is on your Git host" : "Send this branch and open a pull request?",
                     detail: isPushed ? "Review it and merge it there yourself. Then say here that it's merged."
+                        : !drafts.canSeeChange ? "The changed files can't be shown below, so there's nothing to say yes to yet."
                         : "It covers the files as shown below. You review and merge it yourself.",
                     needsUser: true) {
             if isPushing { ProgressView().controlSize(.small) }
@@ -154,7 +155,7 @@ struct ChangeBar: View {
                 Button("It's merged") { act { try await model.assistant.markMerged(details.request.id) } }.buttonStyle(.normal).disabled(isBusy)
                     .help("Marks the request as done and removes the separate copy")
             } else {
-                Button(isPushing ? "Sending the branch" : "Open pull request", action: push).buttonStyle(.main).disabled(isBusy)
+                Button(isPushing ? "Sending the branch" : "Open pull request", action: push).buttonStyle(.main).disabled(isBusy || !drafts.canSeeChange)
             }
             Button("Ask for a fix") { isAskingForFix.toggle() }.buttonStyle(.normal).disabled(isBusy)
             Button("Throw away…") { asksDrop = true }.buttonStyle(.normal).disabled(isBusy)

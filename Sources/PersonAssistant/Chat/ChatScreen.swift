@@ -19,6 +19,10 @@ struct ChatScreen: View {
                 header(chat)
                 ChatTranscript(chat: chat, rows: ChatRows.visible(messages), watch: watch,
                                retry: watch == nil ? ChatRows.questionToRetry(messages).map { question in { send(question) } } : nil)
+                if watch != nil || ChatRows.questionToRetry(messages) != nil, let trouble = model.trouble(with: model.engine(of: model.project(chat.projectID))),
+                   !isRunning {
+                    EngineNotice(trouble: trouble).frame(maxWidth: ChatTranscript.width).padding(.horizontal, 28).padding(.top, 8)
+                }
                 composer(chat)
             } else if isGone {
                 EmptyNote(title: "This chat was deleted", detail: "Choose another one, or start a new chat.").padding(28)
@@ -28,6 +32,8 @@ struct ChatScreen: View {
         .onChange(of: model.revision, initial: true) { read() }
         .chatDialogs(renaming: $renaming, deleting: $deleting)
     }
+
+    private var isRunning: Bool { watch.map { model.live[$0.runID] != nil } ?? false }
 
     private func read() {
         do {
@@ -42,20 +48,21 @@ struct ChatScreen: View {
     private func header(_ chat: ChatThread) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: chat.title).font(.section).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)
+                Text(verbatim: chat.title).font(.section).foregroundStyle(Theme.ink).lineLimit(2).truncationMode(.tail).help(chat.title)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 HStack(spacing: 6) {
-                    Text(verbatim: model.project(chat.projectID)?.name ?? "").foregroundStyle(Theme.second)
+                    Text(verbatim: model.project(chat.projectID)?.name ?? "").foregroundStyle(Theme.second).lineLimit(1)
                     if let request = model.request(chat.requestID) {
                         Text("about").foregroundStyle(Theme.third)
                         Button { model.screen = .request(request.id) } label: {
                             Text(verbatim: request.title.isEmpty ? "a request" : request.title).foregroundStyle(Theme.link).lineLimit(1)
-                        }.buttonStyle(.plain).help("Open the request")
+                        }.buttonStyle(.textLink).help("Open the request")
                     }
                 }.font(.control)
             }
             Spacer(minLength: 0)
             if let last = messages.last(where: { $0.author == .user }) {
-                Button("Make this a request") { ChatActions(model: model).makeRequest(from: last.text, in: chat.projectID) }.buttonStyle(.small)
+                Button("Make this a request") { ChatActions(model: model).makeRequest(from: last.text, in: chat.projectID) }.buttonStyle(.small).fixedSize()
                     .help("Saves your last message as a new request, for you to check and start")
             }
             MoreMenu(label: "More for this chat") {
@@ -113,9 +120,9 @@ struct ChatComposer: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: "lock").font(.system(size: 10)).accessibilityHidden(true)
-                Text("Saved on this Mac. The conversation carries on from here, also after a restart.")
+                Text("Saved on this Mac, also what you haven't sent yet.")
                 Spacer(minLength: 8)
-                Text("Shift-Return makes a new line").lineLimit(1).layoutPriority(-1)
+                Text(isAnswering ? "You can send the next one when this answer is done" : "Return sends, Shift-Return makes a new line")
             }.font(.small).foregroundStyle(Theme.third)
         }
         .frame(maxWidth: ChatTranscript.width).padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 14).frame(maxWidth: .infinity)

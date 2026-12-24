@@ -41,8 +41,9 @@ struct SendAnswersBar: View {
                 Text("\(count) of \(questions.count) answered").font(.readingStrong).monospacedDigit().foregroundStyle(Theme.ink)
                 WrappingRow {
                     Button("Use the suggestions for the rest") { drafts.answers.useSuggestions(for: questions) }
-                        .buttonStyle(.normal).disabled(count == questions.count)
-                    Button("Send answers") { send(questions, item: item, drafts: drafts) }
+                        .buttonStyle(.normal)
+                        .disabled(!questions.contains { !drafts.answers.isAnswered($0) && !$0.suggestion.isEmpty })
+                    Button(isSending ? "Sending…" : "Send answers") { send(questions, item: item, drafts: drafts) }
                         .buttonStyle(.main).keyboardShortcut(.return, modifiers: .command)
                         .disabled(count < questions.count || isSending).help("Send answers (Command-Return)")
                 }
@@ -71,10 +72,10 @@ private struct QuestionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 10) {
-                Text(place).font(.controlStrong).foregroundStyle(Theme.second)
                 if drafts.answers.isAnswered(question) {
+                    Text(place).font(.smallStrong).foregroundStyle(Theme.second)
                     Label("Answered", systemImage: "checkmark").font(.smallStrong).foregroundStyle(Theme.good)
-                } else { MarkerTag(kind: .question) }
+                } else { WaitingTag(title: place) }
             }
             Text(verbatim: question.text).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).accessibilityAddTraits(.isHeader)
@@ -137,7 +138,7 @@ struct ChoiceRow: View {
             .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
             .background(isOn ? Theme.selected : Theme.panel, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(isOn ? Theme.ink : Theme.control, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .contentShape(RoundedRectangle(cornerRadius: 6)).hoverShade()
         }
         .buttonStyle(.plain).accessibilityAddTraits(isOn ? [.isSelected] : [])
     }
