@@ -129,9 +129,9 @@ final class TwoModelTests: FolderTestCase {
 
     func testTheOtherTextStandsInForNothing() async throws {
         hinglish.answer = { $0 == 900 ? "nan" : "hinglish \(Int($0))" }
-        general.answer = { $0 == 700 ? "" : "general \(Int($0))" }
+        general.answer = { $0 == 700 ? "" : $0 == 900 ? "रिपोर्ट कल तक" : "general \(Int($0))" }
         let result = try await transcriber().transcribe(recording(own: 300, call: [900, 700]), model: .best)
-        XCTAssertEqual(result.map(\.text), ["general 300", "general 900", "hinglish 700"])
+        XCTAssertEqual(result.map(\.text), ["general 300", "riport kal tak", "hinglish 700"])
         XCTAssertEqual(result.map(\.otherText), [nil, nil, nil])
     }
 
