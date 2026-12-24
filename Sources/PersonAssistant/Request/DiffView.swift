@@ -19,7 +19,13 @@ struct DiffPart: View {
                 }
                 if let file = files.first(where: { $0.path == chosen }) ?? files.first {
                     VStack(spacing: 0) {
-                        FileDiffList(files: files, chosen: file.path) { chosen = $0 }
+                        if files.count > 1 {
+                            FileDiffList(files: files, chosen: file.path) { chosen = $0 }
+                            Rule()
+                        }
+                        Text(verbatim: file.path).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.head)
+                            .textSelection(.enabled).padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                            .accessibilityAddTraits(.isHeader)
                         Rule()
                         DiffLines(file: file).id(file.path)
                     }.ledgerPanel()
@@ -69,7 +75,7 @@ private struct FileDiffList: View {
     private func row(_ file: FileDiff) -> some View {
         let isOn = file.path == chosen
         return HStack(spacing: 10) {
-            Image(systemName: isOn ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.third)
+            Image(systemName: isOn ? "largecircle.fill.circle" : "circle").font(.system(size: 11)).foregroundStyle(isOn ? Theme.ink : Theme.third)
                 .accessibilityHidden(true)
             Text(verbatim: file.path).font(.system(size: 12, weight: isOn ? .semibold : .regular, design: .monospaced)).lineLimit(1).truncationMode(.head)
             Spacer(minLength: 8)

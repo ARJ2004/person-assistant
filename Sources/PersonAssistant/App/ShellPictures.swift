@@ -28,7 +28,7 @@ enum ShellPictures {
     static var signedOut: EngineProbe {
         var probe = EngineProbe.missing
         probe.program = URL(fileURLWithPath: "/usr/local/bin/claude")
-        probe.version = "2.1.0"
+        probe.version = "2.1.357"
         return probe
     }
 
