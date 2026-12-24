@@ -116,6 +116,25 @@ final class TroubleTests: AppTestCase {
         XCTAssertTrue(item.need.contains("didn't say which tools this run had"), item.need)
     }
 
+    func testAStepThatTakesTooLongIsAskedOnceToFinish() async throws {
+        try app.play(Answers.steps(), signedIn: false)
+        let id = try app.draft(in: try await app.addProject())
+        try app.assistant.setType(.bug, of: id)
+        try app.assistant.rename(id, to: "Move dates")
+        try await app.assistant.start(id)
+        try await app.wait("the item") { try !app.store.attention().isEmpty }
+        try await app.waitUntilIdle()
+        var run = try XCTUnwrap(try app.store.openRun(of: id))
+        run.spec.timeout = 2
+        try app.store.update(run)
+        try app.play(Answers.steps(first: [.init(when: Answers.gatherTask, act: "hang", once: true)]))
+        await app.assistant.tryAgain(.claudeCode)
+        try await app.waitForItem(.brief, of: id)
+        XCTAssertEqual(try attempts(.gather, id).map(\.failure), [.timedOut, nil])
+        let second = try XCTUnwrap(app.sent(with: "You ran out of time.").first)
+        XCTAssertEqual(second.session, app.sent(with: Answers.gatherTask).first?.session, "What it read isn't read again")
+    }
+
     func testABusyServiceIsTriedAgainAndThenStuck() async throws {
         let id = try await start([.init(when: Answers.gatherTask, act: "busy"), .init(when: Answers.carryOn, act: "busy")])
         let item = try await app.waitForItem(.stuck, of: id)

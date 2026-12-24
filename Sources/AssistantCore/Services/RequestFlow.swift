@@ -53,10 +53,10 @@ struct RequestFlow: Sendable {
                  access: Access = .readProject, folder: String? = nil, priority: Int = 0) throws {
         let limits: (turns: Int, minutes: Double) = switch stage {
         case .sort: (4, 3)
-        case .gather: (60, 12)
+        case .gather: (60, 20)
         case .brief: (25, 8)
-        case .investigate: (200, 40)
-        case .check: (120, 25)
+        case .investigate: (200, 60)
+        case .check: (120, 30)
         case .change: (250, 60)
         default: (60, 15)
         }
@@ -364,7 +364,9 @@ struct RequestFlow: Sendable {
     }
 
     private func compareFiles(of run: Run, _ outcome: RunOutcome) throws -> EvidenceChecker {
-        let checker = EvidenceChecker(folders: try run.projectID.map { try store.folders(of: $0).map(\.url) } ?? [])
+        // A statement can also be about a sheet the client sent.
+        let checker = EvidenceChecker(folders: try (run.projectID.map { try store.folders(of: $0).map(\.url) } ?? [])
+                                      + (run.requestID.map { [paths.material(of: $0)] } ?? []))
         guard case .answer(let text) = outcome else { return checker }
         switch run.stage {
         case .investigate:

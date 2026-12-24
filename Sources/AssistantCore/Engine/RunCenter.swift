@@ -258,6 +258,7 @@ actor RunCenter {
         case .badAnswer(let problem):
             "Your last answer couldn't be used: \(problem) Give the complete answer again, in the required form, with that fixed."
         case .turnLimit: "You ran out of turns. Finish with what you have now and give the complete answer."
+        case .timedOut: "You ran out of time. Finish with what you have now and give the complete answer."
         case .crashed, .conversationGone, .serviceBusy: RunSpec.carryOn
         default: nil
         }

@@ -61,6 +61,22 @@ final class PipelineTests: AppTestCase {
         XCTAssertTrue(try app.store.runs(of: id).allSatisfy { $0.state == .succeeded && $0.pid != nil && $0.endedAt != nil && $0.engineVersion == "2.1.357" })
     }
 
+    func testAStatementAboutTheClientsSheetIsCompared() async throws {
+        let project = try await app.addProject(), id = try app.draft(in: project), file = app.base.appendingPathComponent("orders.csv")
+        try Data("order,date\n1042,15 Jan\n".utf8).write(to: file)
+        try app.assistant.addFile(file, to: id)
+        let path = app.assistant.paths.absolute(try XCTUnwrap(try app.store.sources(of: id).compactMap(\.readablePath).first)).path
+        let quote = ReportBody.ClaimDraft.Quote(file: path, line: 2, quote: "1042,15 Jan")
+        let claims = [ReportBody.ClaimDraft(id: "c1", text: "The sheet moves order 1042.", status: .found, evidence: [quote])]
+        try app.play(Answers.steps(first: [.init(when: Answers.checkTask, answer: Answers.check(quote: quote)),
+                                           .init(when: Answers.investigateTask, answer: Answers.report(Answers.reportBody(claims: claims)))]))
+        try await app.assistant.start(id)
+        try await app.waitForItem(.brief, of: id)
+        try await app.assistant.acceptBrief(of: id)
+        try await app.waitForItem(.report, of: id)
+        XCTAssertEqual(try app.store.claims(of: app.report(of: id).id).map(\.verdict), [.confirmed])
+    }
+
     func testAQuestionSkipsTheBriefUnlessTheProjectSaysOtherwise() async throws {
         try app.play(Answers.steps(type: .question))
         var project = try await app.addProject()
