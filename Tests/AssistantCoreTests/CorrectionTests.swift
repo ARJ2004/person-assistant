@@ -74,7 +74,7 @@ final class CorrectionTests: AppTestCase {
         }
         let tools = first.arguments.firstIndex(of: "--tools").map { first.arguments[$0 + 1] }
         XCTAssertEqual(tools, "Read,Grep,Glob", "It can look a name up, and nothing else")
-        XCTAssertTrue(app.sent[1].prompt.contains("1. Client: Please close the invoice"), "Requests come from the corrected text")
+        XCTAssertTrue(app.sent[1].prompt.contains("1. Client (unclear): Please close the invoice"), "Requests come from the corrected text")
         XCTAssertTrue(app.sent[1].prompt.contains("3. Client (unclear): Woh"))
         try await app.wait("the conversation to go") { try app.store.sessions(of: id).isEmpty }
         let kept = FileManager.default.enumerator(atPath: app.config.path)?.compactMap { $0 as? String }.filter { $0.contains(first.session) } ?? []

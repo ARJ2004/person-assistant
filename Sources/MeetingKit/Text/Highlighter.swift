@@ -121,7 +121,7 @@ public enum Highlighter {
             options: [.omitWhitespace, .omitPunctuation, .joinNames]
         ) { tag, range in
             if let tag, [.personalName, .placeName, .organizationName].contains(tag),
-               text[range].first?.isLowercase != true {
+               text[range].first?.isLowercase != true, !plainWords.contains(text[range].lowercased()) {
                 found.append(range)
             }
             return true
@@ -155,6 +155,6 @@ public enum Highlighter {
 
     private static let plainWords: Set<String> = [
         "i", "ok", "okay", "yes", "no", "sir", "madam", "hello", "hi", "thanks", "thank you", "please", "haan",
-        "nahi", "ji", "english", "hindi", "god"
+        "nahi", "ji", "english", "hindi", "god", "us", "is", "woh", "yeh", "theek", "accha", "acha", "abhi", "aur", "toh", "hum", "main", "mera", "kya"
     ]
 }

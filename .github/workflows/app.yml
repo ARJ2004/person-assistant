@@ -102,3 +102,48 @@ jobs:
           cat said.txt
           grep -q "Quit it first" said.txt
           pgrep -xq PersonalAssistant
+  update:
+    name: Update from 0.1.1
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # The last commit of 0.1.1, installed the way its README said, with a lot of made-up data where a user has their own.
+      - name: Install 0.1.1 and use it
+        run: |
+          git worktree add "$RUNNER_TEMP/old" f7708834
+          "$RUNNER_TEMP/old/Scripts/install.sh" --no-open | tail -3
+          app="/Applications/Personal Assistant.app" data="$HOME/Library/Application Support/Personal Assistant"
+          [ "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = 0.1.1 ]
+          "$app/Contents/MacOS/PersonalAssistant" --demo "$data" & sleep 12
+          pkill -x PersonalAssistant; sleep 2
+          # The old speech model, as small as the app still takes it for one, and a recording.
+          mkdir -p "$data/models/hinglish" "$data/meetings/kept"
+          revisions=$(grep -A 20 'id: "hinglish"' "$RUNNER_TEMP/old/Sources/MeetingKit/Models/SpeechModel.swift" | sed -nE 's/.*revision: ("[0-9a-f]{40}").*/\1/p' | paste -sd, -)
+          echo "{\"revisions\":[$revisions],\"files\":{}}" | tee "$data/models/hinglish/installed.json"
+          echo sound > "$data/meetings/kept/mic-0001-000000000.aac"
+      - name: Update and open
+        run: |
+          app="/Applications/Personal Assistant.app" data="$HOME/Library/Application Support/Personal Assistant"
+          count() { for table in project request source report claim chat_message meeting segment heard_request; do echo "$table $(sqlite3 "$data/assistant.sqlite" "SELECT count(*) FROM $table")"; done; }
+          texts() { sqlite3 "$data/assistant.sqlite" "SELECT id, speaker, text, confirmed FROM segment ORDER BY id" | shasum; }
+          sqlite3 "$data/assistant.sqlite" "PRAGMA user_version" | grep -qx 1
+          count | tee before.txt; before=$(texts)
+          Scripts/install.sh --no-open | tail -3
+          [ "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$(Scripts/version.sh)" ]
+          open -g "$app"; sleep 12
+          pgrep -xq PersonalAssistant || { echo "::error::It didn't stay open on the data of 0.1.1"; exit 1; }
+          pkill -x PersonalAssistant; sleep 2
+          count > after.txt; diff before.txt after.txt || { echo "::error::Something is missing after the update"; exit 1; }
+          [ "$before" = "$(texts)" ] || { echo "::error::The text of a meeting changed"; exit 1; }
+          sqlite3 "$data/assistant.sqlite" "PRAGMA user_version; SELECT value_json FROM setting WHERE key = 'app'; SELECT count(*) FROM segment WHERE text <> '' AND fix IS NULL" | tee now.txt
+          [ "$(head -1 now.txt)" -gt 1 ]
+          grep -q '"speechModelID":"best"' now.txt && grep -q '"speechModelBefore":"hinglish"' now.txt
+          ls "$data/backups" | grep "before-version"
+          # The old model and the recording are the user's to delete, and nothing was downloaded without being asked for.
+          [ -s "$data/models/hinglish/installed.json" ] && grep -q sound "$data/meetings/kept/mic-0001-000000000.aac"
+          [ "$(ls "$data/models")" = hinglish ] || { ls "$data/models"; echo "::error::It started a download by itself"; exit 1; }

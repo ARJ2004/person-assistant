@@ -134,7 +134,7 @@ struct MeetingScreen: View {
             }
             let unclear = segments.filter { $0.unclear != nil }.count
             if unclear > 0 {
-                Text("\(Counted.of(unclear, "line")) \(unclear == 1 ? "needs" : "need") your ear. \(unclear == 1 ? "It has" : "They have") a mark in the transcript.").font(.control)
+                Text("\(Counted.of(unclear, "line")) \(unclear == 1 ? "needs" : "need") a check. \(unclear == 1 ? "It has" : "They have") a mark in the transcript.").font(.control)
                     .foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
             }
             Button("Open the whole transcript") { picked = .transcript }.buttonStyle(.small)

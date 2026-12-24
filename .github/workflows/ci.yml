@@ -33,6 +33,9 @@ jobs:
         run: |
           set -o pipefail
           swift build --build-tests --only-use-versions-from-resolved-file 2>&1 | Scripts/ci-filter.sh
+      - name: Temporary look at a crash
+        run: |
+          xcrun lldb -b -o run -k "bt 45" -k "quit 1" -- "$(xcrun -f xctest)" -XCTest PersonalAssistantTests.UpdateFromFirstVersionTests/testAFullDiskSaysWhatToDo .build/debug/PersonalAssistantPackageTests.xctest 2>&1 | tail -80 | cut -c1-300 || true
       - name: Test
         run: |
           # Without this, the exit code is tail's and a failed test looks green.
@@ -41,7 +44,8 @@ jobs:
       - name: Where a test crashed
         if: failure()
         run: |
-          sleep 5
+          sleep 20
+          ls -t ~/Library/Logs/DiagnosticReports | head
           for report in $(ls -t ~/Library/Logs/DiagnosticReports/xctest*.ips 2>/dev/null | head -2); do
             tail -n +2 "$report" | python3 -I -c '
           import json, sys
@@ -212,6 +216,13 @@ jobs:
         run: |
           set -o pipefail
           swift test --skip-build --filter RealSpeechTests 2>&1 | grep -v "^\[" | tail -200
+      # The same models through the app: from an older text on disk to the new one, with both tracks.
+      - name: Make a meeting's text again in the app
+        env:
+          RUN_SPEECH_TESTS: "1"
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter RealSpeechPathTests 2>&1 | grep -v "^\[" | tail -60
       # The runner has no audio permissions: the microphone gives zeros and the call's sound is refused.
       - name: Try the real audio devices
         timeout-minutes: 5

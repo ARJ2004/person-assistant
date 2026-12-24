@@ -94,7 +94,7 @@ struct TranscriptNotes: View {
             }
         }
         if summary.unclear > 0 || filter == .unclear {
-            line("questionmark.circle", summary.unclear == 0 ? "Every line is clear now." : "\(Counted.of(summary.unclear, "line")) \(summary.unclear == 1 ? "needs" : "need") your ear. Listen to \(summary.unclear == 1 ? "it" : "them") once.") {
+            line("questionmark.circle", summary.unclear == 0 ? "Every line is clear now." : "\(Counted.of(summary.unclear, "line")) \(summary.unclear == 1 ? "needs" : "need") a check. Listen to \(summary.unclear == 1 ? "it" : "them") once.") {
                 if filter == .unclear { showAll } else { Button("Show only these") { filter = .unclear }.buttonStyle(.textLink) }
             }
         }

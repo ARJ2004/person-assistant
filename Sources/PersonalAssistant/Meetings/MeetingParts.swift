@@ -37,7 +37,7 @@ struct SpeechModelCard: View {
 
     var body: some View {
         NoticeRow(text: "Turning speech into text needs a model on this Mac first",
-                  detail: "\(speech.chosen.name): \(speech.chosen.parts.count > 1 ? speech.whatToDownload : "\(speech.chosen.summary) \(speech.downloadSize) to download once.") After that it works without the internet, and no recording ever leaves this Mac.",
+                  detail: "\"\(speech.chosen.name)\"\(speech.chosen.parts.count > 1 ? " uses two models, one after the other. \(speech.whatToDownload)" : ". \(speech.chosen.summary) \(speech.downloadSize) to download once.") After that it works without the internet, and no recording ever leaves this Mac.",
                   symbol: "arrow.down.circle", needsUser: isNeeded) {
             SpeechDownloadSteps {
                 Picker("Speech model", selection: Binding(get: { speech.chosen.id }, set: { id in
@@ -73,7 +73,7 @@ struct BetterModelCard: View {
     private func detail(_ standIn: SpeechModel) -> String {
         (isNew && speech.chosen.parts.count > 1 ? "The app now listens with two models, one after the other. " : "")
             + "\(speech.whatToDownload) Until then, text is made with \"\(standIn.name)\". No recording leaves this Mac."
-            + (model.meetings.contains { speech.hasOlderText($0) } ? " Then open an earlier meeting to turn it into text again." : "")
+            + (model.meetings.contains { speech.hasOlderText($0) } ? " After the download, open an earlier meeting to turn it into text again." : "")
     }
 }
 
@@ -106,7 +106,7 @@ struct SpeechDownloadSteps<Other: View>: View {
             Button(speech.isPartlyHere ? "Go on with the download" : "Download \(speech.downloadSize)") { speech.startDownload() }.buttonStyle(.small)
             other
         case .failed(let reason):
-            Text(verbatim: reason).font(.control).foregroundStyle(Theme.risk).frame(maxWidth: 460, alignment: .leading)
+            Text(verbatim: reason).font(.control).foregroundStyle(Theme.risk).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 640, alignment: .leading)
             Button("Try again") { speech.startDownload() }.buttonStyle(.small)
             other
         }

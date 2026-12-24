@@ -358,7 +358,8 @@ public enum DemoData {
         ("Client, warehouse", "The con sign meant from Lake side packaging came without a purchase odour, so nobody can close it.",
          "The consignment from Lakeside Packaging came without a purchase order, so nobody can close it.", nil, nil),
         ("Mira", "Us case mein this patch date bhi galat dikhti hai.", nil, "Us case mein dispatch date bhi galat dikhti hai.", "Could be \"dispatch\""),
-        ("Client, warehouse", "Order ka total 2 lakh 40 hazaar tha, but the screen says something else.", nil, nil, nil),
+        ("Client, warehouse", "Order ka total 2 lakh 14 hazaar tha, but the screen says something else.", "Order ka total 2 lakh 40 hazaar tha, but the screen says something else.",
+         "Order ka total 2 lakh 40 hazaar tha, but the screen says something else.", "First heard as \"2 lakh 14 hazaar\""),
         ("Mira", "Woh sab line wala part pe nahin, phir wahi se aata hai.", nil, "So a line-wise part payment, then why does it say that?", "The first words make no sense here"),
         ("You", "Theek hai. We'll show the supplier's name on the print and check the total.", nil, nil, nil)
     ]
@@ -373,14 +374,14 @@ public enum DemoData {
                                   startedAt: startedAt, endedAt: startedAt.addingTimeInterval(1320))
             if id != rare.older {
                 meeting.textSetup = TextSetup(model: "best")
-                meeting.correction = CorrectionNote(engine: .claudeCode, parts: [.init(project: project, next: nil, problem: id == rare.uncorrected
+                meeting.correction = CorrectionNote(engine: .claudeCode, parts: [.init(project: project, next: id == rare.correcting ? "\(id)-next" : nil, problem: id == rare.uncorrected
                     ? "The AI service was too busy. Nothing is lost. Try again in a few minutes." : nil)])
             }
             try store.save(meeting)
             for (index, line) in heardLines.enumerated() {
                 let isCorrected = id == rare.corrected, start = Double(index) * 26 + 12
                 try store.save(Segment(
-                    id: isCorrected && index == 0 ? rare.correctedLine : newID(), meetingID: id, start: start, end: start + 9, speaker: line.speaker,
+                    id: isCorrected && index == 0 ? rare.correctedLine : id == rare.correcting && index == 4 ? "\(id)-next" : newID(), meetingID: id, start: start, end: start + 9, speaker: line.speaker,
                     text: isCorrected ? line.text ?? line.heard : line.heard, projectID: nil, confirmed: false, otherText: id == rare.older ? nil : line.other,
                     heardText: isCorrected && line.text != nil ? line.heard : nil, fix: isCorrected && line.text != nil ? .assistant : nil,
                     unclear: isCorrected ? line.unclear : nil))
