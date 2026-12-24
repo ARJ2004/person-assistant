@@ -73,12 +73,11 @@ private struct RowsBox: NSViewRepresentable {
         table.style = .plain
         table.rowHeight = LookupTable.rowHeight
         table.intercellSpacing = .zero
-        table.gridStyleMask = .solidHorizontalGridLineMask
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = false
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.usesAutomaticRowHeights = false
-        table.headerView = NSTableHeaderView(frame: NSRect(x: 0, y: 0, width: 100, height: LookupTable.headHeight))
+        table.headerView = RowsHead(frame: NSRect(x: 0, y: 0, width: 100, height: LookupTable.headHeight))
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
 
@@ -96,7 +95,6 @@ private struct RowsBox: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let table = scroll.documentView as? RowsTable else { return }
         table.backgroundColor = NSColor(Theme.panel)
-        table.gridColor = NSColor(Theme.line)
         scroll.backgroundColor = NSColor(Theme.panel)
         table.setAccessibilityLabel(label)
         guard context.coordinator.content != content else { return }
@@ -111,6 +109,7 @@ private struct RowsBox: NSViewRepresentable {
         for column in table.tableColumns { table.removeTableColumn(column) }
         for (index, name) in content.columns.enumerated() {
             let column = NSTableColumn(identifier: .init("\(index)"))
+            column.headerCell = RowsHeadCell(textCell: name)
             column.title = name
             column.headerCell.font = RowsCell.headFont
             column.headerCell.lineBreakMode = .byTruncatingTail
@@ -152,17 +151,46 @@ private final class Rows: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { RowsRow() }
 }
 
+/// Headings stand above their values, with one line below them all.
+private final class RowsHeadCell: NSTableHeaderCell {
+    override func draw(withFrame frame: NSRect, in view: NSView) { drawInterior(withFrame: frame, in: view) }
+    override func drawInterior(withFrame frame: NSRect, in view: NSView) {
+        let style = NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.lineBreakMode = .byTruncatingTail
+        let words = NSAttributedString(string: title, attributes: [.font: RowsCell.headFont, .foregroundColor: NSColor(Theme.second), .paragraphStyle: style])
+        let height = ceil(words.size().height)
+        words.draw(with: NSRect(x: frame.minX + RowsCell.inset + 2, y: frame.midY - height / 2, width: max(0, frame.width - 2 * RowsCell.inset - 4), height: height),
+                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+private final class RowsHead: NSTableHeaderView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(Theme.code).setFill()
+        bounds.fill()
+        super.draw(dirtyRect)
+        NSColor(Theme.line).setFill()
+        NSRect(x: bounds.minX, y: isFlipped ? bounds.maxY - 1 : bounds.minY, width: bounds.width, height: 1).fill()
+    }
+}
+
 private final class RowsRow: NSTableRowView {
     override var isEmphasized: Bool { get { false } set {} }
     override func drawSelection(in dirtyRect: NSRect) {
         NSColor(Theme.selected).setFill()
         bounds.fill()
     }
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        NSColor(Theme.line).setFill()
+        NSRect(x: bounds.minX, y: isFlipped ? bounds.maxY - 1 : bounds.minY, width: bounds.width, height: 1).fill()
+    }
 }
 
 private final class RowsCell: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("cell")
     static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    static let inset: CGFloat = 8
     static let markedFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
     static let headFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
     static let quietFont = NSFontManager.shared.convert(NSFont.systemFont(ofSize: 12), toHaveTrait: .italicFontMask)
@@ -196,7 +224,7 @@ private final class RowsCell: NSTableCellView {
         super.layout()
         // Tall enough for Hindi, whose marks go above and below the line.
         let height: CGFloat = 20
-        words.frame = NSRect(x: 8, y: ((bounds.height - height) / 2).rounded(), width: max(0, bounds.width - 16), height: height)
+        words.frame = NSRect(x: Self.inset, y: ((bounds.height - height) / 2).rounded(), width: max(0, bounds.width - 2 * Self.inset), height: height)
     }
 
     override func draw(_ dirtyRect: NSRect) {

@@ -162,7 +162,7 @@ struct DatabaseMissing: View {
     }
     private var words: String {
         switch reason {
-        case .notConnected(let name): "Nobody looked. This project uses \(name), which isn't connected."
+        case .notConnected(let name): "The database wasn't looked at. This project uses \(name), which isn't connected."
         case .notLookedAt: "The database is connected, but this report was written without it."
         }
     }

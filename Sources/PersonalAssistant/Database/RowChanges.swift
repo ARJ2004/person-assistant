@@ -23,7 +23,7 @@ struct RowChanges: Equatable {
         }
         if before.rows.count == 1, now.rows.count == 1 {
             words = changes(before.rows[0], now.rows[0], at: 0, columns: now.columns, name: "")
-        } else if let key = Self.key(before.rows, now.rows, count: now.columns.count) {
+        } else if let key = Self.key(before.rows, now.rows, columns: now.columns) {
             compare(before.rows, now.rows, key: key, columns: now.columns)
         } else {
             let old = Set(before.rows), new = now.rows.indices.filter { !old.contains(now.rows[$0]) }
@@ -35,18 +35,24 @@ struct RowChanges: Equatable {
         if words.count > Self.most { words = words.prefix(Self.most) + ["And \(words.count - Self.most) more."] }
     }
 
-    /// The column that names a row in both results: no empty values, none twice, and the most in common.
-    private static func key(_ before: [[String?]], _ now: [[String?]], count: Int) -> Int? {
+    /// The column that names a row in both results: no empty values, none twice, and the most in common. Of several,
+    /// one people know, such as order_no, comes before an id.
+    private static func key(_ before: [[String?]], _ now: [[String?]], columns: [String]) -> Int? {
+        func isName(_ column: String) -> Bool {
+            let name = column.lowercased()
+            return ["_no", "number", "code", "name", "reference"].contains { name.hasSuffix($0) }
+        }
         func values(_ rows: [[String?]], _ column: Int) -> Set<String>? {
             let all = rows.compactMap { $0.indices.contains(column) ? $0[column] : nil }
             let unique = Set(all)
             return all.count == rows.count && unique.count == all.count ? unique : nil
         }
         var best: (column: Int, shared: Int)?
-        for column in 0..<count {
+        for column in columns.indices {
             guard let old = values(before, column), let new = values(now, column) else { continue }
             let shared = old.intersection(new).count
-            if shared > best?.shared ?? 0 { best = (column, shared) }
+            let isKnown = isName(columns[column])
+            if shared > best?.shared ?? 0 || (shared == best?.shared && isKnown && best.map { !isName(columns[$0.column]) } == true) { best = (column, shared) }
         }
         return best?.column
     }

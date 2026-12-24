@@ -17,13 +17,14 @@ struct ChatTranscript: View {
     private static let end = "end"
 
     var body: some View {
+        let items = ChatItem.all(rows, lookups)
         GeometryReader { frame in
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(spacing: 0) {
-                        LazyVStack(alignment: .leading, spacing: 20) {
+                        RowStack(isLazy: items.count > 60) {
                             if rows.isEmpty, watch == nil { ChatWelcome(engine: engine) }
-                            ForEach(ChatItem.all(rows, lookups)) { item in
+                            ForEach(items) { item in
                                 switch item {
                                 case .message(let message):
                                     ChatMessageRow(message: message, projectID: chat.projectID, retry: message.id == rows.last?.id ? retry : nil)
@@ -72,6 +73,16 @@ struct ChatTranscript: View {
     }
 
     private var engine: EngineID { model.engine(of: model.project(chat.projectID)) }
+}
+
+/// A lazy stack guesses the height of rows it hasn't drawn. With tall answers and low look-ups side by side it guesses
+/// wrong enough to end up beside the newest message, so only a long chat uses one.
+private struct RowStack<Content: View>: View {
+    let isLazy: Bool
+    @ViewBuilder let content: Content
+    var body: some View {
+        if isLazy { LazyVStack(alignment: .leading, spacing: 20) { content } } else { VStack(alignment: .leading, spacing: 20) { content } }
+    }
 }
 
 @MainActor private final class ScrollMemory { var follower = ScrollFollower() }

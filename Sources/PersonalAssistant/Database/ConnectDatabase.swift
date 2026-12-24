@@ -138,11 +138,13 @@ struct ConnectDatabaseForm: View {
                 Text(verbatim: DatabaseWords.otherForms(for: guess?.kind))
             }.font(.small).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
             if let suggestion = guess?.suggestion, text.isEmpty, isAsking {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: "In the project's files, without a password: \(suggestion)").font(.small).foregroundStyle(Theme.second)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Start from this") { text = suggestion; isShown = true }.buttonStyle(.textLink).font(.small).fixedSize()
-                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("The project's files name this one, without its password:").font(.small).foregroundStyle(Theme.second)
+                        Button("Start from it") { text = suggestion; isShown = true }.buttonStyle(.textLink).font(.small).fixedSize()
+                    }
+                    Text(verbatim: suggestion).font(.code).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }.padding(.top, 4)
             }
         }
     }

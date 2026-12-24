@@ -124,7 +124,9 @@ final class SecretFieldPair: NSView {
 
     override func layout() {
         super.layout()
-        for field in fields { field.frame = bounds }
+        // A one-line field draws at its top, so it's no taller than its line.
+        let height: CGFloat = 17
+        for field in fields { field.frame = NSRect(x: 0, y: ((bounds.height - height) / 2).rounded(.down), width: bounds.width, height: height) }
     }
 
     override func viewDidMoveToWindow() {

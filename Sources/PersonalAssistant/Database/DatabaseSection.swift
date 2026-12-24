@@ -122,7 +122,7 @@ struct ConnectedDatabase: View {
             Text("Hidden columns").font(.controlStrong)
             Text(verbatim: "What's in a column with one of these words in its name never leaves the database: \(DatabaseWords.alwaysHidden.joined(separator: ", ")).")
                 .font(.control).lineSpacing(2).foregroundStyle(Theme.second).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            LinesEditor(lines: link.hiddenColumns, addTitle: "Hide", prompt: "salary", emptyNote: "Add the names of other columns that nobody should see, such as salary.", save: hide)
+            LinesEditor(lines: link.hiddenColumns, addTitle: "Hide", prompt: "For example: salary", emptyNote: "Add the names of other columns that nobody should see.", save: hide)
                 .frame(maxWidth: 560, alignment: .leading)
         }
     }

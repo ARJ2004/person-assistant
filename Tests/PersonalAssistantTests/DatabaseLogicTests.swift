@@ -63,6 +63,11 @@ final class DatabaseResultTests: XCTestCase {
         XCTAssertEqual(found.marked, [CellPlace(row: 0, column: 1)])
     }
 
+    func testARowIsCalledByWhatPeopleKnow() {
+        let found = changes([["71", "OP-1", "open"], ["72", "OP-2", "open"]], [["71", "OP-1", "done"], ["72", "OP-2", "open"]], columns: ["id", "order_no", "status"])
+        XCTAssertEqual(found.words, ["OP-1: status was open, and is now done"])
+    }
+
     func testNewAndMissingRows() {
         let found = changes([["OP-1", "open"], ["OP-2", "open"]], [["OP-1", "open"], ["OP-3", "open"]])
         XCTAssertEqual(found.words, ["1 new row: OP-3", "1 row no longer there: OP-2"])

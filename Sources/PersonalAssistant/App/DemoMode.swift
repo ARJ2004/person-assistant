@@ -27,11 +27,12 @@ final class DemoMode {
     }
 
     func begin(_ model: AppModel, quickPaste: QuickPasteController) {
+        model.databasePreview = ids.map(DatabasePreview.init)
+        model.refresh()
         if let rehearsal = Rehearsal.fromArguments() { return rehearsal.begin(model) }
         guard let pictures, let ids else { return }
         try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         let rare = try? DemoData.addRareStates(to: model.assistant, ids)
-        model.databasePreview = DatabasePreview(ids)
         model.refresh()
         let rareScreens: [(String, Screen)] = rare.map { [
             ("draft", .request($0.draft)), ("approved", .request($0.approved)), ("permission", .request($0.permission)),
@@ -104,6 +105,11 @@ final class DemoMode {
             try? await Task.sleep(for: .milliseconds(600))
             Self.capture(window, to: pictures.appendingPathComponent("narrow-\(title).png"))
         }
+        model.askingDatabase = DatabaseAsk(project: project)
+        try? await Task.sleep(for: .milliseconds(900))
+        if let sheet = window.attachedSheet { Self.capture(sheet, to: pictures.appendingPathComponent("narrow-database-sheet.png")) } else { print("demo: no sheet") }
+        model.askingDatabase = nil
+        try? await Task.sleep(for: .milliseconds(500))
         model.pretend(ShellPictures.signedOut, for: .claudeCode)
         for (title, screen) in ShellPictures.longWords(model, project: project) + [("long-home", .home), ("signed-out-new-chat", .chat(nil))] {
             model.screen = screen
