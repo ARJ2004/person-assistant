@@ -396,7 +396,8 @@ final class LookupTests: AppTestCase {
     func testAProjectThatGoesWhileItsConnected() async throws {
         let project = try await app.addProject()
         app.database.holdChecks(at: app.gate("check"))
-        let work = Task { try await app.assistant.connectDatabase(FakeDatabase.string, sshHost: nil, for: project.id) }
+        let assistant = app.assistant, place = project.id
+        let work = Task { try await assistant.connectDatabase(FakeDatabase.string, sshHost: nil, for: place) }
         try await app.wait("the server to be tried") { app.database.reachedWith.count == 1 }
         try await app.assistant.removeProject(project.id)
         app.open(gate: "check")
@@ -412,7 +413,8 @@ final class LookupTests: AppTestCase {
         let project = try await connected()
         app.database.holdChecks(at: app.gate("check"))
         let count = app.database.reachedWith.count
-        let work = Task { try await app.assistant.connectDatabase(FakeDatabase.string, sshHost: nil, for: project.id) }
+        let assistant = app.assistant, place = project.id
+        let work = Task { try await assistant.connectDatabase(FakeDatabase.string, sshHost: nil, for: place) }
         try await app.wait("the server to be tried") { app.database.reachedWith.count > count }
         try await app.assistant.removeProject(project.id)
         app.open(gate: "check")
