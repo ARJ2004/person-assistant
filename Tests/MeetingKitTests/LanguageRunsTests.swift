@@ -60,7 +60,8 @@ final class LanguageRunsTests: XCTestCase {
     }
 
     func testALongPauseOrTooMuchSpeechStartsAnother() {
-        XCTAssertEqual(runs([(0, 3, "en"), (5, 3, "en")]).count, 2)
+        XCTAssertEqual(runs([(0, 3, "en"), (3.9, 3, "en")]).count, 1)
+        XCTAssertEqual(runs([(0, 3, "en"), (4.2, 3, "en")]).count, 2)
         let talk = runs((0..<12).map { (Double($0) * 5.5, 5, nil) })
         XCTAssertGreaterThan(talk.count, 1)
         for run in talk { XCTAssertLessThanOrEqual(run.chunk.duration, 28) }

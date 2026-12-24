@@ -13,8 +13,9 @@ struct LanguageRuns {
     }
 
     var longest: TimeInterval = 28
-    /// More silence than this ends a run. The model makes up words for a long one.
-    var longestGap: TimeInterval = 1.5
+    /// More silence than this between two pieces ends a run: a pause of a second and a half, without the quarter
+    /// second that each piece keeps on either side. After a longer one the model may stop, and what follows is lost.
+    var longestGap: TimeInterval = 1
     /// A piece shorter than this goes with its neighbours, whatever its language seems to be. "Click on save" in the
     /// middle of a Hindi sentence is still that sentence, and one word is too little to tell.
     var shortestSwitch: TimeInterval = 2
