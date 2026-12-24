@@ -6,6 +6,8 @@ protocol RunResultHandler: Sendable {
     func problem(with answer: String, of run: Run) -> String?
     /// Saves the result, the new state and the next step together.
     func finish(_ run: Run, _ outcome: RunOutcome) async
+    /// Does the look-ups a queued run waits for, and gives it back with what they brought. Nil when it was stopped before that.
+    func lookUp(for run: Run) async throws -> Run?
 }
 
 /// The queue. Owns every engine process: how many at once, in which order, and what happens to them when
@@ -27,6 +29,8 @@ actor RunCenter {
     private var active: [RowID: RunHandle] = [:]
     /// Runs on their way to one.
     private var starting: Set<RowID> = []
+    /// Runs that wait for the database before their process starts.
+    private var lookingUp: [RowID: Task<Run?, any Error>] = [:]
     /// Runs whose process has ended and whose result is being dealt with.
     private var settling: Set<RowID> = []
     private var stopRequested: Set<RowID> = []
@@ -78,6 +82,16 @@ actor RunCenter {
         }
         guard mayStart(queued) else { return }
         var run = queued
+        if run.spec.waitsForLookups == true, let handler {
+            live.begin(run.id)
+            let work = Task { try await handler.lookUp(for: queued) }
+            lookingUp[run.id] = work
+            let result = await work.result
+            lookingUp[run.id] = nil
+            if case .failure(let error) = result { return await settle(run, .failed(.other(error.localizedDescription))) }
+            guard case .success(let ready?) = result, mayStart(ready) else { return live.end(run.id) }
+            run = ready
+        }
         let isSaved = await conversationIsSaved(for: run, engine)
         if run.stage == .investigate || run.stage == .change {
             run.codeState = await Git.codeState(of: URL(fileURLWithPath: run.spec.workingFolder))
@@ -382,6 +396,7 @@ actor RunCenter {
     func stop(_ id: RowID) async {
         guard let run = saved(id), run.state.isOpen else { return }
         stopRequested.insert(id)
+        lookingUp[id]?.cancel()
         if let handle = active[id] {
             var stopping = run
             stopping.state = .stopping
@@ -417,6 +432,7 @@ actor RunCenter {
     func prepareToQuit() async {
         quitting = .now
         for handle in active.values { handle.stop() }
+        for work in lookingUp.values { work.cancel() }
         let deadline = Date().addingTimeInterval(12)
         while activeCount > 0, Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
     }

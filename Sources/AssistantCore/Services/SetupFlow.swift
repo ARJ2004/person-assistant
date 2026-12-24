@@ -207,7 +207,7 @@ struct SetupFlow: Sendable {
 }
 
 enum ProjectScanner {
-    private static let skipped: Set<String> = [
+    static let skipped: Set<String> = [
         ".git", "node_modules", "vendor", "dist", "build", ".build", "target", ".next", "venv", ".venv", "__pycache__", "Pods",
         "DerivedData", "coverage", ".idea", ".gradle", "bin", "obj", "worktrees"]
     private static let languages: [String: String] = [

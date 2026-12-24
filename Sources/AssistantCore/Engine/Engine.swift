@@ -38,6 +38,10 @@ public struct RunSpec: Codable, Sendable, Hashable {
     public var quietTimeout: Double
     public var blockedFiles: [String]
     public var images: [String]
+    /// How many more times this step may end with look-ups instead of its result. Nil when it can't look anything up.
+    var lookupRoundsLeft: Int?
+    /// The look-ups saved for this run come first, and their rows go into the prompt.
+    var waitsForLookups: Bool?
 
     public init(access: Access, conversation: ConversationMode, workingFolder: String, extraFolders: [String] = [],
                 prompt: String, rebuildPrompt: String? = nil, rules: String, schema: String?, model: String? = nil, maxTurns: Int,

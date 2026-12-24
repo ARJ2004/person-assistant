@@ -36,6 +36,9 @@ final class TestApp: @unchecked Sendable {
     let script: URL
     let log: URL
     private(set) var assistant: Assistant
+    /// Stands for every project's database.
+    let database = FakeDatabase()
+    let secrets = MemorySecrets()
     private var copies = 0
 
     var store: Store { assistant.store }
@@ -49,7 +52,7 @@ final class TestApp: @unchecked Sendable {
         script = base.appendingPathComponent("script.json")
         log = base.appendingPathComponent("log.jsonl")
         for folder in [code, config] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        assistant = try Self.make(root, config: config, script: script, log: log)
+        assistant = try Self.make(root, config: config, script: script, log: log, database, secrets)
         try play(Answers.steps())
     }
 
@@ -65,8 +68,8 @@ final class TestApp: @unchecked Sendable {
             return options
         }
     }
-    private static func make(_ root: URL, config: URL, script: URL, log: URL) throws -> Assistant {
-        try Assistant(paths: AppPaths(root: root), engines: [engine(config: config, script: script, log: log)])
+    private static func make(_ root: URL, config: URL, script: URL, log: URL, _ database: FakeDatabase, _ secrets: MemorySecrets) throws -> Assistant {
+        try Assistant(paths: AppPaths(root: root), engines: [engine(config: config, script: script, log: log)], databases: database, secrets: secrets)
     }
 
     /// Ends every process and removes the folder.
@@ -208,7 +211,7 @@ final class TestApp: @unchecked Sendable {
     /// A clean quit and a new launch.
     func restart() async throws {
         await assistant.prepareToQuit()
-        assistant = try Self.make(root, config: config, script: script, log: log)
+        assistant = try Self.make(root, config: config, script: script, log: log, database, secrets)
         await assistant.open()
     }
 
@@ -229,7 +232,7 @@ final class TestApp: @unchecked Sendable {
         }
         try await meanwhile()
         root = next
-        assistant = try Self.make(next, config: config, script: script, log: log)
+        assistant = try Self.make(next, config: config, script: script, log: log, database, secrets)
         await assistant.open()
     }
 }

@@ -7,7 +7,7 @@ public struct AppPaths: Sendable, Hashable {
 
     public init(root: URL) throws {
         self.root = root.standardizedFileURL
-        for folder in [root, backups, requests, runs, empty, meetings, models, worktrees, guides] {
+        for folder in [root, backups, requests, runs, empty, meetings, models, worktrees, guides, databases] {
             try Self.makePrivateFolder(folder)
         }
     }
@@ -51,6 +51,13 @@ public struct AppPaths: Sendable, Hashable {
     public var worktrees: URL { root.appendingPathComponent("worktrees", isDirectory: true) }
     /// Project guides the user chose to keep out of the repository.
     public var guides: URL { root.appendingPathComponent("guides", isDirectory: true) }
+
+    /// The lists of tables of connected databases. No rows, and nothing about how they're connected.
+    public var databases: URL { root.appendingPathComponent("databases", isDirectory: true) }
+    /// The folder with a project's list of tables, which the engine may read.
+    func tables(of project: RowID) -> URL { databases.appendingPathComponent(project, isDirectory: true) }
+    /// The same list for the app itself.
+    func outline(of project: RowID) -> URL { databases.appendingPathComponent("\(project).json") }
 
     public func originals(of request: RowID) -> URL {
         requests.appendingPathComponent(request).appendingPathComponent("originals", isDirectory: true)

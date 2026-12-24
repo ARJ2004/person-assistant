@@ -31,12 +31,27 @@ enum Schemas {
         ]), max: max)
     }
 
-    private static var evidence: [String: Any] {
-        list(object([
-            "file": string("Path from the project folder"),
+    private static func evidence(withLookups: Bool) -> [String: Any] {
+        guard withLookups else {
+            return list(object([
+                "file": string("Path from the project folder"),
+                "line": ["type": "integer"],
+                "quote": string("One to three lines copied exactly from the file, without line numbers")
+            ]))
+        }
+        return list(object([
+            "file": string("Path from the project folder. Leave it out for a look-up"),
             "line": ["type": "integer"],
-            "quote": string("One to three lines copied exactly from the file, without line numbers")
-        ]))
+            "lookup": string("The id of a look-up, such as L2, when the quote is from its rows"),
+            "quote": string("One to three lines copied exactly from the file, without line numbers, or a value or row from the look-up")
+        ], optional: ["file", "line", "lookup"]))
+    }
+
+    /// What a step may ask of the project's database. Left out of the form when there's none, or when no round is left.
+    private static var lookups: [String: Any] {
+        list(object(["id": string("L1, L2 and so on"), "sql": string("One query that only reads"),
+                     "why": string("What it finds out, in a few plain words, such as \"The invoice and its status\"")], optional: ["id"]),
+             max: DatabaseFlow.mostInARound)
     }
 
     static var sort: String {
@@ -44,8 +59,8 @@ enum Schemas {
                      "title": string("At most 80 characters, no full stop"), "reason": string()]))
     }
 
-    static func gather(questionsLeft: Int) -> String {
-        text(object([
+    static func gather(questionsLeft: Int, mayLook: Bool = false) -> String {
+        var fields: [String: Any] = [
             "places": list(object([
                 "kind": choice(["file", "table", "screen", "api"]), "name": string(), "file": string(),
                 "line": ["type": "integer"], "why": string("What it does for this request, in a few words")
@@ -53,7 +68,9 @@ enum Schemas {
             "similar": list(object(["request_id": string(), "why": string()])),
             "guesses": list(string()),
             "questions": questions(max: questionsLeft)
-        ]))
+        ]
+        if mayLook { fields["lookups"] = lookups }
+        return text(object(fields, optional: ["lookups"]))
     }
 
     static var brief: String {
@@ -65,12 +82,12 @@ enum Schemas {
         ]))
     }
 
-    private static var report: [String: Any] {
-        object([
+    private static func report(withLookups: Bool) -> [String: Any] {
+        var fields: [String: Any] = [
             "one_line": string("The request in one sentence"),
             "claims": list(object([
                 "id": string("c1, c2 and so on"), "text": string(),
-                "status": choice(["found", "guess", "not_found"]), "evidence": evidence
+                "status": choice(["found", "guess", "not_found"]), "evidence": evidence(withLookups: withLookups)
             ])),
             "today": list(string("A claim id")),
             "changes": list(object([
@@ -89,27 +106,38 @@ enum Schemas {
                 "count_query": string(), "depends": list(string("A claim id")), "script": string(),
                 "expected_rows": string(), "undo_script": string()
             ])
-        ], optional: ["data_change"])
+        ]
+        if withLookups {
+            fields["data"] = list(object(["text": string("One sentence on what the database holds now"), "lookup": string("The id of the look-up that shows it")]))
+        }
+        return object(fields, optional: ["data_change", "data"])
     }
 
-    static func investigate(questionsLeft: Int, mayAnswer: Bool) -> String {
+    /// `withLookups` when the report may rest on look-ups, `mayLook` when more of them can be asked for.
+    static func investigate(questionsLeft: Int, mayAnswer: Bool, withLookups: Bool = false, mayLook: Bool = false) -> String {
         var outcomes = ["report"]
         if questionsLeft > 0 { outcomes.append("questions") }
         if mayAnswer { outcomes.append("answer") }
-        return text(object([
+        if mayLook { outcomes.append("lookups") }
+        var fields: [String: Any] = [
             "outcome": choice(outcomes),
             "questions": questions(max: questionsLeft),
-            "report": report,
+            "report": report(withLookups: withLookups),
             "answer": string("Only when outcome is answer"),
             "guide_line": string("Only after a correction: one line for the project guide")
-        ], optional: ["questions", "report", "answer", "guide_line"]))
+        ]
+        if mayLook { fields["lookups"] = lookups }
+        return text(object(fields, optional: ["questions", "report", "answer", "guide_line", "lookups"]))
     }
 
-    static var check: String {
-        text(object(["verdicts": list(object([
+    static var check: String { checking() }
+    static func checking(withLookups: Bool = false, mayLook: Bool = false) -> String {
+        var fields: [String: Any] = ["verdicts": list(object([
             "claim_id": string(), "verdict": choice(["confirmed", "not_confirmed"]),
-            "note": string("One sentence"), "evidence": evidence
-        ]))]))
+            "note": string("One sentence"), "evidence": evidence(withLookups: withLookups)
+        ]))]
+        if mayLook { fields["lookups"] = lookups }
+        return text(object(fields, optional: ["lookups"]))
     }
 
     static var findRequests: String {

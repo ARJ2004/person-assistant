@@ -6,9 +6,14 @@ struct EvidenceChecker: Sendable {
     typealias Quote = ReportBody.ClaimDraft.Quote
 
     let folders: [URL]
+    /// The request's look-ups that brought rows back, by label.
+    private let lookups: [String: Lookup]
     private var known: [Quote: Bool] = [:]
 
-    init(folders: [URL]) { self.folders = folders }
+    init(folders: [URL], lookups: [Lookup] = []) {
+        self.folders = folders
+        self.lookups = Dictionary(lookups.filter { $0.state == .done }.map { ($0.label, $0) }) { $1 }
+    }
 
     /// The real file, only when it's inside one of the project's folders after links are followed.
     func resolve(_ path: String) -> URL? { places(of: path).first }
@@ -33,7 +38,7 @@ struct EvidenceChecker: Sendable {
     /// Compares these quotes now, reading each file once, and remembers the answers.
     func comparing(_ quotes: [Quote]) -> EvidenceChecker {
         var result = self
-        for (file, group) in Dictionary(grouping: quotes, by: \.file) {
+        for (file, group) in Dictionary(grouping: quotes.filter { $0.lookup == nil }, by: \.file) {
             let contents = places(of: file).compactMap(Self.lines)
             for quote in group { result.known[quote] = contents.contains { Self.holds($0, quote) } }
         }
@@ -43,6 +48,7 @@ struct EvidenceChecker: Sendable {
     /// True when the quote is in the file within three lines of the stated line, ignoring spacing.
     func matches(file: String, line: Int, quote: String) -> Bool {
         let wanted = Quote(file: file, line: line, quote: quote)
+        if let label = Evidence(file: file, line: line, quote: quote, fromCheck: false).lookup { return lookups[label].map { Self.holds($0, quote) } ?? false }
         return known[wanted] ?? places(of: file).contains { Self.lines(of: $0).map { Self.holds($0, wanted) } ?? false }
     }
 
@@ -66,6 +72,19 @@ struct EvidenceChecker: Sendable {
         let length = split(quote.quote.trimmingCharacters(in: .newlines)).count
         let first = max(0, quote.line - 4), last = min(lines.count, quote.line + 2 + length)
         return first < last && squeezed(lines[first..<last].joined()).contains(wanted)
+    }
+
+    /// True when the quote is a value in the rows, or a part of a row that's long enough to mean something.
+    static func holds(_ lookup: Lookup, _ quote: String) -> Bool {
+        let wanted = squeezed(quote)
+        guard !wanted.isEmpty, wanted != squeezed(HiddenColumns.mark) else { return false }
+        for row in lookup.rows {
+            for (index, cell) in row.enumerated() {
+                let value = squeezed(cell ?? "NULL"), name = lookup.columns.indices.contains(index) ? squeezed(lookup.columns[index]) : ""
+                if [value, "\(name):\(value)", "\(name)=\(value)"].contains(wanted) { return true }
+            }
+        }
+        return wanted.count >= 3 && squeezed(lookup.lines.joined()).contains(wanted)
     }
 
     func checked(_ claim: Claim) -> Claim {
@@ -93,8 +112,8 @@ struct EvidenceChecker: Sendable {
             return result
         }
         let second = verdict.evidence.map {
-            Evidence(file: $0.file, line: $0.line, quote: $0.quote, fromCheck: true,
-                     matches: matches(file: $0.file, line: $0.line, quote: $0.quote))
+            Evidence(file: $0.place, line: $0.line, quote: $0.quote, fromCheck: true,
+                     matches: matches(file: $0.place, line: $0.line, quote: $0.quote))
         }
         result.evidence = own + second
         let ownMatches = !own.isEmpty && own.allSatisfy { $0.matches == true }
@@ -106,6 +125,7 @@ struct EvidenceChecker: Sendable {
             result.verdict = .notConfirmed
             result.note = verdict.verdict != .confirmed ? verdict.note
                 : ownMatches ? "The second check gave no quote that matches the file."
+                : own.contains { $0.matches != true && $0.lookup != nil } ? "The quote isn't in the look-up's rows, so check this yourself."
                 : "The quote doesn't match the file, so check this yourself."
         }
         return result

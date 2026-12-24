@@ -37,6 +37,8 @@ public struct GatherOutput: Codable, Sendable, Hashable {
     public var similar: [SimilarRequest]
     public var guesses: [String]
     public var questions: [QuestionDraft]
+    /// Set instead of a result.
+    public var lookups: [LookupDraft]?
 }
 
 public struct BriefBody: Codable, Sendable, Hashable {
@@ -63,6 +65,20 @@ public struct ReportBody: Codable, Sendable, Hashable {
             public var file: String
             public var line: Int
             public var quote: String
+            /// The label of a look-up, when the quote is from its rows and not from a file.
+            public var lookup: String?
+            public init(file: String, line: Int, quote: String, lookup: String? = nil) {
+                self.file = file; self.line = line; self.quote = quote; self.lookup = lookup
+            }
+            public init(from decoder: Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                quote = try box.decode(String.self, forKey: .quote)
+                lookup = try box.decodeIfPresent(String.self, forKey: .lookup).flatMap { $0.isEmpty ? nil : $0 }
+                file = try lookup == nil ? box.decode(String.self, forKey: .file) : box.decodeIfPresent(String.self, forKey: .file) ?? ""
+                line = try lookup == nil ? box.decode(Int.self, forKey: .line) : box.decodeIfPresent(Int.self, forKey: .line) ?? 0
+            }
+            /// What the saved evidence calls the place: a file, or "lookup:L2".
+            var place: String { lookup.map { Evidence.lookupPlace($0) } ?? file }
         }
         public var id: String
         public var text: String
@@ -140,7 +156,7 @@ public struct ReportBody: Codable, Sendable, Hashable {
 }
 
 public struct InvestigateOutput: Codable, Sendable, Hashable {
-    public enum Outcome: String, Codable, Sendable { case report, questions, answer }
+    public enum Outcome: String, Codable, Sendable { case report, questions, answer, lookups }
     public var outcome: Outcome
     public var questions: [QuestionDraft]?
     public var report: ReportBody?
@@ -148,7 +164,8 @@ public struct InvestigateOutput: Codable, Sendable, Hashable {
     public var answer: String?
     /// One line worth adding to the project guide after a correction (SET-8).
     public var guideLine: String?
-    enum CodingKeys: String, CodingKey { case outcome, questions, report, answer, guideLine = "guide_line" }
+    public var lookups: [LookupDraft]?
+    enum CodingKeys: String, CodingKey { case outcome, questions, report, answer, lookups, guideLine = "guide_line" }
 }
 
 public struct CheckOutput: Codable, Sendable, Hashable {
@@ -160,6 +177,8 @@ public struct CheckOutput: Codable, Sendable, Hashable {
         enum CodingKeys: String, CodingKey { case verdict, note, evidence, claimID = "claim_id" }
     }
     public var verdicts: [Item]
+    /// Set instead of the verdicts.
+    public var lookups: [LookupDraft]?
 }
 
 public struct FoundRequests: Codable, Sendable, Hashable {

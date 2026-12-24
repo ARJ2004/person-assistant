@@ -5,6 +5,7 @@ struct History: Sendable {
     let paths: AppPaths
     let center: RunCenter
     let changes: ChangeFlow
+    let databases: DatabaseFlow
 
     // MARK: Export
 
@@ -49,8 +50,9 @@ struct History: Sendable {
         if let report = try store.reports(of: id).last {
             let claims = try store.claims(of: report.id)
             parts.append("## Report\n\n\(report.body.oneLine)")
+            parts += try database(report.body, of: request)
             parts.append("### Statements about the code\n\n" + list(claims.map { claim in
-                let places = claim.evidence.filter { !$0.fromCheck }.map { "`\($0.file):\($0.line)`" }.joined(separator: ", ")
+                let places = claim.evidence.filter { !$0.fromCheck }.map { "`\($0.placeName)`" }.joined(separator: ", ")
                 return "\(claim.text) \(places) **\(claim.verdict == .confirmed ? "Confirmed" : "Not confirmed")**"
             }))
             parts.append("### What would change\n\n" + list(report.body.changes.map { "\($0.area.label): \($0.text)" }))
@@ -92,6 +94,32 @@ struct History: Sendable {
             }))
         }
         return parts.joined(separator: "\n\n") + "\n"
+    }
+
+    /// What the report says about the database, then each look-up with its query and its rows.
+    private func database(_ body: ReportBody, of request: Request) throws -> [String] {
+        let lookups = try store.lookups(of: request.id), findings = body.data ?? []
+        guard !lookups.isEmpty || !findings.isEmpty else {
+            guard let project = request.projectID else { return [] }
+            let state = try store.databaseState(of: project)
+            let isMissing = state.link == nil && state.declinedAt == nil && state.guesses?.isEmpty == false
+            return isMissing ? ["### In the database now\n\nThe project's database isn't connected, so nobody has looked at what's in it."] : []
+        }
+        func plain(_ text: String) -> String {
+            text.replacingOccurrences(of: "|", with: "\\|").split(whereSeparator: \.isNewline).joined(separator: " ")
+        }
+        var parts = ["### In the database now"]
+        if !findings.isEmpty { parts.append(findings.map { "- \($0.text) (\($0.lookup))" }.joined(separator: "\n")) }
+        for lookup in lookups {
+            var lines = ["**\(lookup.label). \(lookup.why.isEmpty ? "One query" : plain(lookup.why))**", "```sql\n\(lookup.sql)\n```"]
+            if lookup.state != .done { lines.append("\(lookup.state == .refused ? "Not run" : lookup.state == .waiting ? "Not asked yet" : "Failed"). \(lookup.problem ?? "")") } else if lookup.rows.isEmpty { lines.append("No rows.") } else {
+                lines.append((["| \(lookup.columns.map(plain).joined(separator: " | ")) |", "|\(lookup.columns.map { _ in " --- |" }.joined())"]
+                              + lookup.rows.map { "| \($0.map { plain($0 ?? "NULL") }.joined(separator: " | ")) |" }).joined(separator: "\n"))
+                if lookup.isCut { lines.append("There were more rows.") }
+            }
+            parts.append(lines.joined(separator: "\n\n"))
+        }
+        return parts
     }
 
     // MARK: Delete
@@ -155,6 +183,8 @@ struct History: Sendable {
         try await stopRuns(of: id)
         try await forgetConversations(of: id)
         removeRunFolders(of: id)
+        // The connection goes from the Keychain first. If that fails, the project stays, so it can be tried again.
+        try await databases.disconnect(id)
         let knowledge = ProjectKnowledge(store: store, paths: paths)
         try? FileManager.default.removeItem(at: knowledge.localGuide(of: id))
         try? FileManager.default.removeItem(at: knowledge.codeMap(of: id))
@@ -195,6 +225,7 @@ struct History: Sendable {
         removeStrays(in: paths.runs, table: "run")
         removeStrays(in: paths.requests, table: "request")
         removeStrays(in: paths.worktrees, table: "code_change")
+        removeStrays(in: paths.databases, table: "project")
         let month = Date().addingTimeInterval(-30 * 86400)
         for copy in contents(of: paths.backups) where copy.changed < month { try? FileManager.default.removeItem(at: copy.url) }
     }
@@ -203,7 +234,7 @@ struct History: Sendable {
         // Without the list, everything would look like it has no row.
         guard let rows = try? store.database.query("SELECT id FROM \(table)") else { return }
         let known = Set(rows.compactMap { $0.string("id") }), day = Date().addingTimeInterval(-86400)
-        for item in contents(of: folder) where !known.contains(item.url.lastPathComponent) && item.changed < day {
+        for item in contents(of: folder) where !known.contains(item.url.deletingPathExtension().lastPathComponent) && item.changed < day {
             try? FileManager.default.removeItem(at: item.url)
         }
     }

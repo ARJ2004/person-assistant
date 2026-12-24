@@ -7,6 +7,8 @@ struct ChatFlow: Sendable {
     let paths: AppPaths
     let flow: RequestFlow
 
+    private var prompts: Prompts { Prompts(store: store, paths: paths) }
+
     func send(_ text: String, in id: RowID) throws {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -27,7 +29,9 @@ struct ChatFlow: Sendable {
                 if FileManager.default.fileExists(atPath: material.path) { folders.append(material.path) }
             }
             let engine = flow.engine(for: project)
-            let prompts = Prompts(store: store, paths: paths)
+            var rules = Prompts.chatRules
+            let link = try flow.databases?.isConnected(project.id) == true ? flow.databases?.link(of: project.id) : nil
+            if let link { try flow.addDatabase(link, to: &folders, &rules, isChat: true) }
             let whole = try prompts.chat(chat, project, message: text, history: history)
 
             let mode: ConversationMode
@@ -46,14 +50,15 @@ struct ChatFlow: Sendable {
             var prompt = whole
             // Claude Code takes a message that starts with a slash for one of its own commands.
             if case .resume = mode { prompt = text.hasPrefix("/") ? "# The developer's message\n\(text)" : text }
-            let run = Run(
+            var run = Run(
                 id: newID(), chatID: id, projectID: project.id, sessionID: sessionID, engine: engine, stage: .chat,
                 attempt: 1, state: .queued, priority: 5,
                 spec: RunSpec(access: .readProject, conversation: mode, workingFolder: folders[0],
                               extraFolders: Array(folders.dropFirst()), prompt: prompt, rebuildPrompt: whole,
-                              rules: Prompts.chatRules, schema: nil, maxTurns: 80, timeout: 1200,
+                              rules: rules, schema: nil, maxTurns: 80, timeout: 1200,
                               blockedFiles: project.blockedFiles),
                 queuedAt: Date())
+            if link != nil { run.spec.lookupRoundsLeft = DatabaseFlow.mostRounds }
             try store.insert(ChatMessage(id: newID(), chatID: id, author: .user, text: text, createdAt: Date()))
             try store.insert(run)
         }
@@ -69,26 +74,45 @@ struct ChatFlow: Sendable {
         try store.write {
             var ended = run
             ended.endedAt = Date()
-            var messages: [(ChatMessage.Author, String)] = []
+            var messages: [(ChatMessage.Author, String)] = [], asked: [LookupDraft] = []
+            let left = run.spec.lookupRoundsLeft
             let partial = soFar?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             switch outcome {
             case .answer(let text):
                 ended.state = .succeeded
                 // The last message alone would drop anything said before a file was read.
-                messages = [(.assistant, partial.count > text.count && partial.hasSuffix(text) ? partial : text)]
-            case .stopped:
-                ended.state = .cancelled
-                messages = (partial.isEmpty ? [] : [(.assistant, partial)]) + [(.problem, "You stopped this answer.")]
-            case .failed(let failure):
-                ended.state = .failed
-                ended.failure = failure
-                messages = (partial.isEmpty ? [] : [(.assistant, partial)]) + [(.problem, Wording.runProblem(failure))]
+                let whole = partial.count > text.count && partial.hasSuffix(text) ? partial : text
+                guard let left else { messages = [(.assistant, whole)]; break }
+                let answer = LookupBlocks.read(whole)
+                if left > 0 { asked = answer.asked }
+                messages = answer.text.isEmpty ? [] : [(.assistant, answer.text)]
+                if !answer.asked.isEmpty, left == 0 {
+                    messages.append((.problem, "The answer wanted more look-ups than the app does for one question. Ask it to go on if something is missing."))
+                }
+            case .stopped, .failed:
+                let said = left == nil ? partial : LookupBlocks.read(partial).text
+                messages = said.isEmpty ? [] : [(.assistant, said)]
+                if case .failed(let failure) = outcome {
+                    ended.state = .failed
+                    ended.failure = failure
+                    messages.append((.problem, Wording.runProblem(failure)))
+                } else {
+                    ended.state = .cancelled
+                    messages.append((.problem, "You stopped this answer."))
+                }
+                try store.stopLookups(ofRun: run.id)
             }
             try store.update(ended)
             guard try store.chat(id) != nil else { return }
             for (author, text) in messages {
                 try store.insert(ChatMessage(id: newID(), chatID: id, author: author, text: text, runID: run.id, createdAt: Date()))
             }
+            guard !asked.isEmpty, let left, let project = run.projectID else { return }
+            // The answer goes on once the database has been asked.
+            let next = try flow.goingOn(ended, schema: nil, left: left - 1,
+                                        soFar: messages.first.map { "# Your answer so far\n\($0.1)" } ?? "")
+            try store.insert(next)
+            try store.insert(Array(asked.prefix(DatabaseFlow.mostInARound)), for: next, project: project)
         }
     }
 }

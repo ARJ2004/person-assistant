@@ -8,6 +8,8 @@ func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(forma
 struct RequestFlow: Sendable {
     let store: Store
     let paths: AppPaths
+    /// Nil only in tests of single parts.
+    var databases: DatabaseFlow?
     var prompts: Prompts { Prompts(store: store, paths: paths) }
 
     // MARK: State
@@ -49,8 +51,9 @@ struct RequestFlow: Sendable {
     }
 
     func enqueue(_ stage: Stage, for request: Request, _ project: Project, conversation: ConversationMode? = nil,
-                 prompt: String, rebuild: String? = nil, rules: String = Prompts.rules, schema: String,
+                 prompt: String, rebuild: String? = nil, rules givenRules: String = Prompts.rules, schema: String,
                  access: Access = .readProject, folder: String? = nil, priority: Int = 0) throws {
+        var rules = givenRules
         let limits: (turns: Int, minutes: Double) = switch stage {
         case .sort: (4, 3)
         case .gather: (60, 20)
@@ -65,6 +68,8 @@ struct RequestFlow: Sendable {
         if let folder { folders = [folder] }
         let material = paths.material(of: request.id)
         if access == .readProject, FileManager.default.fileExists(atPath: material.path) { folders.append(material.path) }
+        let mayLook = DatabaseFlow.stages.contains(stage) && access == .readProject && databases?.isConnected(project.id) == true
+        if mayLook, let link = try databases?.link(of: project.id) { try addDatabase(link, to: &folders, &rules, isChat: false) }
 
         let mode = conversation ?? (stage == .sort ? .oneOff : .new(newID()))
         var sessionID: RowID?
@@ -80,15 +85,34 @@ struct RequestFlow: Sendable {
         }
         let images = try store.sources(of: request.id).filter { $0.kind == .image }.compactMap(\.readablePath)
             .map { paths.absolute($0).path }
-        let spec = RunSpec(
+        var spec = RunSpec(
             access: access, conversation: mode, workingFolder: folders[0], extraFolders: Array(folders.dropFirst()),
             prompt: prompt, rebuildPrompt: rebuild, rules: rules, schema: schema,
             model: stage == .sort && engine == .claudeCode ? "haiku" : nil, maxTurns: limits.turns,
             timeout: limits.minutes * 60, blockedFiles: project.blockedFiles,
             images: stage == .gather || stage == .investigate ? images : [])
+        if mayLook { spec.lookupRoundsLeft = DatabaseFlow.mostRounds }
         try store.insert(Run(
             id: newID(), requestID: request.id, projectID: project.id, sessionID: sessionID, engine: engine,
             stage: stage, attempt: 1, state: .queued, priority: priority, spec: spec, queuedAt: Date()))
+    }
+
+    /// Lets a run read the list of tables, and tells it how to ask for look-ups.
+    func addDatabase(_ link: DatabaseLink, to folders: inout [String], _ rules: inout String, isChat: Bool) throws {
+        let tables = paths.tables(of: link.projectID)
+        if FileManager.default.fileExists(atPath: tables.path) { folders.append(tables.path) }
+        rules += "\n\n" + prompts.databaseRules(link.projectID, link.kind, isChat: isChat)
+    }
+
+    /// The form of a step's answer. `mayLook` is false in the last round of look-ups.
+    private func schema(for stage: Stage, _ request: RowID, _ project: RowID, mayAnswer: Bool = false, mayLook: Bool = true) throws -> String {
+        let isConnected = databases?.isConnected(project) == true, left = try questionsLeft(request)
+        let withLookups = try isConnected || !store.lookups(of: request).isEmpty
+        return switch stage {
+        case .gather: Schemas.gather(questionsLeft: left, mayLook: isConnected && mayLook)
+        case .check: Schemas.checking(withLookups: withLookups, mayLook: isConnected && mayLook)
+        default: Schemas.investigate(questionsLeft: left, mayAnswer: mayAnswer, withLookups: withLookups, mayLook: isConnected && mayLook)
+        }
     }
 
     private static func purpose(of stage: Stage) -> String {
@@ -129,7 +153,7 @@ struct RequestFlow: Sendable {
     private func queueGather(_ request: Request, _ project: Project) throws {
         let left = try questionsLeft(request.id)
         try enqueue(.gather, for: request, project, prompt: prompts.gather(request, project, questionsLeft: left),
-                    schema: Schemas.gather(questionsLeft: left))
+                    schema: schema(for: .gather, request.id, project.id))
     }
 
     private func queueBrief(_ request: Request, _ project: Project, priority: Int = 0) throws {
@@ -144,7 +168,7 @@ struct RequestFlow: Sendable {
         let left = try questionsLeft(request.id)
         try enqueue(.investigate, for: request, project,
                     prompt: prompts.investigate(request, project, brief: brief, questionsLeft: left),
-                    schema: Schemas.investigate(questionsLeft: left, mayAnswer: false))
+                    schema: schema(for: .investigate, request.id, project.id))
     }
 
     private func acceptedBrief(_ id: RowID) throws -> Brief {
@@ -161,8 +185,20 @@ struct RequestFlow: Sendable {
         let conversation = try continuing("investigate", of: request.id, project)
         try enqueue(.investigate, for: request, project, conversation: conversation,
                     prompt: conversation == nil ? whole : instruction, rebuild: whole,
-                    schema: Schemas.investigate(questionsLeft: questionsLeft(request.id), mayAnswer: mayAnswer),
+                    schema: schema(for: .investigate, request.id, project.id, mayAnswer: mayAnswer),
                     priority: priority)
+    }
+
+    /// Takes a finished report up again, now that a database is connected.
+    func lookIntoDatabase(_ id: RowID) throws {
+        try store.write {
+            let (request, project) = try load(id)
+            guard databases?.isConnected(project.id) == true else { throw AssistantError("Connect the project's database first.") }
+            guard request.state == .reportReady, try !store.reports(of: id).isEmpty else { throw AssistantError("Only a report that's ready can be looked into again.") }
+            try move(id, to: .investigating, note: "database connected")
+            try store.closeItems(of: id, as: "resolved")
+            try continueInvestigation(request, project, instruction: Prompts.join([prompts.lookIntoDatabase(), Prompts.dataTask]), mayAnswer: false, priority: 2)
+        }
     }
 
     // MARK: What the user decides
@@ -289,6 +325,14 @@ struct RequestFlow: Sendable {
             }
             try move(id, to: back, note: "try again")
             try store.closeItems(of: id, as: "resolved")
+            if last.spec.waitsForLookups == true {
+                // It was stopped while the database was being asked.
+                var again = last
+                again.id = newID(); again.state = .queued; again.failure = nil; again.result = nil
+                again.queuedAt = Date(); again.startedAt = nil; again.endedAt = nil
+                try store.insert(again)
+                return try store.moveLookups(from: last.id, to: again.id)
+            }
             switch last.stage {
             case .sort:
                 try enqueue(.sort, for: request, project, prompt: prompts.sort(request), schema: Schemas.sort, access: .nothing)
@@ -303,8 +347,8 @@ struct RequestFlow: Sendable {
                 let conversation = Self.isWorthContinuing(after: last.failure) ? try continuing("investigate", of: id, project) : nil
                 try enqueue(.investigate, for: request, project, conversation: conversation,
                             prompt: conversation == nil ? whole : last.spec.promptToCarryOn, rebuild: whole,
-                            schema: isFirst ? Schemas.investigate(questionsLeft: left, mayAnswer: false)
-                                : last.spec.schema ?? Schemas.investigate(questionsLeft: 0, mayAnswer: true))
+                            schema: schema(for: .investigate, id, project.id,
+                                           mayAnswer: !isFirst && store.followUps(of: id).contains { $0.answer == nil }))
             }
         }
     }
@@ -348,8 +392,8 @@ struct RequestFlow: Sendable {
             var ended = run
             ended.endedAt = Date()
             switch outcome {
-            case .stopped: ended.state = .cancelled
-            case .failed(let failure): ended.state = .failed; ended.failure = failure
+            case .stopped: ended.state = .cancelled; try store.stopLookups(ofRun: run.id)
+            case .failed(let failure): ended.state = .failed; ended.failure = failure; try store.stopLookups(ofRun: run.id)
             case .answer(let text): ended.state = .succeeded; ended.result = text
             }
             try store.update(ended)
@@ -366,7 +410,8 @@ struct RequestFlow: Sendable {
     private func compareFiles(of run: Run, _ outcome: RunOutcome) throws -> EvidenceChecker {
         // A statement can also be about a sheet the client sent.
         let checker = EvidenceChecker(folders: try (run.projectID.map { try store.folders(of: $0).map(\.url) } ?? [])
-                                      + (run.requestID.map { [paths.material(of: $0)] } ?? []))
+                                      + (run.requestID.map { [paths.material(of: $0)] } ?? []),
+                                      lookups: try run.requestID.map { try store.lookups(of: $0) } ?? [])
         guard case .answer(let text) = outcome else { return checker }
         switch run.stage {
         case .investigate:
@@ -379,6 +424,15 @@ struct RequestFlow: Sendable {
     /// Checks an answer against the app's own rules. The message goes back to the AI once, so it says what to fix.
     func problem(with text: String, of run: Run) -> String? {
         do {
+            let asked = try Self.lookups(in: text, of: run)
+            if !asked.isEmpty {
+                if (run.spec.lookupRoundsLeft ?? 0) == 0 {
+                    // A result that's there as well is as good without them.
+                    if try run.stage == .investigate || run.attempt < 2 && Self.isEmpty(text, of: run) { return "No look-ups are left. Finish with what you have." }
+                } else {
+                    return asked.contains { $0.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ? "Each look-up needs its query in sql." : nil
+                }
+            }
             switch run.stage {
             case .sort: _ = try JSON.decode(SortOutput.self, from: text)
             case .gather:
@@ -388,6 +442,7 @@ struct RequestFlow: Sendable {
             case .investigate:
                 let output = try JSON.decode(InvestigateOutput.self, from: text)
                 switch output.outcome {
+                case .lookups: return "The outcome is lookups, but there are none."
                 case .questions:
                     let questions = output.questions ?? []
                     if questions.isEmpty { return "The outcome is questions, but there are none." }
@@ -399,7 +454,8 @@ struct RequestFlow: Sendable {
                     }
                 case .report:
                     guard let report = output.report else { return "The outcome is report, but there's no report." }
-                    return Self.problem(with: report)
+                    let found = try store.lookups(of: run.requestID ?? "").filter { $0.state == .done }.map(\.label)
+                    return Self.problem(with: report, lookups: found)
                 }
             case .check: _ = try JSON.decode(CheckOutput.self, from: text)
             default: break
@@ -417,13 +473,31 @@ struct RequestFlow: Sendable {
         return nil
     }
 
-    private static func problem(with report: ReportBody) -> String? {
+    /// What an answer asks to have looked up. Empty when it's a result.
+    private static func lookups(in text: String, of run: Run) throws -> [LookupDraft] {
+        switch run.stage {
+        case .gather: return try JSON.decode(GatherOutput.self, from: text).lookups ?? []
+        case .check: return try JSON.decode(CheckOutput.self, from: text).lookups ?? []
+        case .investigate:
+            let output = try JSON.decode(InvestigateOutput.self, from: text)
+            return output.outcome == .lookups ? output.lookups ?? [] : []
+        default: return []
+        }
+    }
+    private static func isEmpty(_ text: String, of run: Run) throws -> Bool {
+        run.stage == .check ? try JSON.decode(CheckOutput.self, from: text).verdicts.isEmpty : try JSON.decode(GatherOutput.self, from: text).places.isEmpty
+    }
+
+    private static func problem(with report: ReportBody, lookups: [String]) -> String? {
         let ids = report.claims.map(\.id)
         if Set(ids).count != ids.count { return "Two claims have the same id." }
         let used = report.today + report.changes.flatMap(\.claims) + (report.dataChange?.depends ?? [])
         if let missing = used.first(where: { !ids.contains($0) }) { return "It uses the claim id \(missing), which isn't in claims." }
         if let bare = report.claims.first(where: { $0.status == .found && $0.evidence.isEmpty }) {
             return "Claim \(bare.id) is marked found but has no quote."
+        }
+        if let wrong = (report.claims.flatMap(\.evidence).compactMap(\.lookup) + (report.data ?? []).map(\.lookup)).first(where: { !lookups.contains($0) }) {
+            return "It names the look-up \(wrong), which brought nothing back. " + (lookups.isEmpty ? "There are none." : "There are \(lookups.joined(separator: ", ")).")
         }
         if report.options.isEmpty { return "It has no options." }
         return nil
@@ -432,6 +506,10 @@ struct RequestFlow: Sendable {
     private func apply(_ run: Run, _ text: String, to original: Request, _ checker: EvidenceChecker) throws {
         var request = original
         guard let project = try request.projectID.flatMap({ try store.project($0) }) else { return }
+        if run.spec.lookupRoundsLeft ?? 0 > 0 {
+            let asked = try Self.lookups(in: text, of: run)
+            if !asked.isEmpty { return try look(asked, for: request, project, after: run) }
+        }
         switch run.stage {
         case .sort:
             let output = try JSON.decode(SortOutput.self, from: text)
@@ -444,7 +522,9 @@ struct RequestFlow: Sendable {
         case .gather:
             let output = try JSON.decode(GatherOutput.self, from: text)
             request.context = output
+            request.context?.lookups = nil
             try store.updateDetails(request)
+            try databases?.askOnce(project.id)
             if output.questions.isEmpty {
                 try queueBrief(request, project)
             } else {
@@ -472,6 +552,7 @@ struct RequestFlow: Sendable {
                 try suggest(line, for: project)
             }
             switch output.outcome {
+            case .lookups: throw AssistantError("No look-ups are left.")
             case .questions: try ask(output.questions ?? [], about: request, from: run)
             case .answer:
                 try store.answerFollowUps(output.answer ?? "", of: request.id)
@@ -497,6 +578,34 @@ struct RequestFlow: Sendable {
         }
     }
 
+    /// Saves what a step wants to know from the database, and the run that goes on with it. The run asks the database when
+    /// its turn comes, so a restart in between loses nothing.
+    private func look(_ asked: [LookupDraft], for request: Request, _ project: Project, after run: Run) throws {
+        let left = (run.spec.lookupRoundsLeft ?? 1) - 1
+        let mayAnswer = try store.followUps(of: request.id).contains { $0.answer == nil }
+        let schema = try schema(for: run.stage, request.id, project.id, mayAnswer: mayAnswer, mayLook: left > 0)
+        let next = try goingOn(run, schema: schema, left: left)
+        try store.insert(next)
+        try store.insert(Array(asked.prefix(DatabaseFlow.mostInARound)), for: next, project: project.id)
+    }
+
+    /// The same conversation, once more. What it's told is filled in when the look-ups are done.
+    func goingOn(_ run: Run, schema: String?, left: Int, soFar: String = "") throws -> Run {
+        guard let session = try run.sessionID.flatMap({ try store.session($0) }) else { throw AssistantError("The conversation couldn't be continued.") }
+        var next = run
+        next.id = newID(); next.attempt = 1; next.state = .queued; next.priority = run.priority + 1
+        next.result = nil; next.failure = nil; next.pid = nil; next.pidStartedAt = nil
+        next.queuedAt = Date(); next.startedAt = nil; next.endedAt = nil
+        next.spec.conversation = .resume(session.externalID)
+        next.spec.rebuildPrompt = Prompts.join([run.spec.rebuildPrompt ?? run.spec.prompt, soFar])
+        next.spec.prompt = ""
+        next.spec.schema = schema
+        next.spec.images = []
+        next.spec.lookupRoundsLeft = left
+        next.spec.waitsForLookups = true
+        return next
+    }
+
     private func save(_ body: ReportBody, for request: Request, _ project: Project, run: Run, _ checker: EvidenceChecker) throws {
         let report = Report(
             id: newID(), requestID: request.id, briefID: try acceptedBrief(request.id).id,
@@ -506,7 +615,7 @@ struct RequestFlow: Sendable {
             checker.checked(Claim(
                 id: newID(), reportID: report.id, key: draft.id, text: draft.text, status: draft.status,
                 verdict: .unchecked, note: "",
-                evidence: draft.evidence.map { Evidence(file: $0.file, line: $0.line, quote: $0.quote, fromCheck: false) }))
+                evidence: draft.evidence.map { Evidence(file: $0.place, line: $0.line, quote: $0.quote, fromCheck: false) }))
         }
         try store.insert(report, claims: claims)
         // A new report that came from "Ask more" without an answer still settles the question.
@@ -524,7 +633,8 @@ struct RequestFlow: Sendable {
             try move(request.id, to: .reportReady)
             return try openReportItem(request, report)
         }
-        try enqueue(.check, for: request, project, prompt: try prompts.check(claims, project), schema: Schemas.check, priority: 1)
+        try enqueue(.check, for: request, project, prompt: try prompts.check(claims, project, request: request.id),
+                    schema: schema(for: .check, request.id, project.id), priority: 1)
     }
 
     // MARK: Attention
@@ -546,7 +656,7 @@ struct RequestFlow: Sendable {
         let unsure = try store.claims(of: report.id).filter { $0.verdict != .confirmed && $0.status == .found }.count
         try open(.report, request, run: nil,
                  need: answered ? "Your question is answered. The report is the same." : report.body.oneLine,
-                 why: unsure == 0 ? "Every statement about the code was confirmed." : unsure == 1
+                 why: unsure == 0 ? "Every statement was confirmed." : unsure == 1
                      ? "One statement is not confirmed." : "\(unsure) statements are not confirmed.")
     }
 

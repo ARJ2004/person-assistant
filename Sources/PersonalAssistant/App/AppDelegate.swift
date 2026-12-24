@@ -1,5 +1,6 @@
 import AppKit
 import AssistantCore
+import DatabaseKit
 import Observation
 import SwiftUI
 
@@ -23,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let paths = try demo.map { try AppPaths(root: $0.dataFolder) } ?? AppPaths.standard()
             try SingleInstance.claim(in: paths.root)
-            let assistant = try Assistant(paths: paths)
+            let assistant = try Assistant(paths: paths, databases: DatabaseReader())
             demo?.fill(assistant)
             model = AppModel(assistant: assistant)
         } catch { startProblem = error.localizedDescription }

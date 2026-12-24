@@ -184,12 +184,19 @@ public struct Claim: Codable, Sendable, Identifiable, Hashable {
 }
 
 public struct Evidence: Codable, Sendable, Hashable {
+    /// A path, or "lookup:L2" for a quote from the rows of a look-up.
     public var file: String
     public var line: Int
     public var quote: String
     public var fromCheck: Bool
-    /// The app's own comparison with the file on disk.
+    /// The app's own comparison with the file on disk, or with the saved rows.
     public var matches: Bool?
+
+    static func lookupPlace(_ label: String) -> String { "lookup:\(label)" }
+    /// The label of the look-up the quote is from. Nil for a file.
+    var lookup: String? { file.hasPrefix("lookup:") ? String(file.dropFirst(7)) : nil }
+    /// As a prompt or an export names it.
+    var placeName: String { lookup.map { "look-up \($0)" } ?? "\(file):\(line)" }
 }
 
 public struct Decision: Codable, Sendable, Identifiable, Hashable {

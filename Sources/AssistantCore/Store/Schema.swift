@@ -2,7 +2,7 @@ import Foundation
 
 /// Numbered steps. A step is never edited once it has been released: add a new one.
 enum Schema {
-    static let steps: [String] = [first]
+    static let steps: [String] = [first, databases]
 
     static func migrate(_ database: Database, backupFolder: URL?, steps: [String] = Schema.steps) throws {
         let current = try database.query("PRAGMA user_version").first?.int("user_version") ?? 0
@@ -20,6 +20,51 @@ enum Schema {
             }
         }
     }
+
+    /// Version 0.2.0. What's safe to show about a project's database, and every look-up with its rows.
+    private static let databases = """
+    CREATE TABLE project_database (
+      project_id TEXT PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE,
+      kind TEXT CHECK (kind IN ('postgres','mysql','sqlite')),
+      host TEXT,
+      port INTEGER,
+      database_name TEXT,
+      user_name TEXT,
+      ssh_host TEXT,
+      hidden_json TEXT NOT NULL DEFAULT '[]',
+      can_write INTEGER,
+      tested_at INTEGER,
+      problem TEXT,
+      guesses_json TEXT,
+      guessed_at INTEGER,
+      asked_at INTEGER,
+      declined_at INTEGER
+    );
+    CREATE TABLE lookup (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+      request_id TEXT REFERENCES request(id) ON DELETE CASCADE,
+      chat_id TEXT REFERENCES chat(id) ON DELETE CASCADE,
+      run_id TEXT REFERENCES run(id) ON DELETE SET NULL,
+      stage TEXT NOT NULL,
+      sql_text TEXT NOT NULL,
+      why TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('waiting','done','failed','refused')),
+      columns_json TEXT NOT NULL DEFAULT '[]',
+      rows_json TEXT NOT NULL DEFAULT '[]',
+      is_cut INTEGER NOT NULL DEFAULT 0,
+      hidden_json TEXT NOT NULL DEFAULT '[]',
+      problem TEXT,
+      seconds REAL NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      ran_at INTEGER,
+      CHECK ((request_id IS NULL) <> (chat_id IS NULL))
+    );
+    CREATE UNIQUE INDEX lookup_of_request ON lookup(request_id, label) WHERE request_id IS NOT NULL;
+    CREATE UNIQUE INDEX lookup_of_chat ON lookup(chat_id, label) WHERE chat_id IS NOT NULL;
+    CREATE INDEX lookup_of_run ON lookup(run_id);
+    """
 
     // Times are Unix milliseconds. Columns that end in _json hold a Codable value.
     private static let first = """

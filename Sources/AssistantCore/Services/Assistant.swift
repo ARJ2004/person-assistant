@@ -8,6 +8,7 @@ public final class Assistant: Sendable {
 
     let center: RunCenter
     let flow: RequestFlow
+    let databases: DatabaseFlow
     let chatFlow: ChatFlow
     let meetingFlow: MeetingFlow
     let changeFlow: ChangeFlow
@@ -16,8 +17,10 @@ public final class Assistant: Sendable {
     let intake: Intake
     let history: History
 
-    /// Pass engines only in tests. The app uses the user's own Claude Code and Codex.
-    public init(paths: AppPaths, engines: [any Engine]? = nil) throws {
+    /// Pass engines only in tests. The app uses the user's own Claude Code and Codex. `databases` reads the projects' databases:
+    /// without it, none can be connected.
+    public init(paths: AppPaths, engines: [any Engine]? = nil, databases reader: (any DatabaseReading)? = nil,
+                secrets: any SecretStore = KeychainSecrets()) throws {
         self.paths = paths
         let store = try Store(url: paths.database, backupFolder: paths.backups)
         self.store = store
@@ -35,14 +38,15 @@ public final class Assistant: Sendable {
             }
         ]
         center = RunCenter(store: store, paths: paths, engines: engines, live: live)
-        flow = RequestFlow(store: store, paths: paths)
+        databases = DatabaseFlow(store: store, paths: paths, reader: reader, secrets: secrets)
+        flow = RequestFlow(store: store, paths: paths, databases: databases)
         chatFlow = ChatFlow(store: store, paths: paths, flow: flow)
         meetingFlow = MeetingFlow(store: store, paths: paths, flow: flow)
         changeFlow = ChangeFlow(store: store, paths: paths, flow: flow, center: center, live: live)
         setupFlow = SetupFlow(store: store, paths: paths, flow: flow)
         scoring = Scoring(store: store, paths: paths, flow: flow)
         intake = Intake(store: store, paths: paths)
-        history = History(store: store, paths: paths, center: center, changes: changeFlow)
+        history = History(store: store, paths: paths, center: center, changes: changeFlow, databases: databases)
     }
 
     // MARK: Starting and quitting
@@ -78,11 +82,13 @@ public final class Assistant: Sendable {
     public func prepareToQuit() async {
         async let checks: Void = changeFlow.checks.close(stopping: true)
         await center.prepareToQuit()
+        await databases.close()
         await checks
     }
     /// Lets what's running end, and starts nothing new.
     public func finishThenStop() async {
         await center.finishThenStop()
+        await databases.close()
         await changeFlow.checks.close(stopping: false)
     }
 
@@ -226,6 +232,7 @@ public final class Assistant: Sendable {
 
     public func start(_ request: RowID) async throws {
         try flow.start(request)
+        if let project = try store.request(request)?.projectID { databases.freshen(project) }
         await center.kick()
     }
 
@@ -309,6 +316,7 @@ public final class Assistant: Sendable {
     }
     public func send(_ text: String, in chat: RowID) async throws {
         try chatFlow.send(text, in: chat)
+        if let project = try store.chat(chat)?.projectID { databases.freshen(project) }
         await center.kick()
     }
     public func stopChat(_ chat: RowID) async throws { if let run = try store.openRun(of: chat) { await center.stop(run.id) } }
@@ -387,6 +395,11 @@ private final class ResultRouter: RunResultHandler, @unchecked Sendable {
         case .chat: nil
         default: assistant?.flow.problem(with: answer, of: run)
         }
+    }
+
+    func lookUp(for run: Run) async throws -> Run? {
+        guard let assistant else { return nil }
+        return try await assistant.databases.lookUp(for: run) { assistant.live.activity($0, of: run.id) }
     }
 
     func finish(_ run: Run, _ outcome: RunOutcome) async {

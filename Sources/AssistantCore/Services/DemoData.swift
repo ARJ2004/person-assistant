@@ -98,7 +98,8 @@ public enum DemoData {
                                              background: [.init(text: "Orders Portal keeps one delivery date for each order.", status: .known)],
                                              limits: ["Leave the 3 invoiced orders out of every script."], finishedWhen: ["A count query"]),
                                    byUser: false, accepted: true, to: id)
-                let body = try JSON.decode(ReportBody.self, from: reportJSON)
+                var body = try JSON.decode(ReportBody.self, from: reportJSON)
+                if id == ids.report { body.data = databaseFindings }
                 let report = Report(id: newID(), requestID: id, briefID: try store.briefs(of: id)[0].id, version: 1, body: body,
                                     sha256: sha256(Data(try JSON.encode(body).utf8)), createdAt: ago(minutes))
                 let unsure: Set<String> = ["c5", "c9"]
@@ -107,8 +108,16 @@ public enum DemoData {
                           verdict: unsure.contains(draft.id) ? .notConfirmed : .confirmed,
                           note: unsure.contains(draft.id) ? "The rule is there, but nothing was found that calls it. It may be switched off."
                               : "Read again and it holds.",
-                          evidence: draft.evidence.map { Evidence(file: $0.file, line: $0.line, quote: $0.quote, fromCheck: false, matches: true) })
+                          evidence: draft.evidence.map { Evidence(file: $0.file, line: $0.line, quote: $0.quote, fromCheck: false, matches: true) }
+                              + (id == ids.report && draft.id == "c9" ? [Evidence(file: "lookup:L2", line: 0, quote: "10 | 5", fromCheck: false, matches: true)] : []))
                 })
+                if id == ids.report {
+                    for (index, var lookup) in reportLookups(id, ids.portal).enumerated() {
+                        lookup.createdAt = ago(minutes + 12 - Double(index) * 4)
+                        lookup.ranAt = lookup.createdAt.addingTimeInterval(2)
+                        try store.insert(lookup, run: nil)
+                    }
+                }
                 try store.markChecked(report.id)
                 if id == ids.report {
                     _ = try item(.report, id, "The report is ready. 9 of the 12 orders can move with one small script.",
@@ -164,9 +173,34 @@ public enum DemoData {
                 - **With a script:** no email goes out, but the job still runs.
                 """, 29),
                 (.user, "Can the job skip some invoices?", 28.5),
-                (.assistant, "Not today. It takes every unpaid invoice, with no setting to leave one out. You'd need a flag on the invoice and one extra condition in the job's query.", 28)] {
+                (.assistant, "Not today. It takes every unpaid invoice, with no setting to leave one out. You'd need a flag on the invoice and one extra condition in the job's query.", 28),
+                (.user, "Which of the 12 orders would it move tonight?", 27),
+                (.assistant, "Three of them have an unpaid invoice, so their due dates would move:\n\n- OP-20431 to 14 February\n- OP-20437 to 14 February\n- OP-20440 to 1 March\n\nThe other 9 have no invoice.", 26)] {
                 try store.insert(ChatMessage(id: newID(), chatID: ids.chat, author: author, text: text, createdAt: ago(minutes)))
             }
+            try store.insert(Lookup(
+                id: newID(), label: "L1", chatID: ids.chat, projectID: ids.portal, stage: .chat,
+                sql: "SELECT o.order_no, i.invoice_no, i.due_date, i.payment_terms\nFROM orders o JOIN invoices i ON i.id = o.invoice_id\n"
+                    + "WHERE i.paid_at IS NULL AND o.order_no IN ('OP-20431', 'OP-20437', 'OP-20440')\nORDER BY o.order_no\nLIMIT 50",
+                why: "The orders with an unpaid invoice", state: .done, columns: ["order_no", "invoice_no", "due_date", "payment_terms"],
+                rows: [["OP-20431", "INV-7731", "2027-02-04", "30"], ["OP-20437", "INV-7735", "2027-02-04", "30"], ["OP-20440", "INV-7738", "2027-02-22", "45"]],
+                seconds: 0.06, createdAt: ago(26.5), ranAt: ago(26.4)), run: nil)
+
+            // One project with its database, and one whose files say it has one. Nothing here is ever connected to.
+            try store.save(DatabaseLink(
+                projectID: ids.portal, kind: .postgres, host: "db.staging.example.com", port: 5432, database: "orders_portal", user: "assistant_reader",
+                sshHost: nil, hiddenColumns: ["supplier_phone"], canWrite: false, testedAt: ago(190)))
+            try store.setDatabase(ids.portal, [
+                ("guesses_json", .text(try JSON.encode([DatabaseGuess(kind: .postgres, name: "PostgreSQL", seenIn: ["docker-compose.yml", "db/schema.sql"])]))),
+                ("guessed_at", DBValue(now))])
+            try store.setDatabase(ids.hr, [
+                ("guesses_json", .text(try JSON.encode([DatabaseGuess(kind: .mysql, name: "MySQL", seenIn: ["composer.json", ".env.example"],
+                                                                     suggestion: "mysql://localhost:3306/hr_app")]))),
+                ("guessed_at", DBValue(now)), ("asked_at", DBValue(ago(40)))])
+            try store.open(AttentionItem(
+                id: newID(), projectID: ids.hr, kind: .database, need: "Connect the MySQL database of HR App?",
+                why: "Then reports also say what's in it now. The app only reads, and nothing waits for this.",
+                blocksWork: false, payload: "{}", dedupeKey: DatabaseFlow.itemKey(ids.hr), createdAt: ago(40)))
 
             // A meeting with requests to sort.
             try store.save(Meeting(id: ids.meeting, title: "Weekly call", appName: "Google Meet", state: .sorted, projectIDs: [ids.portal, ids.hr],
@@ -199,6 +233,35 @@ public enum DemoData {
     Hi, the supplier has moved the dispatch. Please change the delivery date to 15 January for the 12 orders in the attached sheet. \
     Some were for 5 Jan and some for 8 Jan. Kindly do it today, the warehouse is asking.
     """
+
+    private static let databaseFindings = [
+        ReportBody.DataFinding(text: "9 of the 12 orders have no invoice. OP-20431, OP-20437 and OP-20440 have one.", lookup: "L1"),
+        ReportBody.DataFinding(text: "Of those 9, 5 are due on 5 January and would move by 10 days. The other 4 are due on 8 January.", lookup: "L2"),
+        ReportBody.DataFinding(text: "The 3 invoices are unpaid, so tonight's job would move their due dates.", lookup: "L3")
+    ]
+
+    private static func reportLookups(_ request: RowID, _ project: RowID) -> [Lookup] {
+        let all = "'OP-20418', 'OP-20419', 'OP-20422', 'OP-20425', 'OP-20426', 'OP-20429',\n  'OP-20431', 'OP-20433', 'OP-20435', 'OP-20437', 'OP-20439', 'OP-20440'"
+        func lookup(_ label: String, _ stage: Stage, _ sql: String, _ why: String, _ columns: [String], _ rows: [[String?]], _ seconds: Double) -> Lookup {
+            Lookup(id: newID(), label: label, requestID: request, projectID: project, stage: stage, sql: sql, why: why, state: .done, columns: columns,
+                   rows: rows, seconds: seconds, createdAt: Date())
+        }
+        let early = "2027-01-05", late = "2027-01-08"
+        let orders: [(String, String, String?)] = [
+            ("OP-20418", early, nil), ("OP-20419", early, nil), ("OP-20422", late, nil), ("OP-20425", early, nil), ("OP-20426", late, nil), ("OP-20429", early, nil),
+            ("OP-20431", early, "7731"), ("OP-20433", late, nil), ("OP-20435", early, nil), ("OP-20437", early, "7735"), ("OP-20439", late, nil), ("OP-20440", late, "7738")]
+        return [
+            lookup("L1", .gather, "SELECT order_no, delivery_date, dispatch_date, invoice_id\nFROM orders\nWHERE order_no IN (\(all))\nORDER BY order_no\nLIMIT 50",
+                   "The 12 orders, their dates and invoices", ["order_no", "delivery_date", "dispatch_date", "invoice_id"],
+                   orders.map { [$0.0, $0.1, nil, $0.2] }, 0.08),
+            lookup("L2", .investigate, "SELECT DATE '2027-01-15' - delivery_date AS days, count(*) AS orders\nFROM orders\nWHERE invoice_id IS NULL AND order_no IN (\(all))\n"
+                   + "GROUP BY 1\nORDER BY 1 DESC", "By how many days the orders without an invoice would move", ["days", "orders"], [["10", "5"], ["7", "4"]], 0.05),
+            lookup("L3", .investigate, "SELECT invoice_no, order_no, due_date, paid_at\nFROM invoices i JOIN orders o ON o.invoice_id = i.id\n"
+                   + "WHERE o.order_no IN ('OP-20431', 'OP-20437', 'OP-20440')\nORDER BY order_no\nLIMIT 50", "The invoices of the other 3",
+                   ["invoice_no", "order_no", "due_date", "paid_at"],
+                   [["INV-7731", "OP-20431", "2027-02-04", nil], ["INV-7735", "OP-20437", "2027-02-04", nil], ["INV-7738", "OP-20440", "2027-02-22", nil]], 0.06)
+        ]
+    }
 
     private static let questionDrafts = [
         QuestionDraft(text: "Three of the 12 orders already have an invoice. Should their delivery date change too?",
@@ -356,7 +419,10 @@ public enum DemoData {
               return orders.map((order) => <Day key={order.id} date={order.delivery_date} />);
             }
             """,
-            "hr-app/README.md": "# HR App\n"
+            "orders-portal-api/docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: orders_portal\n    ports:\n      - \"5432:5432\"\n",
+            "hr-app/README.md": "# HR App\n",
+            "hr-app/composer.json": "{\n  \"require\": {\n    \"php\": \"^8.2\",\n    \"ext-pdo_mysql\": \"*\"\n  }\n}\n",
+            "hr-app/.env.example": "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=hr_app\nDB_USERNAME=\nDB_PASSWORD=\n"
         ]
         for (path, text) in files { try AppPaths.writePrivate(Data((text + "\n").utf8), to: root.appendingPathComponent(path)) }
     }
