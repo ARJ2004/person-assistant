@@ -8,7 +8,7 @@ The default before was one model, Whisper-Hindi2Hinglish-Prime. On the first hal
 
 | Word errors, in percent. Lower is better | Before | Now |
 | --- | --- | --- |
-| **Meeting of four minutes, all 468 words** | **29.0** | **20.4** |
+| **Meeting of four minutes, all 455 words** | **29.0** | **20.4** |
 | English talk in it (173 words) | 30.1 | 20.8 |
 | Mixed sentences in it (199 words) | 28.1 | 24.6 |
 | Hindi in it (83 words) | 28.9 | 9.6 |
