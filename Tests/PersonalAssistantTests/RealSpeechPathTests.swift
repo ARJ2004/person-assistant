@@ -29,8 +29,10 @@ final class RealSpeechPathTests: AssistantTestCase {
 
     func testAnOldTextOfACallIsMadeAgain() async throws {
         try useKeptModels()
-        let code = root.appendingPathComponent("code", isDirectory: true)
+        // Not inside the app's own data, which no project may be in.
+        let code = root.deletingLastPathComponent().appendingPathComponent("code-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: code, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: code) }
         let project = try assistant.addProject(name: "Orders Portal", folders: [code])
         try assistant.setSpeechWords(["Orders Portal", "challan"], of: project)
         var meeting = try assistant.beginMeeting(title: "Weekly call", appName: "", projects: [project])

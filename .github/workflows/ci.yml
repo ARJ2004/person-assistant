@@ -193,6 +193,13 @@ jobs:
           restore-keys: speech-models-
       - name: Build
         run: swift build --build-tests 2>&1 | Scripts/ci-filter.sh
+      # The whole way through the app: from an older text on disk to the new one, with both tracks.
+      - name: Make a meeting's text again in the app
+        env:
+          RUN_SPEECH_TESTS: "1"
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter RealSpeechPathTests 2>&1 | grep -v "^\[" | tail -60
       - name: Turn speech into text
         env:
           RUN_SPEECH_TESTS: "1"
@@ -200,13 +207,6 @@ jobs:
         run: |
           set -o pipefail
           swift test --skip-build --filter RealSpeechTests 2>&1 | grep -v "^\[" | tail -200
-      # The same models through the app: from an older text on disk to the new one, with both tracks.
-      - name: Make a meeting's text again in the app
-        env:
-          RUN_SPEECH_TESTS: "1"
-        run: |
-          set -o pipefail
-          swift test --skip-build --filter RealSpeechPathTests 2>&1 | grep -v "^\[" | tail -60
       # The runner has no audio permissions: the microphone gives zeros and the call's sound is refused.
       - name: Try the real audio devices
         timeout-minutes: 5
