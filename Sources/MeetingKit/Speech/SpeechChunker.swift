@@ -19,6 +19,8 @@ struct SpeechChunker {
         var padding: TimeInterval = 0.25
         /// Less speech than this in a whole stretch is a click or a cough.
         var shortestSpeech: TimeInterval = 0.15
+        /// A pause of at least this may be the end of a sentence.
+        var shortestSentenceBreak: TimeInterval = 0.2
         /// Never treat anything quieter than this as speech.
         var floor: Float = -58
         /// How far speech has to stand out from the room, in decibels.
@@ -109,7 +111,7 @@ struct SpeechChunker {
             }
             return close(at: frames.count)
         }
-        if frames.count >= frameCount(settings.longestChunk) { return splitAtQuietestPoint() }
+        if frames.count >= frameCount(settings.longestChunk) { return splitAtBestPoint() }
         return nil
     }
 
@@ -141,10 +143,22 @@ struct SpeechChunker {
         )
     }
 
-    /// Someone has talked for a long time: cut where it hurts least, in the last third.
-    private mutating func splitAtQuietestPoint() -> SpeechChunk? {
-        let from = frames.count * 2 / 3
-        let cut = (from..<frames.count).min { frames[$0].loudness < frames[$1].loudness } ?? from
+    /// Someone has talked for a long time: cut where it hurts least, in the second half. The longest pause is
+    /// most likely the end of a sentence. The quietest moment alone may be inside a word.
+    private mutating func splitAtBestPoint() -> SpeechChunk? {
+        let half = frames.count / 2
+        var longest = 0..<0, start: Int?
+        for index in half...frames.count {
+            if index < frames.count, !frames[index].isSpeech {
+                start = start ?? index
+            } else if let first = start {
+                if index - first > longest.count { longest = first..<index }
+                start = nil
+            }
+        }
+        let quietest = (frames.count * 2 / 3..<frames.count).min { frames[$0].loudness < frames[$1].loudness } ?? half
+        let cut = Double(longest.count) * Self.frameTime >= settings.shortestSentenceBreak
+            ? (longest.lowerBound + longest.upperBound) / 2 : quietest
         let chunk = close(at: cut)
         frames.removeFirst(cut)
         held.removeFirst(cut * Self.frameLength)

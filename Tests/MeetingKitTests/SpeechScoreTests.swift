@@ -108,6 +108,8 @@ final class SpeechScoreTests: FolderTestCase {
                 if let pause = pass.number("pause") { settings.pause = pause }
                 if let padding = pass.number("pad") { settings.padding = padding }
                 if let longest = pass.number("longest") { settings.longestChunk = longest }
+                // As it was before: at the quietest moment.
+                if pass.has("quietest") { settings.shortestSentenceBreak = 1_000 }
                 engine.choices = WhisperChoices()
                 if let retries = pass.number("retries") { engine.choices.retries = Int(retries) }
                 if pass.has("nologprob") { engine.choices.logProbThreshold = nil }
