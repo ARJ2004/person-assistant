@@ -37,7 +37,13 @@ jobs:
         run: |
           # Without this, the exit code is tail's and a failed test looks green.
           set -o pipefail
-          swift test --skip-build --parallel --skip DatabaseKitTests --xunit-output results.xml 2>&1 | tail -150
+          swift test --skip-build --parallel --skip DatabaseKitTests --skip LookupTests --xunit-output results.xml 2>&1 | tail -150
+      # On their own, because they start many processes and the recorder's tests go by the clock.
+      - name: Test look-ups
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          swift test --skip-build --parallel --filter LookupTests 2>&1 | tail -60
       - name: How long the tests took
         if: always()
         run: |
