@@ -77,7 +77,7 @@ struct DatabaseFlow: Sendable {
             }
         } catch {
             // The link that's still saved, if there is one, keeps its own secret. A project that's gone keeps none.
-            if let before, (try? link(of: project)) ?? nil != nil { try? secrets.save(before, for: project) } else { try? secrets.delete(project) }
+            if let before, (try? self.link(of: project)) ?? nil != nil { try? secrets.save(before, for: project) } else { try? secrets.delete(project) }
             throw error
         }
         known.set(target, for: project)
