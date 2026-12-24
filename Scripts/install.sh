@@ -17,8 +17,8 @@ reaches() { [ "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
 version=$(sw_vers -productVersion)
 reaches 14.4 "$version" || stop "Person Assistant needs macOS 14.4 or later. This Mac has $version."
 swift=$(swift --version 2>/dev/null | sed -nE 's/.*Swift version ([0-9]+\.[0-9]+).*/\1/p' | head -1) || true
-[ -n "$swift" ] || stop "Swift is missing. Install Xcode 16.3 or later from the App Store, open it once, then run this again."
-reaches 6.1 "$swift" || stop "This needs Swift 6.1, which comes with Xcode 16.3. This Mac has Swift $swift."
+[ -n "$swift" ] || stop "Swift is missing. Run xcode-select --install, or install Xcode 16.3 or later and open it once. Then run this again."
+reaches 6.1 "$swift" || stop "This needs Swift 6.1, which comes with Xcode 16.3 and the Command Line Tools of the same version. This Mac has Swift $swift. Update them in System Settings, General, Software Update."
 is_open() { pgrep -xq PersonAssistant; }
 is_open && stop "Person Assistant is open. Quit it first, then run this again."
 

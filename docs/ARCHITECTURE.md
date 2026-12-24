@@ -32,7 +32,7 @@ Safety doesn't depend on the AI behaving. An investigation has three tools, Read
 
 ## 2. Stack
 
-One Swift package, [`Package.swift`](../Package.swift). There's no Xcode project. It needs Swift 6.1, and the core is in Swift 6 language mode.
+One Swift package, [`Package.swift`](../Package.swift). There's no Xcode project. It needs Swift 6.1, from Xcode or the Command Line Tools, and the core is in Swift 6 language mode.
 
 | Need | What's used |
 | --- | --- |
@@ -595,7 +595,7 @@ No package the app uses brings resource files. That matters: Swift looks for the
 | Workflow | When | What it does |
 | --- | --- | --- |
 | [CI](../.github/workflows/ci.yml) | Each push to `main` and `work/**`, and pull requests | Four jobs: builds and tests, with the pinned packages. The flags with the real Claude Code. Pictures of the screens. On `main`, speech with real models and the real audio devices |
-| [Ready-to-open app](../.github/workflows/app.yml) | `main`, or by hand | Builds from nothing, zips, unzips, checks what came out, and uploads it. Also installs and updates with `install.sh` |
+| [Ready-to-open app](../.github/workflows/app.yml) | `main`, or by hand | Builds from nothing, zips, unzips, checks what came out, and uploads it. Also installs and updates with `install.sh`, using only the Command Line Tools |
 | [Release](../.github/workflows/release.yml) | A tag `v*` | Checks that the tag fits the version, builds as above, and makes a draft release with the zip and its SHA-256 |
 
 ## 10. Tests

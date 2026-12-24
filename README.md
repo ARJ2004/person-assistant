@@ -27,7 +27,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 
 - A Mac with Apple silicon and macOS 14.4 or later
 - [Claude Code](https://code.claude.com/docs/en/setup) 2.1.248 or later, signed in with a Claude plan. Codex, signed in with ChatGPT, works too, with [weaker limits](docs/ARCHITECTURE.md#codex)
-- Xcode 16.3 or later to build it (Swift 6.1)
+- To build it, Apple's Command Line Tools 16.3 or later (`xcode-select --install`) or Xcode 16.3 or later. Running the tests needs Xcode
 - For meetings and voice notes, about 0.9 GB of disk for the speech model
 
 No API key is used. If one is set on your Mac, the app leaves it out of every run.
@@ -106,7 +106,7 @@ Every push is built and tested on GitHub's Macs (macOS 15, Apple silicon).
 - The flags with the real Claude Code, signed out, in a project made to break the limits: each kind of run got only the tools it should have, and the project's own hooks, servers and settings didn't run. No AI answered.
 - Speech to text with the real models, on short clips spoken by macOS's own voices.
 - The microphone and call recording code start on a real Mac, but with no permission there, so all they gave was silence.
-- The packaged app opens and draws its screens.
+- The app in the zip opens and draws its screens on a Mac without the build files, and `Scripts/install.sh` installs and updates it.
 
 **Not proven yet:**
 

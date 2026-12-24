@@ -58,8 +58,9 @@ jobs:
     name: Install script
     runs-on: macos-15
     timeout-minutes: 45
+    # Apple's small Command Line Tools and not Xcode, because that's all the README asks for.
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
     steps:
       - uses: actions/checkout@v5
       - name: Install
@@ -87,11 +88,3 @@ jobs:
           cat said.txt
           grep -q "Quit it first" said.txt
           pgrep -xq PersonAssistant
-      - name: TEMPORARY only the command line tools
-        continue-on-error: true
-        env:
-          DEVELOPER_DIR: /Library/Developer/CommandLineTools
-        run: |
-          pkill -x PersonAssistant || true
-          swift --version; rm -rf .build
-          Scripts/install.sh --no-open 2>&1 | tail -30
