@@ -115,7 +115,7 @@ struct ProjectSettingsView: View {
 
     private func commands(_ project: Project) -> some View {
         let suggested = (scan?.suggestedCommands ?? []).filter { !project.checkCommands.contains($0) }
-        return SettingsSection(title: "Check commands", note: "The app runs these on a separate copy after a change. The AI never runs them.") {
+        return SettingsSection(title: "Check commands", note: "The app runs these on a separate copy after a change, with your rights on this Mac. The AI never runs them.") {
             LinesEditor(lines: project.checkCommands, addTitle: "Add", prompt: "npm run test",
                         emptyNote: "None yet. Without them, a change isn't tested before you review it.") { lines in change { $0.checkCommands = lines } }
             if !suggested.isEmpty {
@@ -152,7 +152,7 @@ struct ProjectSettingsView: View {
                 }
             }
         } message: {
-            Text("Its requests, reports, chats, skills and tests are deleted from this app for good. The project's folders and files stay as they are.")
+            Text("Its requests, reports, chats, skills and tests are deleted from this app for good, and so are the recordings of meetings that were only about it. The project's folders and files stay as they are.")
         }
     }
 

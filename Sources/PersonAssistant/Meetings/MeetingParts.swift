@@ -37,7 +37,7 @@ struct SpeechModelCard: View {
     var body: some View {
         let chosen = speech.chosen
         NoticeRow(text: "Turning speech into text needs a model on this Mac first",
-                  detail: "\(chosen.name), \(speech.downloadSize) to download once. \(chosen.summary) After that it works without the internet, and no recording ever leaves this Mac.",
+                  detail: "\(chosen.name), \(speech.downloadSize) to download once, with the small model that tells speakers apart. \(chosen.summary) After that it works without the internet, and no recording ever leaves this Mac.",
                   symbol: "arrow.down.circle", needsUser: isNeeded) {
             switch speech.download {
             case .running(let fraction):

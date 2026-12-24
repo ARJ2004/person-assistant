@@ -359,17 +359,17 @@ public protocol Engine: Sendable {
 | Step | Conversation | Access | Most turns | Most minutes |
 | --- | --- | --- | --- | --- |
 | Sort | Not saved. Uses Haiku | Nothing | 4 | 3 |
-| Gather | New | Read | 60 | 12 |
+| Gather | New | Read | 60 | 20 |
 | Brief | Continues gather | Read | 25 | 8 |
-| Investigate | New. "Ask more", "Ask for a change" and answers continue it | Read | 200 | 40 |
-| Check | New | Read | 120 | 25 |
+| Investigate | New. "Ask more", "Ask for a change" and answers continue it | Read | 200 | 60 |
+| Check | New | Read | 120 | 30 |
 | Change | New. A fix continues it | Edit a copy | 250 | 60 |
 | Chat | One for each chat, continued | Read | 80 | 20 |
 | Find requests in a meeting | Not saved | Nothing | 6 | 15 |
 | Project setup | Not saved | Read | 120 | 30 |
 | Score a past request | Not saved | Read | 200 | 40 |
 
-Every run is also stopped after five minutes with no sign of life. The limits are first guesses. Real use has to correct them.
+A step of a request that ran out of time gets one more try, which is told to finish with what it has. Every run is also stopped after ten minutes with no sign of life. The limits are first guesses. Real use has to correct them.
 
 Why this shape:
 
@@ -417,7 +417,7 @@ Proven in CI with the newest real Claude Code, signed out, in a project with a h
 
 1. **Find the program:** the path in Settings, the usual places, then the login shell.
 2. **Check who made it.** A program with the right name but another maker's signature isn't run. A script, as npm installs, has no signature to check. Codex isn't checked.
-3. **Check the version.** Below 2.1.248 the app refuses. Above 2.1.357, the newest one tried, it says so and goes on.
+3. **Check the version.** Below 2.1.259 the app refuses, because `--permission-prompts` came with that version. Above 2.1.357, the newest one tried, it says so and goes on.
 4. **Check the sign-in** with `claude auth status`. Only a subscription is accepted. An API key, another provider, or an answer the app doesn't understand stops the engine.
 
 A result that says "ready" is used for 20 seconds, so runs that start together share one look.
@@ -426,7 +426,7 @@ A result that says "ready" is used for 20 seconds, so runs that start together s
 
 `StreamFollower` reads the output file as it grows, and gives the last event only after the process has ended.
 
-- The first event lists the tools and servers the run really has. Anything extra ends the process at once. An answer from a run that never showed its tools isn't used.
+- The first event lists the tools and servers the run really has. A tool that could read or change more, run a command or go online ends the process at once, and so does one the app doesn't know. A short list of harmless ones that Claude Code adds by itself, such as its own list of steps, is let through. An answer from a run that never showed its tools isn't used.
 - Tool calls become plain words, such as "Reading src/orders/totals.ts".
 - A line of a kind the app doesn't know is skipped.
 - The clocks stand still while the Mac sleeps.
@@ -437,7 +437,7 @@ A result that says "ready" is used for 20 seconds, so runs that start together s
 | Not installed, too old, signed out, not a subscription, can't tell, plan limit | Puts the run back in the queue and pauses that engine. One item for all of them | Goes on when the user presses Try again. After a plan limit, by itself at the reset time, or after half an hour |
 | Busy service, crash, no answer, an answer that can't be used, out of turns | One more try, in the same conversation if there is one, with what was wrong | Stuck |
 | The conversation is gone | Starts a new one with the complete prompt | Stuck |
-| Took too long, or was silent | Stops it | Stuck |
+| Took too long, or was silent | Stops it, then one try to finish with what it has | Stuck |
 | Tools it shouldn't have | Ends it | Stuck |
 
 "Stuck" says what happened and has a Try again button. A chat gets a message instead.
@@ -513,6 +513,7 @@ A copy of the database is made before a migration. A database from a newer versi
   assistant.sqlite  (-wal, -shm)
   lock                        so the app opens only once
   backups/                    before a migration, kept for 30 days
+  unsent.json                 what was typed and not sent yet, so quitting loses nothing
   requests/<id>/originals/    what was pasted or dropped, never edited
   requests/<id>/material/     what an engine may read: CSV, text and PNG copies
   runs/<id>/                  prompt.md rules.md settings.json stream.jsonl stderr.log process

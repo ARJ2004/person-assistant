@@ -100,7 +100,6 @@ public enum Stage: String, Codable, Sendable {
     case findRequests = "find_requests"
     case setup
     case score
-    case versionCheck = "version_check"
 }
 
 public enum RunState: String, Codable, Sendable {

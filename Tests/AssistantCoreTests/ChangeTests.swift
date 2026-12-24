@@ -33,7 +33,7 @@ final class ChangeTests: AppTestCase {
         try await app.assistant.startChange(id)
         XCTAssertEqual(try app.state(of: id), .changing)
         let item = try await app.waitForItem(.change, of: id)
-        XCTAssertEqual(item.why, "All 2 checks passed.")
+        XCTAssertEqual(item.why, "Both checks passed.")
         XCTAssertFalse(item.blocksWork)
         XCTAssertEqual(try app.state(of: id), .changeReady)
         let change = try latest(id)

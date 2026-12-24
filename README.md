@@ -26,7 +26,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 ## What it needs
 
 - A Mac with Apple silicon and macOS 14.4 or later
-- [Claude Code](https://code.claude.com/docs/en/setup) 2.1.248 or later, signed in with a Claude plan. Codex, signed in with ChatGPT, works too, with [weaker limits](docs/ARCHITECTURE.md#codex)
+- [Claude Code](https://code.claude.com/docs/en/setup) 2.1.259 or later, signed in with a Claude plan. Codex, signed in with ChatGPT, works too, with [weaker limits](docs/ARCHITECTURE.md#codex)
 - To build it, Apple's Command Line Tools 16.3 or later (`xcode-select --install`) or Xcode 16.3 or later. Running the tests needs Xcode
 - For meetings and voice notes, about 0.9 GB of disk for the speech model
 
@@ -50,10 +50,11 @@ The script builds the app, puts it in Applications and opens it. The first build
 4. **Paste a request.** Press ⌥⌘V in any app, paste the message, pick the project and press Start. Begin with something you know the answer to, so you can judge the report.
 5. **Answer what it asks.** Questions and the brief show up under Needs your attention, and in the menu bar. You can quit in between: they wait as long as it takes.
 6. **Read the report.** Click a file name to open it at that line in your editor. Then approve an option, ask for a change, ask more, or decline.
+7. **Try the recorder.** In Meetings, press Test recording. It takes ten seconds, uses the real recorder, and says for your microphone and for the call's sound whether it works and what to allow if not.
 
 Use ⌘1 to ⌘5 for the main screens. Press Esc in the paste window to close it and keep a draft.
 
-For [meetings](docs/pictures/meeting-light.jpg), open Meetings first and download the speech model there. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
+For [meetings](docs/pictures/meeting-light.jpg), download the speech model on the Meetings screen first. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
 
 ## What macOS asks for, and why
 
@@ -123,9 +124,9 @@ Every push is built and tested on GitHub's Macs (macOS 15, Apple silicon).
 
 **"Claude Code isn't using your subscription."** It's set up with an API key or another provider. Sign in with your plan using the same command.
 
-**No sound from the call.** macOS gives silence, and no error, when it isn't allowed. Open System Settings, Privacy & Security, Screen & System Audio Recording, turn on Person Assistant under System Audio Recording Only, then stop and start the recording.
+**No sound from the call.** macOS gives silence, and no error, when it isn't allowed. Open System Settings, Privacy & Security, Screen & System Audio Recording, turn on Person Assistant under System Audio Recording Only, and go back to the app. Test recording on the Meetings screen shows whether it helped.
 
-**It asks for the microphone again after an update.** Without a certificate from Apple, the app is signed for this Mac only, and macOS takes each new build for a new app. If a permission looks on but doesn't work, turn it off and on again. If you have an Apple Development certificate, this keeps the permissions: `CODESIGN_IDENTITY="Apple Development: ..." Scripts/install.sh`.
+**It asks for the microphone again after an update.** Without a certificate from Apple, the app is signed for this Mac only, and macOS takes each new build for a new app. So `Scripts/install.sh` clears the old answers for the two sound permissions of this app, and macOS asks again at the next recording. If you have an Apple Development certificate, this keeps the permissions: `CODESIGN_IDENTITY="Apple Development: ..." Scripts/install.sh`.
 
 **macOS won't open an app you downloaded.** It isn't notarized by Apple. Open it once, then go to System Settings, Privacy & Security, and choose Open Anyway. Building it yourself avoids this.
 

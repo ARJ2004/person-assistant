@@ -35,9 +35,17 @@ is_open && stop "Person Assistant is open. Quit it first, then run this again."
 rm -rf "$new"
 ditto "dist/Person Assistant.app" "$new"
 codesign --verify --strict "$new"
+updates=no
+[ -d "$folder/Person Assistant.app" ] && updates=yes
 rm -rf "$folder/Person Assistant.app"
 mv "$new" "$folder/Person Assistant.app"
 # A second copy would show up in Spotlight, and opening that one confuses macOS's permissions.
 rm -rf "dist/Person Assistant.app"
 echo "Installed in $folder. Your saved requests and settings were not touched."
+# Without a certificate each build is a new app to macOS. The old permission then still looks on, but gives silence.
+# This clears it for this app alone, so macOS asks again.
+if [ "$updates" = yes ] && [ -z "${CODESIGN_IDENTITY:-}" ]; then
+  for service in Microphone AudioCapture; do tccutil reset "$service" io.github.arj2004.personassistant >/dev/null 2>&1 || true; done
+  echo "macOS will ask for the microphone and the call's sound again at the next recording."
+fi
 if [ "$opens" = yes ]; then open "$folder/Person Assistant.app"; fi

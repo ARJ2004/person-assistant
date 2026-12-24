@@ -384,7 +384,7 @@ private final class ResultRouter: RunResultHandler, @unchecked Sendable {
         case .setup: fits(SetupOutput.self) ?? ChangeFlow.problem(with: (try? JSON.decode(SetupOutput.self, from: answer))?.checkCommands ?? [])
         case .findRequests: fits(FoundRequests.self)
         case .score: fits(InvestigateOutput.self)
-        case .chat, .versionCheck: nil
+        case .chat: nil
         default: assistant?.flow.problem(with: answer, of: run)
         }
     }

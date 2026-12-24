@@ -128,7 +128,7 @@ public enum DemoData {
                         checks: [CheckResult(command: "npm ci", exitCode: 0, output: "added 412 packages", seconds: 21),
                                  CheckResult(command: "npm run test", exitCode: 0, output: "Tests: 217 passed, 217 total", seconds: 38)],
                         createdAt: ago(150), updatedAt: ago(100)))
-                    _ = try item(.change, id, "The change is ready on its own branch.", "All 2 checks passed.", minutes: 100)
+                    _ = try item(.change, id, "The change is ready on its own branch.", "Both checks passed.", minutes: 100)
                 }
             }
 

@@ -11,6 +11,14 @@ public struct CommandRequest: Codable, Sendable, Hashable {
 /// Makes an approved change on its own branch, in its own working copy. The AI only edits files there. Every
 /// command is run by the app, and only the ones the user approved.
 struct ChangeFlow: Sendable {
+    static func allPassed(_ count: Int) -> String {
+        switch count {
+        case 1: "The check passed."
+        case 2: "Both checks passed."
+        default: "All \(count) checks passed."
+        }
+    }
+
     let store: Store
     let paths: AppPaths
     let flow: RequestFlow
@@ -203,7 +211,7 @@ struct ChangeFlow: Sendable {
                 try store.save(change)
                 try flow.open(.change, request, run: nil, need: "The change is ready on its own branch.",
                               why: change.checks.isEmpty ? "No checks are set up for this project, so nothing was tested."
-                                  : failed.isEmpty ? "All \(change.checks.count) checks passed."
+                                  : failed.isEmpty ? Self.allPassed(change.checks.count)
                                   : "\(failed.count) of \(change.checks.count) checks failed.")
             }
         } catch {
