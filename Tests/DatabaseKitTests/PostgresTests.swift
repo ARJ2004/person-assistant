@@ -225,7 +225,8 @@ final class PostgresTests: ReaderTestCase {
         let target = try Servers.postgres(), place = (host: target.host, port: target.port)
         let other = Task { try await Writer.postgres(["/* mark-of-another */ SELECT pg_sleep(12)::text"]) }
         try await wait("the other statement", seconds: 10) { try await self.running("pg_sleep(12)") == 1 }
-        let number = try XCTUnwrap(try await Writer.postgres(["SELECT pid::text FROM pg_stat_activity WHERE state = 'active' AND query LIKE '/* mark-of-another%'"])[0].flatMap { Int32($0) })
+        let found = try await Writer.postgres(["SELECT pid::text FROM pg_stat_activity WHERE state = 'active' AND query LIKE '/* mark-of-another%'"])
+        let number = try XCTUnwrap(found.first.flatMap { $0 }.flatMap { Int32($0) })
         await PostgresSession.stop(number, "personal-assistant-mine", target, place)
         let left = try await running("pg_sleep(12)")
         XCTAssertEqual(left, 1, "It isn't ours")
