@@ -50,7 +50,7 @@ struct MeetingStage: View {
     @ViewBuilder private func textAgain(_ again: TextAgain) -> some View {
         if let problem = again.problem {
             NoticeRow(text: "The text couldn't be made again", detail: "\(problem) The text you have is unchanged.", symbol: "exclamationmark.triangle", isRisk: true) {
-                Button("Try again") { speech.textAgain(meeting.id) }.buttonStyle(.small).disabled(meeting.audioFolder == nil || !speech.isModelReady)
+                Button("Try again", action: makeTextAgain).buttonStyle(.small).disabled(meeting.audioFolder == nil || !speech.isModelReady)
                 Button("Keep this text") { speech.forgetTextAgain(meeting.id) }.buttonStyle(.quiet)
             }
         } else {

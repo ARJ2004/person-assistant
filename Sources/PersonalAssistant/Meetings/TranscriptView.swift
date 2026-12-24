@@ -230,21 +230,21 @@ private struct TranscriptRow: View {
     /// Yellow, because only the user can tell what was said.
     private func unclear(_ why: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            WrappingRow(spacing: 8, lineSpacing: 5) {
+            WrappingRow(spacing: 12, lineSpacing: 6) {
                 WaitingTag(title: "Check this")
                 if !why.isEmpty { Text(verbatim: why).font(.control).foregroundStyle(Theme.second).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
                 if let play {
-                    Button { play(segment.start) } label: { Label("Play from \(Clock.short(segment.start))", systemImage: "play.fill") }.buttonStyle(.quiet)
+                    Button { play(segment.start) } label: { Label("Play from \(Clock.short(segment.start))", systemImage: "play.fill") }.buttonStyle(.textLink)
                 }
-                if !isLocked { Button("It's right") { accept(segment.text) }.buttonStyle(.quiet).help("The line is as it was said") }
+                if !isLocked { Button("It's right") { accept(segment.text) }.buttonStyle(.textLink).help("The line is as it was said") }
             }
             if let other, !isOpen {
                 HStack(alignment: .bottom, spacing: 10) {
                     version("The other model heard", other)
-                    if !isLocked { Button("Use this") { accept(other) }.buttonStyle(.quiet) }
+                    if !isLocked { Button("Use this") { accept(other) }.buttonStyle(.textLink) }
                 }
             }
-        }.padding(.top, 5)
+        }.font(.control).padding(.top, 5)
     }
 
     @ViewBuilder private var time: some View {

@@ -94,7 +94,7 @@ struct SpeechWordsSheet: View {
                     .font(.control).lineSpacing(2).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
             }
             ScrollView { SpeechWordsEditor(project: model.project(project.id) ?? project).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(minHeight: 180, idealHeight: 330, maxHeight: 420)
+                .frame(height: 330)
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.main).keyboardShortcut(.cancelAction)
