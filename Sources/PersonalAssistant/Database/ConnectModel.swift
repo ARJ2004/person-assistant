@@ -34,7 +34,7 @@ final class ConnectModel {
                 let link = try await assistant.connectDatabase(string, sshHost: usesSSH && !host.isEmpty ? host : nil, for: project)
                 text = ""
                 isShown = false
-                phase = .connected(link, script: link.canWrite == true ? assistant.readOnlyUserScript(for: link) : "")
+                phase = .connected(link, script: DatabaseWords.needsWarning(link) ? assistant.readOnlyUserScript(for: link) : "")
                 model.refresh()
             } catch {
                 // Pressing Cancel isn't a fault.

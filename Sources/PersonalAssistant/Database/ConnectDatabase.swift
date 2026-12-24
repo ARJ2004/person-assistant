@@ -178,19 +178,30 @@ private struct DatabaseConnected: View {
                 .accessibilityAddTraits(.isHeader)
             Text(verbatim: "\(link.kind.label)\(link.user.isEmpty ? "" : ", as \(link.user)")\(link.sshHost.map { ", through \($0)" } ?? "")")
                 .font(.reading).foregroundStyle(Theme.second)
+            if let way = DatabaseWords.way(of: link), !link.isExposed {
+                Label(way, systemImage: link.isEncrypted == true || link.sshHost != nil ? "lock" : "desktopcomputer").font(.control).foregroundStyle(Theme.second)
+            }
         }
-        Text("From now on, requests and chats in this project look things up by themselves. The app only reads. You see every query and what it brought back, and those rows go to \(subscription), like the code does.")
-            .font(.reading).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-        if link.canWrite == true {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(DatabaseWords.writeWarning(for: link), systemImage: "exclamationmark.triangle").font(.readingStrong).fixedSize(horizontal: false, vertical: true)
-                Text(DatabaseWords.writeDetail).font(.control).lineSpacing(2).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
-                if !script.isEmpty {
-                    Text("To make one, an administrator of the database runs this. Then connect with the new user.").font(.control).fixedSize(horizontal: false, vertical: true)
-                    ReadOnlyScript(text: script, maxHeight: 112)
-                }
+        if link.isExposed {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(DatabaseWords.exposed, systemImage: "lock.open").font(.readingStrong).fixedSize(horizontal: false, vertical: true)
+                Text(DatabaseWords.exposedDetail).font(.control).lineSpacing(2).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
             }.waitingPanel()
         }
+        if DatabaseWords.needsWarning(link) { warning }
+        Text("From now on, requests and chats in this project look things up by themselves. The app only reads. You see every query and what it brought back, and those rows go to \(subscription), like the code does.")
+            .font(.reading).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var warning: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(DatabaseWords.writeWarning(for: link), systemImage: "exclamationmark.triangle").font(.readingStrong).fixedSize(horizontal: false, vertical: true)
+            Text(DatabaseWords.writeDetail).font(.control).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            if !script.isEmpty {
+                Text("To make one, an administrator of the database runs this. Then connect with the new user.").font(.control).fixedSize(horizontal: false, vertical: true)
+                ReadOnlyScript(text: script, maxHeight: 112)
+            }
+        }.waitingPanel()
     }
 }
 

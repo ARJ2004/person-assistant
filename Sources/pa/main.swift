@@ -117,8 +117,9 @@ func readSecretLine(_ question: String) -> String {
     func describe(_ link: DatabaseLink) {
         say("\(link.kind.label), \(link.database)\(link.host.isEmpty ? "" : " on \(link.host)")\(link.sshHost.map { " through \($0)" } ?? "")")
         if let problem = link.problem { say(problem) }
-        if link.canWrite == true {
-            say("This user could also change data. The app only reads, but a user that can't write is safer. To make one:\n")
+        if link.isExposed { say("This connection isn't encrypted, so others could read the password and the rows on the way.") }
+        if link.kind != .sqlite, link.canWrite != false {
+            say("\(link.canWrite == true ? "This user could" : "The app can't tell whether this user could") also change data. The app only reads, but only a user that can't write is a real wall. To make one:\n")
             say(assistant.readOnlyUserScript(for: link))
         }
     }

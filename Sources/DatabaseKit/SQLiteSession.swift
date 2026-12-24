@@ -2,8 +2,9 @@ import AssistantCore
 import Foundation
 import SQLite3
 
-/// An SQLite file, opened for reading only. SQLite itself is told to refuse everything but reading, and what's hidden is
-/// nothing to it: a hidden column reads as NULL wherever a query uses it.
+/// An SQLite file, opened for reading only. SQLite itself is told to refuse everything but reading. A hidden column reads as NULL
+/// where it's brought back under its own name, as with SELECT *. Anywhere else, such as in a view or a condition, that would
+/// quietly change which rows come back, so there the query is refused.
 final class SQLiteSession: DatabaseSession, @unchecked Sendable {
     private let handle: OpaquePointer
     /// SQLite works on one thing at a time, and waits for the disk.
@@ -15,13 +16,24 @@ final class SQLiteSession: DatabaseSession, @unchecked Sendable {
         private let lock = NSLock()
         private var isOpen = true, isStopped = false, until = Date.distantFuture
         private var hiding: (@Sendable (String) -> Bool)?
+        private var hiddenReads: [String] = [], hiddenIn: String?
         var open: Bool { lock.withLock { isOpen } }
         func end() { lock.withLock { isOpen = false; isStopped = true } }
-        func begin(_ seconds: Double, _ hides: (@Sendable (String) -> Bool)?) { lock.withLock { isStopped = !isOpen; until = Date().addingTimeInterval(seconds); hiding = hides } }
+        func begin(_ seconds: Double, _ hides: (@Sendable (String) -> Bool)?) { lock.withLock { isStopped = !isOpen; until = Date().addingTimeInterval(seconds); hiding = hides; hiddenReads = []; hiddenIn = nil } }
         func stop() { lock.withLock { isStopped = true } }
         var mustStop: Bool { lock.withLock { isStopped || Date() > until } }
         var wasStopped: Bool { lock.withLock { isStopped } }
-        var hides: (@Sendable (String) -> Bool)? { lock.withLock { hiding } }
+        /// What SQLite may do with a column. `view` is the view, or the part of a WITH, that reads it.
+        func reads(_ column: String, in view: String?) -> Int32 {
+            guard lock.withLock({ hiding })?(column) == true else { return SQLITE_OK }
+            return lock.withLock {
+                guard let view else { hiddenReads.append(column); return SQLITE_IGNORE }
+                hiddenIn = view
+                return SQLITE_DENY
+            }
+        }
+        /// What was hidden in a view, and each time a hidden column was read elsewhere.
+        var hidden: (view: String?, reads: [String]) { lock.withLock { (hiddenIn, hiddenReads) } }
     }
 
     private init(_ handle: OpaquePointer) { self.handle = handle }
@@ -49,17 +61,17 @@ final class SQLiteSession: DatabaseSession, @unchecked Sendable {
         } catch { throw DatabaseProblem(.connection, "The file isn't an SQLite database the app can read. \(error.localizedDescription)") }
         guard withRules else { return session }
         // After the app's own settings, nothing but reading.
-        sqlite3_set_authorizer(handle, { context, action, first, second, _, _ in
-            SQLiteSession.allows(action, first.map { String(cString: $0) } ?? "", second.map { String(cString: $0) } ?? "",
-                                 context.map { Unmanaged<Watch>.fromOpaque($0).takeUnretainedValue().hides } ?? nil)
+        sqlite3_set_authorizer(handle, { context, action, first, second, _, view in
+            let first = first.map { String(cString: $0) } ?? "", second = second.map { String(cString: $0) } ?? ""
+            guard action == SQLITE_READ, let context else { return SQLiteSession.allows(action, first, second) }
+            return Unmanaged<Watch>.fromOpaque(context).takeUnretainedValue().reads(second, in: view.map { String(cString: $0) })
         }, watch)
         return session
     }
 
-    private static func allows(_ action: Int32, _ first: String, _ second: String, _ hides: (@Sendable (String) -> Bool)?) -> Int32 {
+    private static func allows(_ action: Int32, _ first: String, _ second: String) -> Int32 {
         switch action {
         case SQLITE_SELECT, SQLITE_RECURSIVE: return SQLITE_OK
-        case SQLITE_READ: return hides?(second) == true ? SQLITE_IGNORE : SQLITE_OK
         case SQLITE_FUNCTION: return ["load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"].contains(second.lowercased()) ? SQLITE_DENY : SQLITE_OK
         case SQLITE_PRAGMA:
             return ["table_info", "table_xinfo", "table_list", "foreign_key_list", "index_list", "index_info", "index_xinfo"].contains(first.lowercased()) ? SQLITE_OK : SQLITE_DENY
@@ -87,6 +99,9 @@ final class SQLiteSession: DatabaseSession, @unchecked Sendable {
     }
 
     private func problem() -> DatabaseProblem {
+        if sqlite3_errcode(handle) == SQLITE_AUTH, let view = watch.hidden.view {
+            return DatabaseProblem(.query, "\(view) uses a column that the app hides, so it can't be read. Read the tables behind it, and name the columns you need.")
+        }
         if sqlite3_errcode(handle) == SQLITE_INTERRUPT {
             return DatabaseProblem(.query, watch.wasStopped ? "The query was stopped." : "The query took too long, so it was stopped. Ask for less.")
         }
@@ -110,6 +125,9 @@ final class SQLiteSession: DatabaseSession, @unchecked Sendable {
         guard let statement else { throw DatabaseProblem(.query, "The query is empty.") }
         let count = sqlite3_column_count(statement)
         let columns = (0..<count).map { ReadResult.Column(name: sqlite3_column_name(statement, $0).map { String(cString: $0) } ?? "") }
+        for (column, reads) in Dictionary(grouping: watch.hidden.reads, by: { $0.lowercased() }) where reads.count > columns.filter({ $0.name.lowercased() == column }).count {
+            throw DatabaseProblem(.query, "The query uses \(column), which the app hides, for more than bringing it back. Leave it out.")
+        }
         var rows: [[String?]] = []
         while true {
             switch sqlite3_step(statement) {

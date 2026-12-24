@@ -20,6 +20,7 @@ class MySQLTests: ReaderTestCase {
         let target = try Servers.mysql(server), check = try await reader.check(target, key: "p")
         XCTAssertEqual(check.version.contains("MariaDB"), isMaria)
         XCTAssertEqual(check.canWrite, true)
+        XCTAssertEqual(check.isEncrypted, true)
         let result = try await ask("SELECT number, status, total AS sum, card_number AS n FROM invoices ORDER BY id", target)
         XCTAssertEqual(result.columns, [.init(name: "number", origin: "number"), .init(name: "status", origin: "status"), .init(name: "sum", origin: "total"), .init(name: "n", origin: "card_number")])
         XCTAssertEqual(result.rows, [["INV-1023", "paid", "12.5000", "4111"], ["INV-1024", nil, nil, nil]])
@@ -96,13 +97,30 @@ class MySQLTests: ReaderTestCase {
 
     func testAStopReachesTheServer() async throws {
         let target = try Servers.mysql(server), server = server, reader = try XCTUnwrap(reader)
-        func running() async throws -> Int { Int(try await Writer.mysql(server, ["SELECT count(*) FROM information_schema.processlist WHERE info LIKE 'SELECT SLEEP(3)%'"])[0] ?? "") ?? -1 }
+        func running() async throws -> Int { Int(try await Writer.mysql(server, ["SELECT count(*) FROM information_schema.processlist WHERE info LIKE '%SELECT SLEEP(3)%' AND id <> CONNECTION_ID()"])[0] ?? "") ?? -1 }
         let work = Task { try await reader.read(MySQLTests.slow, in: target, key: "p", limits: ReadLimits(), hides: { _ in false }) }
         try await wait("the statement", seconds: 10) { try await running() == 1 }
         work.cancel()
         let result = await work.result
         XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
         try await wait("its end on the server", seconds: 4) { try await running() == 0 }
+    }
+
+    /// The number of a connection can be someone else's by the time a stop arrives.
+    func testAStopLeavesOtherPeoplesStatementsAlone() async throws {
+        let target = try Servers.mysql(server), place = (host: target.host, port: target.port), server = server
+        func number() async throws -> Int64? {
+            try await Writer.mysql(server, ["SELECT id FROM information_schema.processlist WHERE info LIKE '%SELECT SLEEP(12)%' AND id <> CONNECTION_ID()"]).first.flatMap { $0 }.flatMap { Int64($0) }
+        }
+        let other = Task { try await Writer.mysql(server, ["/* mark-of-another */ SELECT SLEEP(12)"]) }
+        try await wait("the other statement", seconds: 10) { try await number() != nil }
+        let found = try await number(), process = try XCTUnwrap(found)
+        await MySQLSession.stop(process, "personal-assistant-mine", target, place)
+        let left = try await number()
+        XCTAssertEqual(left, process, "It isn't ours")
+        await MySQLSession.stop(process, "mark-of-another", target, place)
+        try await wait("its end", seconds: 3) { try await number() == nil }
+        _ = await other.result
     }
 
     func testTheListOfTables() async throws {
@@ -157,4 +175,12 @@ class MySQLTests: ReaderTestCase {
 final class MariaDBTests: MySQLTests {
     override var server: String { "TEST_MARIADB_PORT" }
     override var isMaria: Bool { true }
+
+    /// Many MariaDB servers have no encryption at all. They can be read, and it's said.
+    func testAServerWithoutEncryption() async throws {
+        let check = try await reader.check(Servers.mysql("TEST_PLAIN_MARIADB_PORT"), key: "p")
+        XCTAssertEqual(check.isEncrypted, false)
+        let refused = await problem { _ = try await reader.check(Servers.mysql("TEST_PLAIN_MARIADB_PORT", tls: .require), key: "p") }
+        XCTAssertTrue(refused.message.contains("ssl-mode=DISABLED"), refused.message)
+    }
 }

@@ -10,10 +10,12 @@ final class MySQLSession: DatabaseSession {
     private let connection: MySQLConnection
     private let target: DatabaseTarget
     private let place: (host: String, port: Int)
+    private let isEncrypted: Bool
+    private let mark = StatementMark()
     private static let quiet = Logger(label: "database") { _ in SwiftLogNoOpLogHandler() }
 
     private init(_ connection: MySQLConnection, _ target: DatabaseTarget, _ place: (host: String, port: Int)) {
-        self.connection = connection; self.target = target; self.place = place
+        self.connection = connection; self.target = target; self.place = place; isEncrypted = target.tls != .off
     }
 
     var isOpen: Bool { !connection.isClosed }
@@ -23,8 +25,16 @@ final class MySQLSession: DatabaseSession {
     // MARK: Connecting
 
     static func open(_ target: DatabaseTarget, at place: (host: String, port: Int)) async throws -> MySQLSession {
+        var wanted = target
+        // Encrypted when the server can. Asked for in two steps, so that the app knows what it got.
+        if target.tls == .prefer { wanted.tls = .require }
         do {
-            let session = MySQLSession(try await connect(target, place), target, place)
+            let connection: MySQLConnection
+            do { connection = try await connect(wanted, place) } catch MySQLError.secureConnectionRequired where target.tls == .prefer {
+                wanted.tls = .off
+                connection = try await connect(wanted, place)
+            }
+            let session = MySQLSession(connection, wanted, place)
             do { try await session.prepare() } catch { session.close(); throw error }
             return session
         } catch { throw problem(error, target) }
@@ -95,14 +105,15 @@ final class MySQLSession: DatabaseSession {
     /// Runs one of the app's own statements.
     @discardableResult
     private func rows(_ sql: String) async throws -> [[String?]] {
-        let query = TextQuery(sql, rows: 100_000, characters: 20_000) {}
+        let query = TextQuery(mark.on(sql), rows: 100_000, characters: 20_000) {}
         try await connection.send(query, logger: Self.quiet).get()
         return query.found.rows
     }
 
     /// Everything in `work` is one read-only transaction. When the task is cancelled, or the time is up, the statement is
     /// stopped on the server too.
-    private func reading<T: Sendable>(seconds: Double, _ work: @escaping @Sendable (_ number: Int64) async throws -> T) async throws -> T {
+    private func reading<T: Sendable>(seconds: Double, _ work: @escaping @Sendable (_ number: Int64, _ mark: String) async throws -> T) async throws -> T {
+        let mark = mark.renew()
         do {
             guard let number = try await rows("SELECT CONNECTION_ID()").first?.first.flatMap({ $0 }).flatMap({ Int64($0) }) else {
                 throw DatabaseProblem(.connection, "The server gave an answer the app doesn't know.")
@@ -110,11 +121,11 @@ final class MySQLSession: DatabaseSession {
             try await rows("START TRANSACTION READ ONLY")
             let timer = Task {
                 try await Task.sleep(for: .seconds(seconds + 1))
-                await self.stop(number)
+                await Self.stop(number, mark, self.target, self.place)
             }
             defer { timer.cancel() }
-            let result = try await withTaskCancellationHandler { try await work(number) } onCancel: {
-                Task.detached { await self.stop(number) }
+            let result = try await withTaskCancellationHandler { try await work(number, mark) } onCancel: {
+                Task.detached { await Self.stop(number, mark, self.target, self.place) }
             }
             if isOpen { try await rows("ROLLBACK") }
             return result
@@ -124,11 +135,21 @@ final class MySQLSession: DatabaseSession {
         }
     }
 
-    private func stop(_ number: Int64) async {
-        let target = target, place = place
+    /// The number alone could be someone else's behind a pooler or on another server, so only a statement with this look-up's own
+    /// mark is stopped.
+    static func stop(_ number: Int64, _ mark: String, _ target: DatabaseTarget, _ place: (host: String, port: Int)) async {
         _ = try? await Deadline.run(2.5) {
-            let other = MySQLSession(try await Self.connect(target, place), target, place)
-            _ = try? await other.rows("KILL QUERY \(number)")
+            let other = MySQLSession(try await connect(target, place), target, place)
+            // The wish can be there before the statement is.
+            for _ in 0..<8 {
+                // Id, User, Host, db, Command, Time, State, Info. A user always sees their own.
+                let running = (try? await other.rows("SHOW FULL PROCESSLIST")) ?? []
+                if running.contains(where: { $0.count > 7 && $0[0] == "\(number)" && $0[7]?.contains(mark) == true }) {
+                    _ = try? await other.rows("KILL QUERY \(number)")
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
             other.close()
         }
     }
@@ -137,14 +158,14 @@ final class MySQLSession: DatabaseSession {
         let connection = connection
         // Holds for a query without a LIMIT of its own.
         do { try await rows("SET SESSION sql_select_limit = \(limits.rows + 1)") } catch { throw Self.problem(error, target) }
-        return try await reading(seconds: limits.seconds) { number in
-            let query = TextQuery(sql, rows: limits.rows, characters: limits.cellCharacters + 1) {
+        return try await reading(seconds: limits.seconds) { number, mark in
+            let query = TextQuery(self.mark.on(sql), rows: limits.rows, characters: limits.cellCharacters + 1) {
                 // Far more rows than are shown. The server is asked to stop, because closing the connection while it still
                 // sends has made a MariaDB crash.
-                Task.detached { await self.stop(number) }
+                Task.detached { await Self.stop(number, mark, self.target, self.place) }
             }
             do { try await connection.send(query, logger: Self.quiet).get() } catch { if !query.found.isTooMuch { throw error } }
-            // The wish to stop may arrive late and hit whatever is asked next, so nothing more is asked here.
+            // The wish to stop may arrive late, so nothing more is asked here.
             if query.found.isTooMuch { try? await connection.close().get() }
             let found = query.found
             return ReadResult(columns: found.columns.map { ReadResult.Column(name: $0.name, origin: $0.orgName.isEmpty ? nil : $0.orgName) },
@@ -155,10 +176,10 @@ final class MySQLSession: DatabaseSession {
     // MARK: What the database is like
 
     func check() async throws -> DatabaseCheck {
-        try await reading(seconds: 20) { _ in
+        try await reading(seconds: 20) { _, _ in
             let version = try await self.rows("SELECT VERSION()").first?.first.flatMap { $0 } ?? ""
             let grants = try? await self.rows("SHOW GRANTS").compactMap { $0.first.flatMap { $0 } }
-            return DatabaseCheck(version: version, canWrite: grants.flatMap(Self.canWrite))
+            return DatabaseCheck(version: version, canWrite: grants.flatMap(Self.canWrite), isEncrypted: self.isEncrypted)
         }
     }
 
@@ -179,7 +200,7 @@ final class MySQLSession: DatabaseSession {
     func outline() async throws -> DatabaseOutline {
         // The limit of an earlier look-up.
         do { try await rows("SET SESSION sql_select_limit = DEFAULT") } catch { throw Self.problem(error, target) }
-        return try await reading(seconds: 30) { _ in
+        return try await reading(seconds: 30) { _, _ in
             let version = try await self.rows("SELECT VERSION()").first?.first.flatMap { $0 } ?? ""
             var tables: [DatabaseOutline.Table] = [], places: [String: Int] = [:]
             for row in try await self.rows("SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME") {

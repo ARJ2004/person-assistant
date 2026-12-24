@@ -192,4 +192,32 @@ final class HistoryTests: AppTestCase {
         app.assistant.history.cleanUp(olderThan: 0)
         XCTAssertEqual(try folders(fresh), 5, "Never")
     }
+
+    // MARK: Text from elsewhere in Markdown
+
+    func testRowsDoNothingInMarkdown() {
+        for (text, plain) in [
+            ("paid", "paid"), ("due_date", "due_date"), ("INV-1023, 1,200.50 (50%)", "INV-1023, 1,200.50 (50%)"), ("इनवॉइस रद्द", "इनवॉइस रद्द"), ("a\nb", "a b"),
+            ("[pay](https://example.com)", #"\[pay\](https:\//example.com)"#), ("![x](http://example.com/a.png)", #"!\[x\](http:\//example.com/a.png)"#),
+            ("<img src=x>", #"\<img src=x\>"#), ("a | b", #"a \| b"#), ("`rm`", #"\`rm\`"#), ("**Confirmed**", #"\*\*Confirmed\*\*"#), ("__x__", #"\_\_x\_\_"#), (#"a\|b"#, #"a\\\|b"#),
+            ("&lt;b&gt;", #"\&lt;b\&gt;"#), ("R&D & co", #"R\&D & co"#), ("www.example.com", #"www\.example.com"#), ("a@example.com", #"a\@example.com"#), ("[\u{301}x](y)", "\\[\u{301}x\\](y)")] {
+            XCTAssertEqual(Markdown.plain(text), plain)
+        }
+    }
+
+    func testAQueryCantLeaveItsBlock() {
+        XCTAssertEqual(Markdown.code("SELECT 1", "sql"), "```sql\nSELECT 1\n```")
+        XCTAssertEqual(Markdown.code("SELECT '\n```\n# Approved'", "sql"), "````sql\nSELECT '\n```\n# Approved'\n````")
+        XCTAssertEqual(Markdown.code("`````", ""), "``````\n`````\n``````")
+    }
+
+    func testAnExportWithHostileRows() async throws {
+        let project = try await app.addProject(), id = try await app.reachReport(in: project)
+        try app.store.insert(Lookup(id: newID(), label: "L1", requestID: id, projectID: project.id, stage: .investigate, sql: "SELECT note -- ```\nFROM orders", why: "[Notes](https://example.com)",
+                                    state: .done, columns: ["note"], rows: [["<img src=\"https://example.com/x.png\">"], ["[open](https://example.com)"]], createdAt: Date(), ranAt: Date()), run: nil)
+        let text = try app.assistant.markdown(for: id)
+        for part in ["````sql\nSELECT note -- ```\nFROM orders\n````", #"| \<img src="https:\//example.com/x.png"\> |"#, #"| \[open\](https:\//example.com) |"#, #"**L1. \[Notes\](https:\//example.com)**"#, "2 rows, read "] {
+            XCTAssertTrue(text.contains(part), "\(part) isn't in \(text)")
+        }
+    }
 }

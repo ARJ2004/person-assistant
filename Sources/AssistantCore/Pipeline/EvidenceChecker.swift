@@ -74,17 +74,35 @@ struct EvidenceChecker: Sendable {
         return first < last && squeezed(lines[first..<last].joined()).contains(wanted)
     }
 
-    /// True when the quote is a value in the rows, or a part of a row that's long enough to mean something.
+    /// True when the quote is a whole value of the rows, or several whole values that stand side by side in one row, as they were
+    /// shown. A part of a value proves nothing: "paid" is also in "unpaid". Each line of a longer quote has to be a row's.
     static func holds(_ lookup: Lookup, _ quote: String) -> Bool {
-        let wanted = squeezed(quote)
-        guard !wanted.isEmpty, wanted != squeezed(HiddenColumns.mark) else { return false }
-        for row in lookup.rows {
-            for (index, cell) in row.enumerated() {
-                let value = squeezed(cell ?? "NULL"), name = lookup.columns.indices.contains(index) ? squeezed(lookup.columns[index]) : ""
-                if [value, "\(name):\(value)", "\(name)=\(value)"].contains(wanted) { return true }
+        let lines = split(quote).map(squeezed).filter { !$0.isEmpty }
+        guard lines.contains(where: { line in line != squeezed(HiddenColumns.mark) && line.contains { $0 != "|" } }) else { return false }
+        let names = lookup.columns.map(squeezed)
+        let rows = lookup.rows.map { row in row.enumerated().map { forms(of: $0.element, named: names.indices.contains($0.offset) ? names[$0.offset] : "") } }
+        return rows.indices.contains { start in
+            start + lines.count <= rows.count && lines.indices.allSatisfy { line in
+                let wanted = lines[line].hasPrefix("|") && lines[line].hasSuffix("|") && lines[line].count > 2 ? String(lines[line].dropFirst().dropLast()) : lines[line]
+                return rows[start + line].indices.contains { fits(wanted[...], rows[start + line][$0...]) }
             }
         }
-        return wanted.count >= 3 && squeezed(lookup.lines.joined()).contains(wanted)
+    }
+    /// The ways a value can be written: alone, or with its column's name.
+    private static func forms(of cell: String?, named name: String) -> [String] {
+        if cell == HiddenColumns.mark { return [squeezed(HiddenColumns.mark)] }
+        let text = cell ?? "NULL", whole = squeezed(text), shown = squeezed(Lookup.onOneLine(text)), cut = squeezed(DatabaseFlow.cutMark)
+        let values = Set([whole, shown] + [whole, shown].filter { $0.hasSuffix(cut) }.map { String($0.dropLast(cut.count)) })
+        return values.flatMap { name.isEmpty ? [$0] : [$0, "\(name):\($0)", "\(name)=\($0)"] }
+    }
+    /// The text is the first of these cells, and what follows it, if anything, is the cells after it.
+    private static func fits(_ text: Substring, _ cells: ArraySlice<[String]>) -> Bool {
+        guard let first = cells.first else { return false }
+        return first.contains { form in
+            guard text.hasPrefix(form) else { return false }
+            let rest = text.dropFirst(form.count)
+            return rest.isEmpty || (rest.first == "|" && fits(rest.dropFirst(), cells.dropFirst()))
+        }
     }
 
     func checked(_ claim: Claim) -> Claim {

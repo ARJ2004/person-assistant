@@ -38,6 +38,22 @@ public struct HiddenColumns: Sendable {
         return Self.parts.contains { joined.contains($0) }
     }
 
+    // MARK: Names with values
+
+    /// Columns that say what the value beside them is, as in a table of settings, a history of changed fields or JSON as rows.
+    static func isNameOfPair(_ column: String) -> Bool {
+        guard let last = split(column).last else { return false }
+        return ["key", "name", "setting", "option", "code", "variable", "param", "parameter", "property", "attribute", "field", "column", "k", "fullkey"].contains(last)
+    }
+    static func isValueOfPair(_ column: String) -> Bool {
+        let words = split(column)
+        return words.last == "value" || words.last == "val" || words == ["v"]
+    }
+    /// The name of a setting whose value is hidden. There, shorter words mean a secret too, such as smtp_pass or stripe_live_key.
+    func hidesSetting(_ name: String) -> Bool {
+        hides(name) || Self.split(name).contains { ["pass", "key", "keys", "auth", "dsn"].contains($0) }
+    }
+
     /// customerPIN_code2 is customer, pin, code and 2.
     private static func split(_ name: String) -> [String] {
         var words: [String] = [], word = "", last: Character?
@@ -56,15 +72,20 @@ public struct HiddenColumns: Sendable {
 
     // MARK: Results
 
-    /// Takes the values of hidden columns out of a result, also inside JSON, and names the columns it did that to.
-    public func masked(_ result: ReadResult) -> (rows: [[String?]], hidden: [String]) {
-        let columns = result.columns, whole = Set(columns.indices.filter { hides(columns[$0].name) || columns[$0].origin.map(hides) == true })
+    /// Takes the values of hidden columns out of a result, also inside JSON, and names the columns it did that to. `values` are the
+    /// columns that the check found to be values of something named beside them. Without that name, they're hidden.
+    public func masked(_ result: ReadResult, values known: Set<String> = []) -> (rows: [[String?]], hidden: [String]) {
+        let columns = result.columns
+        func has(_ index: Int, _ test: (String) -> Bool) -> Bool { test(columns[index].name) || columns[index].origin.map(test) == true }
+        let whole = Set(columns.indices.filter { has($0, hides) })
         // A table of settings has the name in one column and the value in another.
-        let names = columns.indices.filter { ["key", "name", "setting", "option", "code", "variable_name"].contains(columns[$0].name.lowercased()) }
-        let values = columns.indices.filter { ["value", "val", "setting_value", "option_value", "data", "variable_value"].contains(columns[$0].name.lowercased()) }
+        let usual: Set<String> = ["value", "val", "setting_value", "option_value", "data", "variable_value"]
+        let names = columns.indices.filter { has($0, Self.isNameOfPair) }
+        let values = columns.indices.filter { has($0) { known.contains($0.lowercased()) || usual.contains($0.lowercased()) } }
+        let isSecret = known.isEmpty ? hides : hidesSetting
         var touched = whole
         let rows = result.rows.map { row -> [String?] in
-            let isSecretPair = !values.isEmpty && names.contains { row.indices.contains($0) && row[$0].map(hides) == true }
+            let isSecretPair = (names.isEmpty && !known.isEmpty) || names.contains { row.indices.contains($0) && row[$0].map(isSecret) == true }
             return row.indices.map { index in
                 if whole.contains(index) || (isSecretPair && values.contains(index)) { touched.insert(index); return Self.mark }
                 guard let text = row[index] else { return nil }
@@ -77,8 +98,34 @@ public struct HiddenColumns: Sendable {
         return (rows, touched.sorted().map { columns[$0].name })
     }
 
-    /// Hides the values of such names in JSON, also when the text was cut in the middle of one.
+    /// Hides the values of such names in JSON, also when the text was cut in the middle of one, stands as text in a row or a list,
+    /// or has the name and the value side by side.
     func maskedInside(_ text: String) -> String {
+        guard text.contains("\"") else { return text }
+        var result = maskedPairs(maskedKeys(text))
+        // In a row, PostgreSQL puts JSON in quotes and doubles its own.
+        if text.contains("\"\"") {
+            let bare = result.replacingOccurrences(of: "\"{", with: "{").replacingOccurrences(of: "\"[", with: "[")
+            let plain = bare.replacingOccurrences(of: "\"\"", with: "\""), clean = maskedPairs(maskedKeys(plain))
+            if clean != plain { result = clean }
+        }
+        return result
+    }
+
+    /// {"name": "smtp_password", "value": "x"}
+    private func maskedPairs(_ text: String) -> String {
+        guard text.contains("{") else { return text }
+        return text.replacing(/\{[^{}]*(?:\}|$)/) { (object) -> String in
+            let inside = String(object.0)
+            let isSecret = inside.matches(of: /"([^"\\]{1,60})"\s*:\s*"([^"\\]{1,200})"/).contains { Self.isNameOfPair(String($0.1)) && hidesSetting(String($0.2)) }
+            guard isSecret else { return inside }
+            return inside.replacing(/("([^"\\]{1,60})"\s*:\s*)("(?:[^"\\]|\\.)*(?:"|$)|[^\s",}\]]+)/) { (pair) -> String in
+                Self.isValueOfPair(String(pair.2)) ? "\(pair.1)\"\(Self.mark)\"" : String(pair.0)
+            }
+        }
+    }
+
+    private func maskedKeys(_ text: String) -> String {
         guard text.contains("\""), text.contains(":") || text.contains("=>") else { return text }
         let signs = Array(text)
         var result = "", place = 0
