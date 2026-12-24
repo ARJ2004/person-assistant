@@ -43,11 +43,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { half: b, model: best, passes: "app+calls=meeting+until=300" }
-          - { half: b, model: best, passes: "app+calls=mixed,hindi+until=150" }
-          - { half: b, model: hinglish, passes: "en+pause=1.5+calls=meeting+until=300" }
-          - { half: b, model: hinglish, passes: "en+pause=1.5+calls=hindi,mixed+until=150" }
-          - { half: b, model: openai_whisper-large-v3-v20240930, passes: "en+pause=1.5+calls=english+until=180 en+pause=1.5+rate=32000+calls=english+until=180 en+pause=1.5+rate=64000+calls=english+until=180 en+pause=1.5+level+calls=english+until=180" }
+          - { half: b, model: best, passes: "app+calls=meeting+until=126.5" }
+          - { half: b, model: best, passes: "app+calls=meeting+from=126.5+until=244.5" }
+          - { half: b, model: best, passes: "app+calls=hindi+until=110" }
+          - { half: b, model: best, passes: "app+calls=mixed+until=110" }
+          - { half: b, model: hinglish-apex, passes: "en+pause=1.5+calls=hindi,mixed+until=150" }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4
@@ -76,7 +76,7 @@ jobs:
         run: |
           set -o pipefail
           sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
-          swift test --skip-build --filter SpeechScoreTests 2>&1 | grep -v "^\[" | tail -60
+          swift test --skip-build --filter SpeechScoreTests 2>&1 | grep -E "SCORE|error:|Test Case"
       - name: What it heard
         if: always()
         run: |

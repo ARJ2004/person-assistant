@@ -148,13 +148,14 @@ def letter_rate(call, text):
 NAMES = {"edacc": "English talk", "voices": "English read", "mucs": "Mixed", "fleurs": "Hindi"}
 
 
-def report(samples, texts, until):
-    """texts: {setup: {call: text}}, until: {(setup, call): how far it got before its time was up}"""
+def report(samples, texts, parts):
+    """texts: {setup: {call: text}}, parts: {(setup, call): from and until which second it was heard}"""
     whole = {call["name"]: call for call in samples["calls"]}
     print(f"{'setup':52} {'call':8} " + " ".join(f"{name:>12}" for name in NAMES.values()) + f" {'all words':>12} {'missing':>8} {'made up':>8} {'letters':>8}")
     for setup, heard in texts.items():
         for name, text in heard.items():
-            calls = {name: {"lines": [line for line in whole[name]["lines"] if line["start"] + line["end"] < 2 * until[setup, name]]}}
+            first, last = parts[setup, name]
+            calls = {name: {"lines": [line for line in whole[name]["lines"] if first < (line["start"] + line["end"]) / 2 < last]}}
             count = errors(calls[name], text)
             total = [sum(c[k] for c in count.values()) for k in range(4)]
             cells = [f"{100 * sum(count[k][:3]) / count[k][3]:12.1f}" if k in count else " " * 12 for k in NAMES]
@@ -164,7 +165,7 @@ def report(samples, texts, until):
 
 def main():
     samples = json.load(open(sys.argv[1]))
-    texts, seconds, until = {}, defaultdict(float), defaultdict(float)
+    texts, seconds, parts = {}, defaultdict(float), {}
     for path in sys.argv[2:]:
         for line in open(path):
             row = json.loads(line)
@@ -173,8 +174,8 @@ def main():
             heard = texts.setdefault(setup, {})
             heard[row["call"]] = heard.get(row["call"], "") + " " + text
             seconds[setup] += row["seconds"]
-            until[setup, row["call"]] = row["end"]
-    report(samples, texts, until)
+            parts[setup, row["call"]] = row["from"], row["until"]
+    report(samples, texts, parts)
     for setup, time in seconds.items(): print(f"{setup:52} {time:6.0f} s of work")
 
 
