@@ -66,17 +66,11 @@ struct History: Sendable {
 
                 Expected rows: \(data.expectedRows)
 
-                ```sql
-                \(data.countQuery)
-                ```
+                \(Markdown.code(data.countQuery, "sql"))
 
-                ```sql
-                \(data.script)
-                ```
+                \(Markdown.code(data.script, "sql"))
 
-                ```sql
-                \(data.undoScript)
-                ```
+                \(Markdown.code(data.undoScript, "sql"))
                 """)
             }
             if !report.body.openQuestions.isEmpty { parts.append("### Open questions\n\n" + list(report.body.openQuestions)) }
@@ -105,18 +99,24 @@ struct History: Sendable {
             let isMissing = state.link == nil && state.declinedAt == nil && state.guesses?.isEmpty == false
             return isMissing ? ["### In the database now\n\nThe project's database isn't connected, so nobody has looked at what's in it."] : []
         }
-        func plain(_ text: String) -> String {
-            text.replacingOccurrences(of: "|", with: "\\|").split(whereSeparator: \.isNewline).joined(separator: " ")
-        }
+        let link = try request.projectID.flatMap { try store.databaseState(of: $0).link }
+        func time(_ lookup: Lookup?) -> String { lookup?.ranAt.map { "read \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "time not known" }
         var parts = ["### In the database now"]
-        if !findings.isEmpty { parts.append(findings.map { "- \($0.text) (\($0.lookup))" }.joined(separator: "\n")) }
+        if !findings.isEmpty {
+            parts.append(findings.map { finding in
+                "- \(Markdown.plain(finding.text)) (\(finding.lookup), \(time(lookups.last { $0.label == finding.lookup })))"
+            }.joined(separator: "\n"))
+        }
         for lookup in lookups {
-            var lines = ["**\(lookup.label). \(lookup.why.isEmpty ? "One query" : plain(lookup.why))**", "```sql\n\(lookup.sql)\n```"]
-            if lookup.state != .done { lines.append("\(lookup.state == .refused ? "Not run" : lookup.state == .waiting ? "Not asked yet" : "Failed"). \(lookup.problem ?? "")") } else if lookup.rows.isEmpty { lines.append("No rows.") } else {
-                lines.append((["| \(lookup.columns.map(plain).joined(separator: " | ")) |", "|\(lookup.columns.map { _ in " --- |" }.joined())"]
-                              + lookup.rows.map { "| \($0.map { plain($0 ?? "NULL") }.joined(separator: " | ")) |" }).joined(separator: "\n"))
-                if lookup.isCut { lines.append("There were more rows.") }
+            var lines = ["**\(lookup.label). \(lookup.why.isEmpty ? "One query" : Markdown.plain(lookup.why))**", Markdown.code(lookup.sql, "sql")]
+            if lookup.state != .done {
+                lines.append("\(lookup.state == .refused ? "Not run" : lookup.state == .waiting ? "Not asked yet" : "Failed"). \(Markdown.plain(lookup.problem ?? ""))")
+            } else if lookup.rows.isEmpty { lines.append("No rows, \(time(lookup)).") } else {
+                lines.append((["| \(lookup.columns.map(Markdown.plain).joined(separator: " | ")) |", "|\(lookup.columns.map { _ in " --- |" }.joined())"]
+                              + lookup.rows.map { "| \($0.map { Markdown.plain($0 ?? "NULL") }.joined(separator: " | ")) |" }).joined(separator: "\n"))
+                lines.append("\(lookup.isCut ? "The first \(lookup.rows.count) rows" : lookup.rows.count == 1 ? "1 row" : "\(lookup.rows.count) rows"), \(time(lookup)).")
             }
+            if lookup.isElsewhere(than: link) { lines.append("From another database than the one that's connected now.") }
             parts.append(lines.joined(separator: "\n\n"))
         }
         return parts
@@ -192,6 +192,8 @@ struct History: Sendable {
             try store.database.run("DELETE FROM setting WHERE key = ?", [.text(SetupFlow.key(id))])
             try store.database.run("DELETE FROM project WHERE id = ?", [.text(id)])
         }
+        // A connection made while the rest was deleted goes too. From here on, none can be saved.
+        try? databases.forget(id)
         emptyWriteAheadFile()
     }
 
@@ -241,5 +243,40 @@ struct History: Sendable {
     private func contents(of folder: URL) -> [(url: URL, changed: Date)] {
         ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()) }
+    }
+}
+
+/// Text from elsewhere, put into Markdown so that it's shown and does nothing.
+enum Markdown {
+    /// On one line, with no link, picture, HTML, table or style of its own.
+    static func plain(_ text: String) -> String {
+        // Sign by sign, because an accent on a bracket would hide the bracket.
+        let signs = Array(text.split(whereSeparator: \.isNewline).joined(separator: " ").unicodeScalars)
+        var result = String.UnicodeScalarView()
+        func isPartOfName(_ index: Int) -> Bool { signs.indices.contains(index) && (signs[index].properties.isAlphabetic || signs[index].properties.numericType != nil) }
+        for (index, sign) in signs.enumerated() {
+            let isMark = switch sign {
+            case "\\", "`", "*", "[", "]", "<", ">", "|", "~", "@", "#": true
+            // Inside a name, as in due_date, it's only a letter.
+            case "_": !isPartOfName(index - 1) || !isPartOfName(index + 1)
+            // An entity, such as &lt;
+            case "&": isPartOfName(index + 1) || (index + 1 < signs.count && signs[index + 1] == "#")
+            // An address that some programs make a link of by themselves.
+            case "/": index > 0 && signs[index - 1] == ":"
+            case ".": index > 2 && signs[(index - 3)..<index].allSatisfy { $0 == "w" || $0 == "W" }
+            default: false
+            }
+            if isMark { result.append("\\") }
+            result.append(sign)
+        }
+        return String(result)
+    }
+
+    /// In a block whose fence is longer than any inside it.
+    static func code(_ text: String, _ language: String) -> String {
+        var longest = 0, run = 0
+        for sign in text.unicodeScalars { run = sign == "`" ? run + 1 : 0; longest = max(longest, run) }
+        let fence = String(repeating: "`", count: max(3, longest + 1))
+        return "\(fence)\(language)\n\(text)\n\(fence)"
     }
 }

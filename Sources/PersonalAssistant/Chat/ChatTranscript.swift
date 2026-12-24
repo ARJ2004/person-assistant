@@ -33,6 +33,7 @@ struct ChatTranscript: View {
                             }
                             if let watch { LiveAnswer(watch: watch, projectID: chat.projectID).id(watch.runID) }
                         }
+                        .environment(\.connectedDatabase, lookups.isEmpty ? nil : model.databaseLink(of: chat.projectID))
                         .frame(maxWidth: Self.width, alignment: .leading).padding(.horizontal, 28).padding(.vertical, 22)
                         .frame(maxWidth: .infinity)
                         Color.clear.frame(height: 1).id(Self.end)

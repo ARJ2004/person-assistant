@@ -7,6 +7,8 @@ struct DatabaseFlow: Sendable {
     static let mostInARound = 5, mostRounds = 4
     /// Characters of one result.
     static let longestResult = 20_000
+    /// Stands at the end of a value that goes on.
+    static let cutMark = "… (cut)"
     /// The list of tables is made again when it's older than this.
     static let outlineAge = 86_400.0
     /// The steps that may look something up. Never sorting, meetings, setup, scores or changes.
@@ -20,7 +22,11 @@ struct DatabaseFlow: Sendable {
 
     init(store: Store, paths: AppPaths, reader: (any DatabaseReading)?, secrets: any SecretStore) {
         self.store = store; self.paths = paths; self.reader = reader; self.secrets = secrets
+        reader?.keepNotes(in: Self.notes(paths))
     }
+    private static func notes(_ paths: AppPaths) -> URL { paths.root.appendingPathComponent("tunnels", isDirectory: true) }
+    /// Ends an ssh that's left from an app that crashed or was forced to quit. Only at launch, before anything is connected.
+    func endLeftovers() { KeptProcess.endLeftovers(in: Self.notes(paths)) }
 
     // MARK: Connecting
 
@@ -56,19 +62,22 @@ struct DatabaseFlow: Sendable {
         if Task.isCancelled { throw Self.asError(CancellationError()) }
         let link = DatabaseLink(
             projectID: project, kind: target.kind, host: target.host, port: target.kind == .sqlite ? nil : target.port, database: target.database,
-            user: target.user, sshHost: target.sshHost, hiddenColumns: try store.hiddenColumns(of: project), canWrite: check.canWrite, testedAt: Date())
+            user: target.user, sshHost: target.sshHost, hiddenColumns: try store.hiddenColumns(of: project), canWrite: check.canWrite,
+            isEncrypted: check.isEncrypted, testedAt: Date())
         // The secret first: a link without one would only fail later. A file's path is kept whole, because it may have been a relative one.
         let before = (try? secrets.read(project)) ?? nil
         try secrets.save(target.kind == .sqlite ? target.database : text.trimmingCharacters(in: .whitespacesAndNewlines), for: project)
         do {
             try store.write {
+                // It may have been removed while the server was being tried.
+                guard try store.project(project) != nil else { throw AssistantError("That project no longer exists.") }
                 try store.save(link)
                 try store.setDatabase(project, [("declined_at", .null)])
                 try store.close(dedupeKey: Self.itemKey(project))
             }
         } catch {
-            // The link that's still saved, if there is one, keeps its own secret.
-            if let before { try? secrets.save(before, for: project) } else { try? secrets.delete(project) }
+            // The link that's still saved, if there is one, keeps its own secret. A project that's gone keeps none.
+            if let before, (try? link(of: project)) ?? nil != nil { try? secrets.save(before, for: project) } else { try? secrets.delete(project) }
             throw error
         }
         known.set(target, for: project)
@@ -87,7 +96,7 @@ struct DatabaseFlow: Sendable {
             }
             try? save(outline, of: project)
             guard var link = try link(of: project) else { throw AssistantError("No database is connected to this project.") }
-            link.canWrite = check.canWrite; link.testedAt = Date(); link.problem = nil
+            link.canWrite = check.canWrite; link.isEncrypted = check.isEncrypted; link.testedAt = Date(); link.problem = nil
             try store.write {
                 try store.save(link)
                 try store.close(dedupeKey: Self.itemKey(project))
@@ -111,7 +120,8 @@ struct DatabaseFlow: Sendable {
     /// The secret, the list of tables and what's in memory.
     func forget(_ project: RowID) throws {
         known.set(nil, for: project)
-        if try link(of: project) != nil { try secrets.delete(project) }
+        // Without a link there should be none. If the Keychain says no then, nothing is lost.
+        if try link(of: project) != nil { try secrets.delete(project) } else { try? secrets.delete(project) }
         try? FileManager.default.removeItem(at: paths.tables(of: project))
         try? FileManager.default.removeItem(at: paths.outline(of: project))
     }
@@ -272,6 +282,7 @@ struct DatabaseFlow: Sendable {
         var rows: [[String?]] = []
         var isCut = false
         var hidden: [String] = []
+        var source: String?
         var seconds = 0.0
         /// Nothing else can be asked either, so the rest needn't try.
         var isUnreachable = false
@@ -284,14 +295,16 @@ struct DatabaseFlow: Sendable {
         var answer = Answer()
         do {
             let reader = try needReader(), target = try target(of: project)
+            answer.source = DatabaseLink.source(target.kind, host: target.host, port: target.kind == .sqlite ? nil : target.port, database: target.database,
+                                                sshHost: target.sshHost)
             let outline = try await currentOutline(of: project)
             let hidden = HiddenColumns(own: try store.hiddenColumns(of: project))
-            let clean = try QueryCheck(kind: target.kind, hidden: hidden, outline: outline).clean(sql)
+            let query = try QueryCheck(kind: target.kind, hidden: hidden, outline: outline).pass(sql)
             let limits = ReadLimits()
             let result = try await Deadline.run(limits.seconds + 45) {
-                try await reader.read(clean, in: target, key: project, limits: limits, hides: { hidden.hides($0) })
+                try await reader.read(query.sql, in: target, key: project, limits: limits, hides: { hidden.hides($0) })
             }
-            (answer.rows, answer.hidden) = hidden.masked(result)
+            (answer.rows, answer.hidden) = hidden.masked(result, values: query.values)
             answer.columns = result.columns.map(\.name)
             answer.isCut = result.isCut
             Self.shorten(&answer, limits)
@@ -350,14 +363,14 @@ struct DatabaseFlow: Sendable {
         let answer = await ask(lookup.sql, in: project)
         var done = lookup
         done.state = answer.state; done.columns = answer.columns; done.rows = answer.rows; done.isCut = answer.isCut
-        done.hidden = answer.hidden; done.problem = answer.problem; done.seconds = answer.seconds; done.ranAt = Date()
+        done.hidden = answer.hidden; done.source = answer.source; done.problem = answer.problem; done.seconds = answer.seconds; done.ranAt = Date()
         return (done, answer.isUnreachable)
     }
 
     private static func shorten(_ answer: inout Answer, _ limits: ReadLimits) {
         var room = longestResult, rows: [[String?]] = []
         for row in answer.rows.prefix(limits.rows) {
-            let short = row.map { cell in cell.map { $0.count > limits.cellCharacters ? $0.prefix(limits.cellCharacters) + "… (cut)" : $0 } }
+            let short = row.map { cell in cell.map { $0.count > limits.cellCharacters ? $0.prefix(limits.cellCharacters) + cutMark : $0 } }
             room -= short.reduce(0) { $0 + ($1?.count ?? 4) + 3 }
             guard room >= 0 || rows.isEmpty else { break }
             rows.append(short)

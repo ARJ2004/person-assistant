@@ -64,15 +64,37 @@ final class SQLiteTests: ReaderTestCase {
         XCTAssertEqual(try Data(contentsOf: file), before)
     }
 
+    /// Only the driver is asked here. The check of the query, which refuses most of these by their names, isn't in the way.
     func testHiddenColumnsNeverLeave() async throws {
         let hides: @Sendable (String) -> Bool = { $0 == "card_number" }
-        for sql in ["SELECT card_number FROM invoices WHERE id = 1", "SELECT card_number AS x FROM invoices WHERE id = 1", "SELECT upper(card_number) FROM invoices WHERE id = 1", "SELECT c FROM open_invoices WHERE id = 1",
-                    "SELECT x FROM (SELECT card_number AS x FROM invoices WHERE id = 1)", "SELECT group_concat(card_number) FROM invoices", "SELECT json_object('a', card_number) ->> 'a' FROM invoices WHERE id = 1"] {
-            let result = try await ask(sql, target, hides: hides)
-            XCTAssertEqual(result.rows, [[nil]], sql)
+        for sql in ["SELECT card_number FROM invoices WHERE id = 1", "SELECT * FROM invoices WHERE id = 1", "SELECT i.*, p.id FROM invoices i JOIN payments p ON p.id = i.id WHERE i.id = 1",
+                    "SELECT *, row_number() OVER (ORDER BY id) FROM invoices WHERE id = 1"] {
+            let result = try await ask(sql, target, hides: hides), place = try XCTUnwrap(result.columns.firstIndex { $0.name == "card_number" })
+            XCTAssertEqual(result.rows.count, 1, sql)
+            XCTAssertNil(result.rows[0][place], sql)
         }
-        let whole = try await ask("SELECT * FROM invoices WHERE id = 1", target, hides: hides)
-        XCTAssertEqual(whole.rows[0][4], nil)
+    }
+
+    /// Read as nothing, a hidden column would change which rows come back, and nobody would know. So these fail openly.
+    func testAHiddenColumnThatDecidesSomethingIsRefused() async throws {
+        let hides: @Sendable (String) -> Bool = { $0 == "card_number" }
+        for sql in ["SELECT id FROM invoices WHERE card_number = '4111'", "SELECT count(*) FROM invoices WHERE card_number IS NULL", "SELECT card_number AS x FROM invoices", "SELECT upper(card_number) FROM invoices",
+                    "SELECT id FROM invoices ORDER BY card_number", "SELECT group_concat(card_number) FROM invoices", "SELECT p.id FROM payments p JOIN invoices i ON i.card_number = p.amount",
+                    "SELECT *, card_number || '' FROM invoices", "SELECT x FROM (SELECT card_number AS x FROM invoices)"] {
+            let refused = await problem(sql) { _ = try await ask(sql, target, hides: hides) }
+            XCTAssertTrue(refused.message.contains("which the app hides"), "\(sql): \(refused.message)")
+        }
+        // The view keeps only invoices with a card, so without the card there would be none.
+        try write("CREATE VIEW paid_by_card AS SELECT id FROM invoices WHERE card_number IS NOT NULL")
+        for (sql, view) in [("SELECT c FROM open_invoices", "open_invoices"), ("SELECT id FROM paid_by_card", "paid_by_card"), ("SELECT count(*) FROM paid_by_card", "paid_by_card")] {
+            let refused = await problem(sql) { _ = try await ask(sql, target, hides: hides) }
+            XCTAssertTrue(refused.message.hasPrefix("\(view) uses a column that the app hides"), refused.message)
+        }
+        let free = try await ask("SELECT id FROM paid_by_card", target)
+        XCTAssertEqual(free.rows, [["1"]])
+        // What was refused before doesn't stand in the way of the next one.
+        let next = try await ask("SELECT number FROM invoices WHERE id = 1", target, hides: hides)
+        XCTAssertEqual(next.rows, [["INV-1023"]])
     }
 
     func testLimitsAndStops() async throws {

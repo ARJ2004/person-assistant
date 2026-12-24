@@ -6,7 +6,7 @@ import SwiftUI
 private enum Sample {
     static func link(_ project: RowID, canWrite: Bool? = false, problem: String? = nil) -> DatabaseLink {
         DatabaseLink(projectID: project, kind: .postgres, host: "db.example.com", port: 5432, database: "orders", user: canWrite == true ? "orders_app" : "orders_reader",
-                     hiddenColumns: ["salary", "gst_number"], canWrite: canWrite, testedAt: Date().addingTimeInterval(-7200), problem: problem)
+                     hiddenColumns: ["salary", "gst_number"], canWrite: canWrite, isEncrypted: canWrite != true, testedAt: Date().addingTimeInterval(-7200), problem: problem)
     }
     static let guess = DatabaseGuess(kind: .postgres, name: "PostgreSQL", seenIn: ["package.json", "docker-compose.yml"], suggestion: "postgresql://orders@localhost:5432/orders")
     static let findings = [

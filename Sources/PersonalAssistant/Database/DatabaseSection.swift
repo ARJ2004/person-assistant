@@ -15,7 +15,7 @@ struct DatabaseSection: View {
     var body: some View {
         SettingsSection(title: "Database", note: "The app looks things up in it by itself, and only reads.") {
             if let link {
-                ConnectedDatabase(link: link, script: link.canWrite == true ? model.assistant.readOnlyUserScript(for: link) : "", isTesting: isTesting,
+                ConnectedDatabase(link: link, script: DatabaseWords.needsWarning(link) ? model.assistant.readOnlyUserScript(for: link) : "", isTesting: isTesting,
                                   problem: problem, test: test, change: { model.askingDatabase = DatabaseAsk(project: project.id, isChange: true) },
                                   disconnect: { isDisconnecting = true }, hide: { model.hideColumns($0, of: project.id) })
             } else {
@@ -96,7 +96,10 @@ struct ConnectedDatabase: View {
             Button("Change…", action: change).buttonStyle(.normal)
             Button("Disconnect…", action: disconnect).buttonStyle(.risk)
         }
-        if link.canWrite == true { writeNote }
+        if link.isExposed {
+            NoticeRow(text: DatabaseWords.exposed, detail: DatabaseWords.exposedDetail, symbol: "lock.open", isRisk: true)
+        }
+        if DatabaseWords.needsWarning(link) { writeNote }
         columns.padding(.top, 6)
     }
 
@@ -106,6 +109,7 @@ struct ConnectedDatabase: View {
         list.append((link.kind == .sqlite ? "File" : "Database", link.database))
         if !link.user.isEmpty { list.append(("User", link.user + (link.canWrite == false ? ", who can only read" : link.canWrite == true ? ", who can also write" : ""))) }
         if let host = link.sshHost { list.append(("Through SSH", host)) }
+        if let way = DatabaseWords.way(of: link) { list.append(("Connection", way)) }
         list.append(("Last tested", link.testedAt.map { When.words($0) } ?? "Never"))
         return list
     }

@@ -1,10 +1,20 @@
 import AssistantCore
 import SwiftUI
 
+private struct ConnectedDatabaseKey: EnvironmentKey { static let defaultValue: DatabaseLink? = nil }
+extension EnvironmentValues {
+    var connectedDatabase: DatabaseLink? {
+        get { self[ConnectedDatabaseKey.self] }
+        set { self[ConnectedDatabaseKey.self] = newValue }
+    }
+}
+
 /// What a look-up brought back: the rows, and what's left out of them.
 struct LookupRows: View {
     let lookup: Lookup
     var marked: Set<CellPlace> = []
+    /// The database that's connected now, to say so when the rows come from another one.
+    @Environment(\.connectedDatabase) private var link
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -12,7 +22,7 @@ struct LookupRows: View {
             case .waiting: Text("Waiting for the database").font(.control).foregroundStyle(Theme.second)
             case .failed, .refused: ProblemNote(text: (lookup.problem ?? "It gave no reason.").closed)
             case .done:
-                if lookup.rows.isEmpty { Text("No rows came back.").font(.control).foregroundStyle(Theme.second) } else {
+                if lookup.rows.isEmpty { Text(verbatim: "No rows came back. \(lookup.readWords(connected: link))").font(.control).foregroundStyle(Theme.second) } else {
                     LookupTable(content: .init(lookup, marked: marked), label: lookup.why.isEmpty ? "Rows from the database" : lookup.why)
                     if !note.isEmpty { Text(verbatim: note).font(.small).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true) }
                 }
@@ -21,7 +31,7 @@ struct LookupRows: View {
     }
 
     private var note: String {
-        [lookup.isCut ? "The first \(Counted.of(lookup.rows.count, "row")). There are more." : "",
+        [lookup.readWords(connected: link), lookup.isCut ? "The first \(Counted.of(lookup.rows.count, "row")). There are more." : "",
          lookup.hidden.isEmpty ? "" : "The app hides what's in \(lookup.hidden.joinedWithAnd)."].filter { !$0.isEmpty }.joined(separator: " ")
     }
 }

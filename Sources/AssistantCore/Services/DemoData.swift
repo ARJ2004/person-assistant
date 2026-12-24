@@ -191,7 +191,7 @@ public enum DemoData {
             // One project with its database, and one whose files say it has one. Nothing here is ever connected to.
             try store.save(DatabaseLink(
                 projectID: ids.portal, kind: .postgres, host: "db.staging.example.com", port: 5432, database: "orders_portal", user: "assistant_reader",
-                sshHost: nil, hiddenColumns: ["supplier_phone"], canWrite: false, testedAt: ago(190)))
+                sshHost: nil, hiddenColumns: ["supplier_phone"], canWrite: false, isEncrypted: true, testedAt: ago(190)))
             try store.setDatabase(ids.portal, [
                 ("guesses_json", .text(try JSON.encode([DatabaseGuess(kind: .postgres, name: "PostgreSQL", seenIn: ["docker-compose.yml", "db/schema.sql"])]))),
                 ("guessed_at", DBValue(now))])

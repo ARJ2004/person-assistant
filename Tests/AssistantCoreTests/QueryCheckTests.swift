@@ -149,6 +149,15 @@ final class QueryCheckTests: XCTestCase {
         XCTAssertEqual(names, ["password", "x", "note"])
         let settings = ReadResult(columns: [.init(name: "name"), .init(name: "value")], rows: [["smtp_password", "x"], ["smtp_host", "y"]], isCut: false)
         XCTAssertEqual(hidden.masked(settings).rows, [["smtp_password", "(hidden)"], ["smtp_host", "y"]])
+        // The check found these to be values of something. With the name, a shorter word is enough, and without one nothing is shown.
+        let known: Set<String> = ["value"]
+        let named = ReadResult(columns: [.init(name: "name"), .init(name: "v", origin: "value")], rows: [["smtp_pass", "x"], ["due_days", "30"]], isCut: false)
+        XCTAssertEqual(hidden.masked(named, values: known).rows, [["smtp_pass", "(hidden)"], ["due_days", "30"]])
+        let renamed = ReadResult(columns: [.init(name: "n", origin: "name"), .init(name: "value")], rows: [["smtp_password", "x"]], isCut: false)
+        XCTAssertEqual(hidden.masked(renamed, values: known).rows, [["smtp_password", "(hidden)"]])
+        let alone = ReadResult(columns: [.init(name: "id"), .init(name: "value")], rows: [["1", "x"]], isCut: false)
+        XCTAssertEqual(hidden.masked(alone, values: known).rows, [["1", "(hidden)"]])
+        XCTAssertEqual(hidden.masked(alone).rows, [["1", "x"]], "A reading of a meter is no secret")
         let keys = ReadResult(columns: [.init(name: "body")], rows: [["-----BEGIN PRIVATE KEY----- abc"]], isCut: false)
         XCTAssertEqual(hidden.masked(keys).rows, [["(hidden)"]])
     }
@@ -159,6 +168,10 @@ final class QueryCheckTests: XCTestCase {
             (#"{"id": 1, "password": "a\"b", "card": {"number": "4111", "x": [1, 2]}, "name": "ok"}"#, #"{"id": 1, "password": "(hidden)", "card": "(hidden)", "name": "ok"}"#),
             (#"{"token": "abc"#, #"{"token": "(hidden)""#), (#""pin"=>"1234", "a"=>"b""#, #""pin"=>"(hidden)", "a"=>"b""#),
             (#"{"body": "{\"password\": \"x\"}"}"#, #"{"body": "{\"password\": \"(hidden)\"}"}"#), (#"[{"otp":null},{"id":2}]"#, #"[{"otp":"(hidden)"},{"id":2}]"#),
+            (#"{"name": "smtp_password", "value": "x", "id": 1}"#, #"{"name": "smtp_password", "value": "(hidden)", "id": 1}"#),
+            (#"[{"value":"x","key":"stripe_key"},{"key":"days","value":"3"}]"#, #"[{"value":"(hidden)","key":"stripe_key"},{"key":"days","value":"3"}]"#),
+            (#"(1,"{""password"": ""x"", ""a"": 1}")"#, #"(1,{"password": "(hidden)", "a": 1}")"#), (#"{"a":"","password":"x"}"#, #"{"a":"","password":"(hidden)"}"#),
+            (#"{"{\"password\": \"x\"}"}"#, #"{"{\"password\": \"(hidden)\"}"}"#), (#"{"name": "Asha", "value": "12"}"#, #"{"name": "Asha", "value": "12"}"#),
             (#"He said "password" to me: fine"#, #"He said "password" to me: fine"#), ("plain", "plain"), (#"{"a":""#, #"{"a":""#), (#"""#, #"""#)] {
             XCTAssertEqual(hidden.maskedInside(text), clean)
         }

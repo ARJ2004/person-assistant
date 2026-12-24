@@ -53,6 +53,7 @@ public final class Assistant: Sendable {
 
     /// Puts everything right after the last time, then starts the queue. Call it once, at launch.
     public func open() async {
+        databases.endLeftovers()
         await center.setHandler(ResultRouter(self))
         await history.finishDeletes()
         history.cleanUp(olderThan: store.appSettings().keepsRunFilesDays)

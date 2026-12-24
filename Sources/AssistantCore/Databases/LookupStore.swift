@@ -14,7 +14,10 @@ extension Lookup {
 
     /// The rows as the AI sees them, one line for each.
     var lines: [String] {
-        rows.map { row in row.map { ($0 ?? "NULL").replacingOccurrences(of: "\r\n", with: "\\n").replacingOccurrences(of: "\n", with: "\\n") }.joined(separator: " | ") }
+        rows.map { row in row.map { Self.onOneLine($0 ?? "NULL") }.joined(separator: " | ") }
+    }
+    static func onOneLine(_ value: String) -> String {
+        value.replacingOccurrences(of: "\r\n", with: "\\n").replacingOccurrences(of: "\n", with: "\\n")
     }
 }
 
@@ -38,7 +41,7 @@ extension Store {
             state.link = DatabaseLink(
                 projectID: project, kind: kind, host: row.string("host") ?? "", port: row.int("port"), database: row.string("database_name") ?? "",
                 user: row.string("user_name") ?? "", sshHost: row.string("ssh_host"), hiddenColumns: try row.json("hidden_json") ?? [],
-                canWrite: row.int("can_write").map { $0 != 0 }, testedAt: row.date("tested_at"), problem: row.string("problem"))
+                canWrite: row.int("can_write").map { $0 != 0 }, isEncrypted: row.int("is_encrypted").map { $0 != 0 }, testedAt: row.date("tested_at"), problem: row.string("problem"))
         }
         return state
     }
@@ -51,10 +54,11 @@ extension Store {
         try setDatabase(link.projectID, [
             ("kind", .text(link.kind.rawValue)), ("host", .text(link.host)), ("port", DBValue(link.port)), ("database_name", .text(link.database)),
             ("user_name", .text(link.user)), ("ssh_host", DBValue(link.sshHost)), ("hidden_json", .text(try JSON.encode(link.hiddenColumns))),
-            ("can_write", link.canWrite.map { DBValue($0) } ?? .null), ("tested_at", DBValue(link.testedAt)), ("problem", DBValue(link.problem))])
+            ("can_write", link.canWrite.map { DBValue($0) } ?? .null), ("is_encrypted", link.isEncrypted.map { DBValue($0) } ?? .null),
+            ("tested_at", DBValue(link.testedAt)), ("problem", DBValue(link.problem))])
     }
     func removeLink(of project: RowID) throws {
-        try setDatabase(project, ["kind", "host", "port", "database_name", "user_name", "ssh_host", "can_write", "tested_at", "problem"].map { ($0, .null) })
+        try setDatabase(project, ["kind", "host", "port", "database_name", "user_name", "ssh_host", "can_write", "is_encrypted", "tested_at", "problem"].map { ($0, .null) })
     }
     /// The names are the app's own, never anyone's text.
     func setDatabase(_ project: RowID, _ values: [(name: String, value: DBValue)]) throws {
@@ -96,22 +100,23 @@ extension Store {
         try write {
             try database.run("""
                 INSERT INTO lookup (id, label, project_id, request_id, chat_id, run_id, stage, sql_text, why, state, columns_json, rows_json,
-                  is_cut, hidden_json, problem, seconds, created_at, ran_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                  is_cut, hidden_json, source, problem, seconds, created_at, ran_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, [
                 .text(lookup.id), .text(lookup.label), .text(lookup.projectID), DBValue(lookup.requestID), DBValue(lookup.chatID), DBValue(run),
                 .text(lookup.stage.rawValue), .text(lookup.sql), .text(lookup.why), .text(lookup.state.rawValue), .text(try JSON.encode(lookup.columns)),
-                .text(try JSON.encode(lookup.rows)), DBValue(lookup.isCut), .text(try JSON.encode(lookup.hidden)), DBValue(lookup.problem),
-                .double(lookup.seconds), DBValue(lookup.createdAt), DBValue(lookup.ranAt)
+                .text(try JSON.encode(lookup.rows)), DBValue(lookup.isCut), .text(try JSON.encode(lookup.hidden)), DBValue(lookup.source),
+                DBValue(lookup.problem), .double(lookup.seconds), DBValue(lookup.createdAt), DBValue(lookup.ranAt)
             ])
         }
     }
     func update(_ lookup: Lookup) throws {
         try write {
             try database.run("""
-                UPDATE lookup SET state = ?, columns_json = ?, rows_json = ?, is_cut = ?, hidden_json = ?, problem = ?, seconds = ?, ran_at = ? WHERE id = ?
+                UPDATE lookup SET state = ?, columns_json = ?, rows_json = ?, is_cut = ?, hidden_json = ?, source = ?, problem = ?, seconds = ?,
+                  ran_at = ? WHERE id = ?
                 """, [
                 .text(lookup.state.rawValue), .text(try JSON.encode(lookup.columns)), .text(try JSON.encode(lookup.rows)), DBValue(lookup.isCut),
-                .text(try JSON.encode(lookup.hidden)), DBValue(lookup.problem), .double(lookup.seconds), DBValue(lookup.ranAt), .text(lookup.id)
+                .text(try JSON.encode(lookup.hidden)), DBValue(lookup.source), DBValue(lookup.problem), .double(lookup.seconds), DBValue(lookup.ranAt), .text(lookup.id)
             ])
         }
     }
@@ -130,7 +135,8 @@ extension Store {
             id: try row.text("id"), label: try row.text("label"), requestID: row.string("request_id"), chatID: row.string("chat_id"),
             projectID: try row.text("project_id"), stage: try row.required("stage"), sql: try row.text("sql_text"), why: try row.text("why"),
             state: try row.required("state"), columns: try row.json("columns_json") ?? [], rows: try row.json("rows_json") ?? [],
-            isCut: row.bool("is_cut"), hidden: try row.json("hidden_json") ?? [], problem: row.string("problem"), seconds: row.double("seconds") ?? 0,
+            isCut: row.bool("is_cut"), hidden: try row.json("hidden_json") ?? [], source: row.string("source"), problem: row.string("problem"),
+            seconds: row.double("seconds") ?? 0,
             createdAt: row.date("created_at") ?? Date(), ranAt: row.date("ran_at"))
     }
 }

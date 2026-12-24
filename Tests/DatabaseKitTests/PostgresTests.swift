@@ -17,6 +17,7 @@ final class PostgresTests: ReaderTestCase {
         let target = try Servers.postgres(), check = try await reader.check(target, key: "p")
         XCTAssertFalse(check.version.isEmpty)
         XCTAssertEqual(check.canWrite, true)
+        XCTAssertEqual(check.isEncrypted, true)
         let result = try await ask("SELECT number, status, total AS sum, card_number AS n FROM invoices ORDER BY id;".replacingOccurrences(of: ";", with: ""), target)
         XCTAssertEqual(result.columns, [.init(name: "number", origin: "number"), .init(name: "status", origin: "status"), .init(name: "sum", origin: "total"), .init(name: "n", origin: "card_number")])
         XCTAssertEqual(result.rows, [["INV-1023", "paid", "12.5000", "4111"], ["INV-1024", nil, nil, nil]])
@@ -186,7 +187,10 @@ final class PostgresTests: ReaderTestCase {
         let other = await problem { _ = try await version(Servers.postgres(tls: .checkAll, host: "127.0.0.1", certificate: authority)) }
         XCTAssertTrue(other.message.contains("can't be checked"), other.message)
         _ = try await version(Servers.postgres(tls: .checkAuthority, host: "127.0.0.1", certificate: authority))
-        _ = try await version(Servers.postgres(port: Servers.port("TEST_PLAIN_POSTGRES_PORT"), tls: .prefer))
+        let plain = try await reader.check(Servers.postgres(port: Servers.port("TEST_PLAIN_POSTGRES_PORT"), tls: .prefer), key: "p")
+        XCTAssertEqual(plain.isEncrypted, false, "It works, and it's said")
+        let off = try await reader.check(Servers.postgres(tls: .off), key: "p")
+        XCTAssertEqual(off.isEncrypted, false)
     }
 
     func testAPooler() async throws {
@@ -204,6 +208,40 @@ final class PostgresTests: ReaderTestCase {
         XCTAssertEqual(slow.message, "The query took too long, so it was stopped. Ask for less.")
         let after = try await ask("SELECT pg_catalog.current_setting('statement_timeout')", target)
         XCTAssertEqual(after.rows, [["15s"]])
+        // A stop finds the statement behind the pooler too.
+        let reader = try XCTUnwrap(reader), work = Task { try await reader.read("SELECT pg_sleep(13)", in: target, key: "p", limits: ReadLimits(), hides: { _ in false }) }
+        try await wait("the statement", seconds: 10) { try await self.running("pg_sleep(13)") == 1 }
+        work.cancel()
+        _ = await work.result
+        try await wait("its end on the server", seconds: 5) { try await self.running("pg_sleep(13)") == 0 }
+    }
+
+    private func running(_ words: String) async throws -> Int {
+        Int(try await Writer.postgres(["SELECT count(*)::text FROM pg_stat_activity WHERE state = 'active' AND strpos(query, '\(words)') > 0 AND pid <> pg_backend_pid()"])[0] ?? "") ?? -1
+    }
+
+    /// The number of a connection can be someone else's by the time a stop arrives.
+    func testAStopLeavesOtherPeoplesStatementsAlone() async throws {
+        let target = try Servers.postgres(), place = (host: target.host, port: target.port)
+        let other = Task { try await Writer.postgres(["/* mark-of-another */ SELECT pg_sleep(12)::text"]) }
+        try await wait("the other statement", seconds: 10) { try await self.running("pg_sleep(12)") == 1 }
+        let number = try XCTUnwrap(try await Writer.postgres(["SELECT pid::text FROM pg_stat_activity WHERE state = 'active' AND query LIKE '/* mark-of-another%'"])[0].flatMap { Int32($0) })
+        await PostgresSession.stop(number, "personal-assistant-mine", target, place)
+        let left = try await running("pg_sleep(12)")
+        XCTAssertEqual(left, 1, "It isn't ours")
+        await PostgresSession.stop(number, "mark-of-another", target, place)
+        try await wait("its end", seconds: 3) { try await self.running("pg_sleep(12)") == 0 }
+        _ = await other.result
+    }
+
+    /// The clock that closes an idle connection starts again with each look-up, not only at its end.
+    func testALookUpIsntCutOffByTheIdleClock() async throws {
+        let target = try Servers.postgres(), reader = DatabaseReader(idleSeconds: 1)
+        _ = try await reader.check(target, key: "p")
+        try await Task.sleep(for: .milliseconds(600))
+        let result = try await reader.read("SELECT 1 AS one, pg_sleep(2)::text AS waited", in: target, key: "p", limits: ReadLimits(), hides: { _ in false })
+        XCTAssertEqual(result.rows.first?.first, "1")
+        await reader.closeAll()
     }
 
     func testThroughSSH() async throws {
