@@ -171,7 +171,7 @@ jobs:
   speech:
     name: Speech on real models
     # Takes about ten minutes, so other branches don't wait for it.
-    if: contains(fromJSON('["main", "work/meetings"]'), github.ref_name)
+    if: contains(fromJSON('["main", "work/meetings", "work/speech-engine"]'), github.ref_name)
     runs-on: macos-15
     timeout-minutes: 60
     env:

@@ -1,0 +1,87 @@
+name: Score speech to text
+on:
+  push:
+    branches: ["score/speech*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: score-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  samples:
+    name: Samples
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [a, b]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        id: kept
+        with:
+          path: .speech-samples/${{ matrix.half }}
+          key: speech-samples-${{ matrix.half }}-${{ hashFiles('Scripts/speech-samples.py') }}
+          enableCrossOsArchive: true
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: python3 -I Scripts/speech-samples.py .speech-samples/${{ matrix.half }} ${{ matrix.half }}
+      - name: What was said
+        run: |
+          echo "SAMPLES ${{ matrix.half }}"
+          gzip -9 -c .speech-samples/${{ matrix.half }}/samples.json | base64 -w 3000
+          echo "SAMPLES END"
+  score:
+    name: ${{ matrix.model }} ${{ matrix.half }} ${{ strategy.job-index }}
+    needs: samples
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { half: b, model: best, passes: "app+calls=meeting+until=126.5" }
+          - { half: b, model: best, passes: "app+calls=meeting+from=126.5+until=244.5" }
+          - { half: b, model: best, passes: "app+calls=hindi+until=110" }
+          - { half: b, model: best, passes: "app+calls=mixed+until=110" }
+          - { half: b, model: hinglish-apex, passes: "en+pause=1.5+calls=hindi,mixed+until=150" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: score-${{ github.event.repository.name }}-${{ github.sha }}
+          restore-keys: |
+            score-${{ github.event.repository.name }}-
+            build-${{ github.event.repository.name }}-main-
+      - uses: actions/cache/restore@v4
+        with:
+          path: .speech-samples/${{ matrix.half }}
+          key: speech-samples-${{ matrix.half }}-${{ hashFiles('Scripts/speech-samples.py') }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Build
+        run: |
+          set -o pipefail
+          swift build --build-tests 2>&1 | Scripts/ci-filter.sh
+      - name: Listen
+        env:
+          SPEECH_SAMPLES: ${{ github.workspace }}/.speech-samples/${{ matrix.half }}
+          SPEECH_MODEL: ${{ matrix.model }}
+          SPEECH_PASSES: ${{ matrix.passes }}
+          SPEECH_RESULTS: ${{ runner.temp }}/results.jsonl
+        run: |
+          set -o pipefail
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+          swift test --skip-build --filter SpeechScoreTests 2>&1 | grep -E "SCORE|error:|Test Case"
+      - name: What it heard
+        if: always()
+        run: |
+          system_profiler SPDisplaysDataType | head -20
+          python3 -I Scripts/speech-score.py .speech-samples/${{ matrix.half }}/samples.json "$RUNNER_TEMP/results.jsonl"
+          echo "RESULTS"
+          gzip -9 -c "$RUNNER_TEMP/results.jsonl" | base64 -b 3000
+          echo "RESULTS END"

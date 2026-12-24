@@ -7,7 +7,11 @@ private final class FakeEngine: SpeechEngine, @unchecked Sendable {
     var pause: UInt64 = 0
 
     /// Answers with the pitch it hears, so a test can tell which audio reached it.
-    func transcribe(_ samples: [Float], languages: [String]) async throws -> [RawSegment] {
+    func language(of samples: [Float], among languages: [String]) async throws -> LanguageGuess {
+        LanguageGuess(code: languages.first ?? "en", probability: 1)
+    }
+
+    func transcribe(_ samples: [Float], languages: [String], words: [String]) async throws -> [RawSegment] {
         calls.add(samples.count)
         if pause > 0 { try await Task.sleep(nanoseconds: pause) }
         let length = Double(samples.count) / 16_000

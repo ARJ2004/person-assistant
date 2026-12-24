@@ -9,10 +9,12 @@ public struct SpokenSegment: Codable, Sendable, Equatable {
     public var track: RecordingTrack
     /// "You", "Caller", "Caller 1" and so on. The user can rename them.
     public var speaker: String
-    /// What the other model heard, when two were used.
+    /// What the other model heard here, when two were used and they don't agree. Helps to correct the text.
     public var otherText: String?
 
-    public init(start: TimeInterval, end: TimeInterval, text: String, track: RecordingTrack, speaker: String, otherText: String? = nil) {
+    public init(
+        start: TimeInterval, end: TimeInterval, text: String, track: RecordingTrack, speaker: String, otherText: String? = nil
+    ) {
         self.start = start
         self.end = end
         self.text = text
@@ -48,11 +50,22 @@ struct RawSegment: Equatable, Sendable {
     var compression: Float
     /// Loudness of the audio it came from, in decibels below full scale.
     var loudness: Float
+    /// What the model that wasn't chosen heard at the same time.
+    var otherText: String?
+}
+
+/// The language of a stretch, chosen from a few.
+struct LanguageGuess: Equatable, Sendable {
+    let code: String
+    /// How sure the model is that it's this one and not another of the few, from 0 to 1.
+    let probability: Double
 }
 
 /// Turns one stretch of at most 30 seconds of 16 kHz audio into text.
 protocol SpeechEngine: Sendable {
-    func transcribe(_ samples: [Float], languages: [String]) async throws -> [RawSegment]
+    func language(of samples: [Float], among languages: [String]) async throws -> LanguageGuess
+    /// - Parameter words: names and terms that may come up, the most useful first.
+    func transcribe(_ samples: [Float], languages: [String], words: [String]) async throws -> [RawSegment]
     func unload() async
 }
 
