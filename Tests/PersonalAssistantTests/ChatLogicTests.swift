@@ -1,6 +1,6 @@
 import XCTest
 @testable import AssistantCore
-@testable import PersonAssistant
+@testable import PersonalAssistant
 
 final class MarkdownParserTests: XCTestCase {
     func testAnOrdinaryAnswer() {

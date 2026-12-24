@@ -242,7 +242,7 @@ public enum DemoData {
                 try store.insert(Decision(id: newID(), requestID: id, reportID: report.id, kind: .approve, option: 1, note: "", createdAt: ago(10)), shown: id)
             }
             let change = CodeChange(id: newID(), requestID: rare.permission, folder: "/", branch: "assistant/gst-number",
-                                    worktree: "/Users/you/Library/Application Support/Person Assistant/worktrees/gst-number", baseCommit: "",
+                                    worktree: "/Users/you/Library/Application Support/Personal Assistant/worktrees/gst-number", baseCommit: "",
                                     state: .editing, checks: [], createdAt: ago(5), updatedAt: ago(5))
             try store.save(change)
             try store.open(AttentionItem(

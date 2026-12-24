@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import PersonAssistant
+@testable import PersonalAssistant
 
 @MainActor
 final class GrowingTextTests: XCTestCase {

@@ -11,7 +11,7 @@ struct Sidebar: View {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 9) {
                         LedgerMark()
-                        Text("Person Assistant").font(.controlStrong)
+                        Text("Personal Assistant").font(.controlStrong)
                     }.padding(.horizontal, 8)
                     newRequest
                     places

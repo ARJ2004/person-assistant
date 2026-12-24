@@ -1,17 +1,17 @@
-# Person Assistant: product requirements
+# Personal Assistant: product requirements
 
 | | |
 | --- | --- |
 | Status | Draft 2, built as version 0.1.0 and not tried with a signed-in account yet. See [changes since draft 2](#16-changes-since-draft-2) |
 | Date | December 24, 2026 |
 | Platform | macOS 14.4 or later, Apple silicon |
-| Working name | Person Assistant (from the repo name, can change) |
+| Working name | Personal Assistant (from the repo name, can change) |
 
 Examples in this document use two made-up projects, **Orders Portal** and **HR App**.
 
 ## 1. Summary
 
-Person Assistant is a local Mac app for developers who get change requests from clients in chats, emails and meetings.
+Personal Assistant is a local Mac app for developers who get change requests from clients in chats, emails and meetings.
 
 You paste a request, or let the app record a meeting. You tag it to a project. The app works out what the request means in that project's code, asks you what's missing, and gives you a report on how it can be done and what it would affect. Nothing is changed until you approve it.
 
@@ -361,4 +361,4 @@ The requirements above are as they were. The first version was built from them o
 - Added: chat about a project, and answers to follow-up questions under a report.
 - WhisperKit was chosen for speech. Shruti wasn't compared.
 
-**Open questions in section 14:** the name stays Person Assistant, and the icon is a ruled page with one marked line. Recordings are kept until the user deletes them. The other two are still open.
+**Open questions in section 14:** the name stays Personal Assistant, and the icon is a ruled page with one marked line. Recordings are kept until the user deletes them. The other two are still open.

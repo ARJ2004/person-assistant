@@ -26,7 +26,7 @@ enum ShellPath {
     /// The folders the user's terminal looks for programs in. Nil when the shell doesn't say.
     static func folders() async -> String? {
         if let path = known.folders(newerThan: keepsFor) { return path }
-        let mark = "person-assistant-path:"
+        let mark = "personal-assistant-path:"
         guard let output = await ask("echo \"\(mark)$PATH\"", shell), let start = output.range(of: mark, options: .backwards)?.upperBound else { return nil }
         let path = String(output[start...].prefix { !$0.isNewline })
         guard path.contains("/") else { return nil }

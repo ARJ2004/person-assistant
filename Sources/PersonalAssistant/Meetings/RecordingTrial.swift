@@ -16,7 +16,7 @@ enum RecordingTrial: Equatable {
     }
 
     /// Outside the data folder, so a try can never be taken for a meeting.
-    private static var folder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("PersonAssistant-recording-test") }
+    private static var folder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("PersonalAssistant-recording-test") }
 
     /// Only a crash in the middle of a try leaves something.
     static func removeLeftovers() { try? FileManager.default.removeItem(at: folder) }
@@ -133,7 +133,7 @@ struct TrialLine: Equatable, Identifiable {
         case .silent where !hadSound:
             return TrialLine(title: title, text: "Nothing was heard, but the test sound couldn't be played either. Play a video and test again.", isGood: false, settings: nil)
         case .silent:
-            return TrialLine(title: title, text: "The test sound was played, but only silence was recorded. Allow Person Assistant in System Settings, "
+            return TrialLine(title: title, text: "The test sound was played, but only silence was recorded. Allow Personal Assistant in System Settings, "
                              + "under Privacy & Security, Screen & System Audio Recording. If it's on there already, turn it off and on again. Then quit the app, open it and test again.",
                              isGood: false, settings: settings)
         case .unavailable(let reason): return TrialLine(title: title, text: "It wasn't recorded. \(reason)", isGood: false, settings: settings)

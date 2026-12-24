@@ -3,11 +3,11 @@ import AssistantCore
 import SwiftUI
 
 @main
-struct PersonAssistantApp: App {
+struct PersonalAssistantApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("Person Assistant", id: "main") {
+        Window("Personal Assistant", id: "main") {
             Group {
                 if let model = delegate.model { RootView().environment(model).environment(delegate)
                     .environment(\.openDraftInPasteWindow) { delegate.quickPaste.show(draft: $0) } } else { StartProblem(text: delegate.startProblem) }
@@ -28,7 +28,7 @@ struct PersonAssistantApp: App {
 
         MenuBarExtra {
             if let model = delegate.model { MenuBarContent(delegate: delegate).environment(model) } else {
-                Button("Quit Person Assistant") { NSApp.terminate(nil) }.buttonStyle(.normal).padding(16)
+                Button("Quit Personal Assistant") { NSApp.terminate(nil) }.buttonStyle(.normal).padding(16)
             }
         } label: { MenuBarLabel(count: delegate.model?.attention.count ?? 0, isRecording: delegate.model?.recorder.isBusy ?? false) }
             .menuBarExtraStyle(.window)
@@ -39,7 +39,7 @@ struct StartProblem: View {
     let text: String
     var body: some View {
         VStack(spacing: 12) {
-            Text("Person Assistant couldn't start").font(.screenTitle)
+            Text("Personal Assistant couldn't start").font(.screenTitle)
             Text(text).font(.reading).foregroundStyle(Theme.second).multilineTextAlignment(.center).textSelection(.enabled)
             HStack(spacing: 8) {
                 Button("Show the data folder") {

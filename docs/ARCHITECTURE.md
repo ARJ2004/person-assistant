@@ -1,4 +1,4 @@
-# Person Assistant: architecture
+# Personal Assistant: architecture
 
 | | |
 | --- | --- |
@@ -11,7 +11,7 @@ Where this document and the code differ, the code is right. File names are given
 
 ## 1. Summary
 
-Person Assistant is one native Mac app. It keeps everything in a local SQLite database, and runs the user's own `claude` or `codex` program as a child process, once for each step of a request. The app never talks to an AI service itself.
+Personal Assistant is one native Mac app. It keeps everything in a local SQLite database, and runs the user's own `claude` or `codex` program as a child process, once for each step of a request. The app never talks to an AI service itself.
 
 A request moves through short, separate steps: sort, gather, brief, investigate, check and, if the user wants it, change. A step is one process that starts, returns JSON that fits a schema, and ends. Nothing waits in memory for the user. That gives three things: questions can wait for weeks, a restart loses nothing, and every step can be tested with a stand-in program.
 
@@ -56,7 +56,7 @@ flowchart LR
     user["Developer"]
     client["Client's chats, emails and calls"]
     subgraph mac["The user's Mac"]
-        app["Person Assistant"]
+        app["Personal Assistant"]
         engine["Claude Code or Codex<br/>installed and signed in by the user"]
         repo["Project folders"]
         copy["Separate working copies"]
@@ -88,7 +88,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph ui["PersonAssistant, the app"]
+    subgraph ui["PersonalAssistant, the app"]
         screens["Screens"]
         model["AppModel"]
         paste["Paste window, menu bar, notifications"]
@@ -509,7 +509,7 @@ A copy of the database is made before a migration. A database from a newer versi
 ### 6.2 Files
 
 ```text
-~/Library/Application Support/Person Assistant/     folders 0700
+~/Library/Application Support/Personal Assistant/     folders 0700
   assistant.sqlite  (-wal, -shm)
   lock                        so the app opens only once
   backups/                    before a migration, kept for 30 days
@@ -611,7 +611,7 @@ About 400 tests. They need no sign-in, no network and no permission.
 | Codex | Its events and arguments, from its documentation | `CodexTests` |
 | Recording and speech | Made-up tones and stand-ins for devices. Damaged voice notes. Downloads from a local stand-in | `Tests/MeetingKitTests` |
 | Real speech | Clips spoken by macOS's voices, through the real models. Off unless asked for | `RealSpeechTests` |
-| App logic | Without windows | `Tests/PersonAssistantTests` |
+| App logic | Without windows | `Tests/PersonalAssistantTests` |
 | Screens | Pictures on made-up data, looked at by a person | `--demo --pictures` |
 | Real Claude Code | Signed out | `Scripts/check-claude.sh` |
 

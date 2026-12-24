@@ -146,7 +146,7 @@ struct SettingsView: View {
 
     private var about: some View {
         SettingsSection(title: "About") {
-            Text("Person Assistant \(AppVersion.words)").font(.reading).textSelection(.enabled)
+            Text("Personal Assistant \(AppVersion.words)").font(.reading).textSelection(.enabled)
             Text("Everything stays on this Mac, except what goes to the AI you picked. The app collects no usage data.")
                 .font(.control).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
         }
@@ -197,7 +197,7 @@ private struct LoginSwitch: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            CheckRow(title: "Open Person Assistant when I log in", note: "It then waits in the menu bar.",
+            CheckRow(title: "Open Personal Assistant when I log in", note: "It then waits in the menu bar.",
                      isOn: Binding(get: { status == .enabled || status == .requiresApproval }, set: set))
             if status == .requiresApproval {
                 HStack(spacing: 8) {

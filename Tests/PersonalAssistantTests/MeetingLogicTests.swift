@@ -2,7 +2,7 @@ import AVFoundation
 import XCTest
 @testable import AssistantCore
 @testable import MeetingKit
-@testable import PersonAssistant
+@testable import PersonalAssistant
 
 final class CallWatchTests: XCTestCase {
     private let browser = MicApp(name: "Browser", bundleID: "browser", pid: 1), other = MicApp(name: "Other", bundleID: "other", pid: 2)

@@ -126,7 +126,7 @@ public final class Assistant: Sendable {
         guard !list.isEmpty else { throw AssistantError("A project needs at least one folder.") }
         let data = paths.root.resolvingSymlinksInPath().path
         for path in list {
-            if path == data || path.hasPrefix(data + "/") { throw AssistantError("That folder belongs to Person Assistant. Choose the project's own folder.") }
+            if path == data || path.hasPrefix(data + "/") { throw AssistantError("That folder belongs to Personal Assistant. Choose the project's own folder.") }
             if path == "/" || path == NSHomeDirectory() || data.hasPrefix(path + "/") {
                 throw AssistantError("Choose the project's own folder. \(path) holds much more than one project.")
             }

@@ -16,7 +16,7 @@ struct MenuBarLabel: View {
         // The label is always there, also when the app starts with its window closed.
         .onAppear { MainWindowOpener.open = { openWindow(id: "main") } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Person Assistant\(isRecording ? ", recording a meeting" : ""), \(count == 0 ? "nothing needs you" : "\(count) need your attention")")
+        .accessibilityLabel("Personal Assistant\(isRecording ? ", recording a meeting" : ""), \(count == 0 ? "nothing needs you" : "\(count) need your attention")")
     }
 
     /// A template image, so macOS colours it for the menu bar.
@@ -56,7 +56,7 @@ struct MenuBarContent: View {
                 line
             }
             MenuButton(title: "New request", detail: model.settings.shortcut.label) { close(); delegate.quickPaste.show() }
-            MenuButton(title: "Open Person Assistant") { go {} }
+            MenuButton(title: "Open Personal Assistant") { go {} }
             MenuButton(title: "Settings", detail: "⌘,") { go { model.screen = .settings } }
             line
             if delegate.isFinishing {

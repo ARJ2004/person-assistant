@@ -15,7 +15,29 @@ public struct AppPaths: Sendable, Hashable {
     public static func standard() throws -> AppPaths {
         let base = try FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        return try AppPaths(root: base.appendingPathComponent("Person Assistant", isDirectory: true))
+        return try AppPaths(root: moveOldData(in: base))
+    }
+
+    /// The app was called Person Assistant for its first day. What it saved then moves to the new name in one step, and a
+    /// link stays at the old place, because working copies and waiting runs know their files by their whole path.
+    static func moveOldData(in base: URL) throws -> URL {
+        let old = base.appendingPathComponent("Person Assistant", isDirectory: true)
+        let new = base.appendingPathComponent("Personal Assistant", isDirectory: true)
+        let files = FileManager.default
+        var isFolder: ObjCBool = false
+        let isLink = (try? files.destinationOfSymbolicLink(atPath: old.path)) != nil
+        guard !isLink, files.fileExists(atPath: old.path, isDirectory: &isFolder), isFolder.boolValue,
+              !files.fileExists(atPath: new.path) else { return new }
+        // Never under an app that's still writing to it, such as a recording that's on.
+        let lock = Darwin.open(old.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        defer { if lock >= 0 { close(lock) } }
+        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            throw AssistantError("The app under its old name, Person Assistant, is still open. Quit it, then open Personal Assistant again. "
+                                 + "Your data moves over by itself.")
+        }
+        try files.moveItem(at: old, to: new)
+        try? files.createSymbolicLink(at: old, withDestinationURL: new)
+        return new
     }
 
     public var database: URL { root.appendingPathComponent("assistant.sqlite") }
@@ -53,7 +75,7 @@ public struct AppPaths: Sendable, Hashable {
         guard handle >= 0 else { throw AssistantError("The data folder can't be used: \(String(cString: strerror(errno))).") }
         guard flock(handle, LOCK_EX | LOCK_NB) == 0 else {
             close(handle)
-            throw AssistantError("Person Assistant is open on the same data. Quit it first, or use another folder with --data.")
+            throw AssistantError("Personal Assistant is open on the same data. Quit it first, or use another folder with --data.")
         }
         return DataLock(handle: handle)
     }

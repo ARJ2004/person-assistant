@@ -138,7 +138,7 @@ enum SingleInstance {
     static func claim(in folder: URL) throws {
         handle = Darwin.open(folder.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard handle >= 0, flock(handle, LOCK_EX | LOCK_NB) == 0 else {
-            throw AssistantError("Person Assistant is already open. Look for it in the menu bar.")
+            throw AssistantError("Personal Assistant is already open. Look for it in the menu bar.")
         }
     }
 }

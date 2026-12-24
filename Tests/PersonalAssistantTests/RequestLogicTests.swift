@@ -1,6 +1,6 @@
 import XCTest
 @testable import AssistantCore
-@testable import PersonAssistant
+@testable import PersonalAssistant
 
 final class AnswerSheetTests: XCTestCase {
     private func question(_ id: String, choices: [String] = ["Yes", "No"], suggestion: String = "Yes") -> Question {

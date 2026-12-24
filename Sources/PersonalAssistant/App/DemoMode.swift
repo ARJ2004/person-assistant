@@ -44,7 +44,7 @@ final class DemoMode {
         model.pretend(ShellPictures.ready, for: .claudeCode)
         Task {
             try? await Task.sleep(for: .seconds(1.5))
-            guard let window = NSApp.windows.first(where: { $0.title == "Person Assistant" }) else { print("demo: no window"); exit(1) }
+            guard let window = NSApp.windows.first(where: { $0.title == "Personal Assistant" }) else { print("demo: no window"); exit(1) }
             window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 860), display: true)
             for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 NSApp.appearance = NSAppearance(named: name)

@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "PersonAssistant",
+    name: "PersonalAssistant",
     platforms: [.macOS("14.4")],
     products: [
-        .executable(name: "PersonAssistant", targets: ["PersonAssistant"]),
+        .executable(name: "PersonalAssistant", targets: ["PersonalAssistant"]),
         .executable(name: "pa", targets: ["pa"]),
         .library(name: "AssistantCore", targets: ["AssistantCore"]),
         .library(name: "MeetingKit", targets: ["MeetingKit"])
@@ -30,7 +30,7 @@ let package = Package(
         ),
         // The Mac app: windows, menu bar and notifications.
         .executableTarget(
-            name: "PersonAssistant",
+            name: "PersonalAssistant",
             dependencies: ["AssistantCore", "MeetingKit"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
@@ -39,7 +39,7 @@ let package = Package(
         // A stand-in for Claude Code used only by the tests.
         .executableTarget(name: "fake-claude"),
         .testTarget(name: "AssistantCoreTests", dependencies: ["AssistantCore", "fake-claude"]),
-        .testTarget(name: "PersonAssistantTests", dependencies: ["PersonAssistant", "AssistantCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "PersonalAssistantTests", dependencies: ["PersonalAssistant", "AssistantCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(
             name: "MeetingKitTests",
             dependencies: ["MeetingKit", "MeetingKitRealtime"],

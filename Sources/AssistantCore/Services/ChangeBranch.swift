@@ -41,7 +41,7 @@ extension ChangeFlow {
         let isPushed = try await gitInCopy(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(change.branch)"], change).succeeded
         let title = change.summary?.pullRequestTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // Signing could ask for a passphrase, and nobody is there to type it.
-        var arguments = ["commit", "--no-gpg-sign", "-m", title.isEmpty ? "Change from Person Assistant" : title,
+        var arguments = ["commit", "--no-gpg-sign", "-m", title.isEmpty ? "Change from Personal Assistant" : title,
                          "-m", change.summary?.summary ?? ""]
         if commits == 1 && !isPushed { arguments.append("--amend") }
         let made = try await gitInCopy(arguments, change)

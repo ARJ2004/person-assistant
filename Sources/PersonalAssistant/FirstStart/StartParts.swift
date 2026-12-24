@@ -5,7 +5,7 @@ struct StepHead: View {
     var body: some View {
         HStack(spacing: 9) {
             LedgerMark()
-            Text("Person Assistant").font(.controlStrong)
+            Text("Personal Assistant").font(.controlStrong)
             Spacer()
             Text(step).font(.control).foregroundStyle(Theme.second)
         }

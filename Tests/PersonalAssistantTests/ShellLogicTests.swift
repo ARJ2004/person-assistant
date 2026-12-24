@@ -1,7 +1,7 @@
 import AppKit
 import AssistantCore
 import XCTest
-@testable import PersonAssistant
+@testable import PersonalAssistant
 
 final class MessageCutTests: XCTestCase {
     func testAListStartsARequestAtEachItemAndTheOpeningGoesWithTheFirst() throws {

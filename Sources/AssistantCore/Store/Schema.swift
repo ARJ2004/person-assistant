@@ -7,7 +7,7 @@ enum Schema {
     static func migrate(_ database: Database, backupFolder: URL?, steps: [String] = Schema.steps) throws {
         let current = try database.query("PRAGMA user_version").first?.int("user_version") ?? 0
         guard current <= steps.count else {
-            throw AssistantError("This data was saved by a newer version of Person Assistant. Update the app to open it.")
+            throw AssistantError("This data was saved by a newer version of Personal Assistant. Update the app to open it.")
         }
         guard current < steps.count else { return }
         if current > 0, let backupFolder {

@@ -1,4 +1,4 @@
-# Person Assistant
+# Personal Assistant
 
 A native Mac app for developers who get change requests from clients in chats, emails and calls. You paste a request or record a meeting, and it reads the project's code through the Claude Code or Codex you're already signed in to, asks what's missing, and gives you a checked report before anything is changed.
 
@@ -35,8 +35,8 @@ No API key is used. If one is set on your Mac, the app leaves it out of every ru
 ## Install
 
 ```bash
-git clone https://github.com/ARJ2004/person-assistant.git
-cd person-assistant
+git clone https://github.com/ARJ2004/personal-assistant.git
+cd personal-assistant
 Scripts/install.sh
 ```
 
@@ -81,18 +81,18 @@ Recordings never leave the Mac. The app collects no usage data. Commands you all
 
 ## Where it keeps your data
 
-Everything is in `~/Library/Application Support/Person Assistant`, outside your code folders and readable only by your user. Settings has a button that shows it. The app doesn't encrypt it, so turn on FileVault. Claude Code and Codex also keep their own copy of each conversation, in `~/.claude` or `~/.codex`.
+Everything is in `~/Library/Application Support/Personal Assistant`, outside your code folders and readable only by your user. Settings has a button that shows it. The app doesn't encrypt it, so turn on FileVault. Claude Code and Codex also keep their own copy of each conversation, in `~/.claude` or `~/.codex`.
 
 To remove everything:
 
-1. In the app, turn off "Open Person Assistant when I log in", if it's on. Then remove each project in its settings, archived ones too. This deletes its requests, chats and meetings, the copies made for changes, and the conversations that Claude Code or Codex kept for them. Your code stays, and so do branches that hold work.
+1. In the app, turn off "Open Personal Assistant when I log in", if it's on. Then remove each project in its settings, archived ones too. This deletes its requests, chats and meetings, the copies made for changes, and the conversations that Claude Code or Codex kept for them. Your code stays, and so do branches that hold work.
 2. Quit the app and drag it from Applications to the Trash.
 3. Run this in Terminal. It deletes what's left, such as the speech models and meetings with no project, and takes back the permissions:
 
 ```bash
 rm -rf ~/Library/Application\ Support/Person\ Assistant
-defaults delete io.github.arj2004.personassistant
-tccutil reset All io.github.arj2004.personassistant
+defaults delete io.github.arj2004.personalassistant
+tccutil reset All io.github.arj2004.personalassistant
 ```
 
 A guide you chose to save in a repository stays there.
@@ -124,7 +124,7 @@ Every push is built and tested on GitHub's Macs (macOS 15, Apple silicon).
 
 **"Claude Code isn't using your subscription."** It's set up with an API key or another provider. Sign in with your plan using the same command.
 
-**No sound from the call.** macOS gives silence, and no error, when it isn't allowed. Open System Settings, Privacy & Security, Screen & System Audio Recording, turn on Person Assistant under System Audio Recording Only, and go back to the app. Test recording on the Meetings screen shows whether it helped.
+**No sound from the call.** macOS gives silence, and no error, when it isn't allowed. Open System Settings, Privacy & Security, Screen & System Audio Recording, turn on Personal Assistant under System Audio Recording Only, and go back to the app. Test recording on the Meetings screen shows whether it helped.
 
 **It asks for the microphone again after an update.** Without a certificate from Apple, the app is signed for this Mac only, and macOS takes each new build for a new app. So `Scripts/install.sh` clears the old answers for the two sound permissions of this app, and macOS asks again at the next recording. If you have an Apple Development certificate, this keeps the permissions: `CODESIGN_IDENTITY="Apple Development: ..." Scripts/install.sh`.
 
@@ -141,15 +141,15 @@ There's no Xcode project: open `Package.swift` in Xcode, or use the command line
 ```bash
 swift build                             # everything
 swift test                              # all tests. The ones that need a speech model or a device are skipped
-Scripts/build-app.sh debug              # dist/Person Assistant.app
+Scripts/build-app.sh debug              # dist/Personal Assistant.app
 swift run pa doctor                     # is Claude Code or Codex there, and signed in?
 ```
 
 Made-up data, and a picture of every screen:
 
 ```bash
-"dist/Person Assistant.app/Contents/MacOS/PersonAssistant" --demo /tmp/pa-demo
-"dist/Person Assistant.app/Contents/MacOS/PersonAssistant" --demo /tmp/pa-new --pictures /tmp/pa-pictures
+"dist/Personal Assistant.app/Contents/MacOS/PersonalAssistant" --demo /tmp/pa-demo
+"dist/Personal Assistant.app/Contents/MacOS/PersonalAssistant" --demo /tmp/pa-new --pictures /tmp/pa-pictures
 ```
 
 The folder after `--demo` holds its data, so your own isn't touched. No request runs in demo mode. For pictures, that folder has to be new or empty.
@@ -158,7 +158,7 @@ The folder after `--demo` holds its data, so your own isn't touched. No request 
 | --- | --- |
 | `Sources/AssistantCore` | Everything the app knows and does. No screens and no third-party code |
 | `Sources/MeetingKit`, `Sources/MeetingKitRealtime` | Noticing calls, recording, speech to text |
-| `Sources/PersonAssistant` | The app: windows, menu bar, notifications |
+| `Sources/PersonalAssistant` | The app: windows, menu bar, notifications |
 | `Sources/pa` | The same core from a terminal |
 | `Sources/fake-claude` | The stand-in for Claude Code in tests |
 | `Tests` | Tests for the three main targets |

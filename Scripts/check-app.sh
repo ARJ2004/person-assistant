@@ -5,7 +5,7 @@
 # usage: check-app.sh <path of the app> <empty folder>
 set -euo pipefail
 app=$1 work=$2
-program="$app/Contents/MacOS/PersonAssistant"
+program="$app/Contents/MacOS/PersonalAssistant"
 mkdir -p "$work"
 right() { echo "ok   $1"; }
 wrong() { echo "FAIL $1"; exit 1; }
@@ -19,7 +19,7 @@ right "it may ask for the microphone"
 codesign -dv "$app" 2>&1 | grep -q "flags=.*runtime" || wrong "the hardened runtime is off"
 right "the hardened runtime is on"
 
-same "bundle id" "$(says CFBundleIdentifier)" io.github.arj2004.personassistant
+same "bundle id" "$(says CFBundleIdentifier)" io.github.arj2004.personalassistant
 same "version" "$(says CFBundleShortVersionString)" "$("$(dirname "$0")/version.sh")"
 same "oldest macOS in Info.plist" "$(says LSMinimumSystemVersion)" 14.4
 same "oldest macOS in the program" "$(vtool -show-build "$program" | awk '$1 == "minos" { print $2 }')" 14.4

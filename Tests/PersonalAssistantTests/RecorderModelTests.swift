@@ -1,7 +1,7 @@
 import XCTest
 @testable import AssistantCore
 @testable import MeetingKit
-@testable import PersonAssistant
+@testable import PersonalAssistant
 
 /// A recorder without devices. It leaves real sound files, as the real one does.
 private actor FakeCapture: MeetingCapture {

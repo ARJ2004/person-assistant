@@ -88,7 +88,7 @@ enum RecordingAdvice: Equatable, Identifiable {
         switch self {
         case .microphoneSilent: "Your microphone gives no sound. Check that it isn't muted, and that the right one is chosen in System Settings."
         case .callSilent:
-            "No sound from the call yet. If others are already talking, allow Person Assistant in System Settings, under Privacy & Security, Screen & System Audio Recording. The recording picks it up by itself."
+            "No sound from the call yet. If others are already talking, allow Personal Assistant in System Settings, under Privacy & Security, Screen & System Audio Recording. The recording picks it up by itself."
         case .unavailable(.microphone, let reason): "Your microphone isn't being recorded. \(reason)"
         case .unavailable(.call, let reason): "The call isn't being recorded. \(reason)"
         }

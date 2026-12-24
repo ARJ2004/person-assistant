@@ -364,7 +364,7 @@ final class StoreTests: XCTestCase {
         let paths = try AppPaths(root: root)
         var first: DataLock? = try paths.claim()
         XCTAssertNotNil(first)
-        XCTAssertThrowsError(try paths.claim()) { XCTAssertTrue($0.localizedDescription.hasPrefix("Person Assistant is open on the same data.")) }
+        XCTAssertThrowsError(try paths.claim()) { XCTAssertTrue($0.localizedDescription.hasPrefix("Personal Assistant is open on the same data.")) }
         first = nil
         XCTAssertNoThrow(try paths.claim())
     }

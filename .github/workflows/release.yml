@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          pattern: Person-Assistant-*
+          pattern: Personal-Assistant-*
           path: packed
           merge-multiple: true
       - name: Make the draft
@@ -40,4 +40,4 @@ jobs:
         run: |
           (cd packed && sha256sum --check ./*.sha256)
           Scripts/release-notes.sh > notes.md
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Person Assistant $(Scripts/version.sh)" --notes-file notes.md packed/*
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Personal Assistant $(Scripts/version.sh)" --notes-file notes.md packed/*

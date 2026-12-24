@@ -1,7 +1,7 @@
 import XCTest
 @testable import AssistantCore
 @testable import MeetingKit
-@testable import PersonAssistant
+@testable import PersonalAssistant
 
 /// An assistant with its own empty data folder and no engine.
 @MainActor
@@ -10,7 +10,7 @@ class AssistantTestCase: XCTestCase {
     private(set) var assistant: Assistant!
 
     override func setUp() async throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("PersonAssistant-\(UUID().uuidString)", isDirectory: true)
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("PersonalAssistant-\(UUID().uuidString)", isDirectory: true)
         assistant = try Assistant(paths: AppPaths(root: root), engines: [])
     }
     override func tearDown() async throws {
