@@ -36,7 +36,7 @@ private struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            Sidebar().navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 320)
+            FillsPlace { Sidebar() }.navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 320)
         } detail: {
             FillsPlace { ScreenView(screen: model.screen) }
                 // Nothing typed for one request may show up in the next one.

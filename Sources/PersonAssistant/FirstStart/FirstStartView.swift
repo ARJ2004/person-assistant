@@ -122,7 +122,7 @@ private struct CheckEngine: View {
                     StepHead(step: "Step 2 of 3")
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Is \(engine.programName) ready?").font(.startTitle).accessibilityAddTraits(.isHeader)
-                        Text(isReady ? "Everything is ready." : "The app checks again by itself when you come back to this window.")
+                        Text(isReady ? "Everything is ready." : model.probes[engine] == nil ? "Looking on this Mac." : "One step is left before the app can work.")
                             .font(.system(size: 15)).foregroundStyle(Theme.second)
                     }
                     EngineChecks(engine: engine)

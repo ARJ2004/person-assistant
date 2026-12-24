@@ -72,7 +72,7 @@ struct EngineFix: View {
                 if case .notInstalled = trouble.failure { Button("It's installed somewhere else…", action: chooseProgram).buttonStyle(.quiet) }
             }
             if trouble.command != nil {
-                Text("In Terminal, press ⌘V, then Return, and follow what it says. The app looks again when you come back.")
+                Text("Paste it there with ⌘V, press Return and follow what it says. The app looks again when you come back.")
                     .font(.control).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
             }
             if hasTried && !isChecking { ProblemNote(text: "Nothing has changed yet. \(trouble.need).") }

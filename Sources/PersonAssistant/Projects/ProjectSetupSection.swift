@@ -114,8 +114,7 @@ private struct SetupQuestions: View {
                 Text("Skip this one").tag("")
             }.pickerStyle(.radioGroup).labelsHidden()
             if typing.answers[index] == Self.other {
-                TextField("Your answer", text: Binding(get: { typing.typed[index] ?? "" }, set: { typing.typed[index] = $0 }),
-                          prompt: Text.prompt("Your answer"), axis: .vertical)
+                PromptField("Your answer", prompt: "Your answer", text: Binding(get: { typing.typed[index] ?? "" }, set: { typing.typed[index] = $0 }), axis: .vertical)
                     .fieldLook().lineLimit(1...4).frame(maxWidth: 520).accessibilityLabel("Your answer to question \(index + 1)")
             }
         }
@@ -180,7 +179,7 @@ private struct GuideReview: View {
                     Text("The app runs the ticked ones on a separate copy after a change.").font(.small).foregroundStyle(Theme.second)
                 }
             }
-            if cancel == nil { Field(title: "Words clients use for it") { TextField("Words clients use for it", text: $typing.words, prompt: Text.prompt("orders, delivery")).fieldLook() }.frame(maxWidth: 520) }
+            if cancel == nil { Field(title: "Words clients use for it") { PromptField("Words clients use for it", prompt: "For example: orders, delivery", text: $typing.words).fieldLook() }.frame(maxWidth: 520) }
             Picker("Where to keep it", selection: $typing.inRepository) {
                 Text("Only on this Mac").tag(false)
                 Text("In the repository, as \(repositoryFile)").tag(true)

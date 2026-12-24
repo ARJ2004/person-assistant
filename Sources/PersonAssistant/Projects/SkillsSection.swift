@@ -71,7 +71,7 @@ private struct SkillEditor: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 Text(isNew ? "Add a skill" : "Edit the skill").font(.screenTitle).accessibilityAddTraits(.isHeader)
-                Field(title: "Name") { TextField("Name", text: $skill.name, prompt: Text.prompt("For example: Prepare a data change")).fieldLook() }
+                Field(title: "Name") { PromptField("Name", prompt: "For example: Prepare a data change", text: $skill.name).fieldLook() }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Used while").font(.controlStrong)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), alignment: .leading)], alignment: .leading, spacing: 6) {

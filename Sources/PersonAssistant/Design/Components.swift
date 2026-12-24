@@ -164,9 +164,27 @@ private struct HoverShade: ViewModifier {
     }
 }
 
-extension Text {
-    /// The words in an empty field. The system's own grey is too light to read.
-    static func prompt(_ words: String) -> Text { Text(words).foregroundStyle(Theme.third) }
+/// A one-line field. The system draws the words of an empty one too light to read, so they're drawn here.
+struct PromptField: View {
+    let label: String
+    let prompt: String
+    @Binding var text: String
+    var axis = Axis.horizontal
+
+    init(_ label: String, prompt: String, text: Binding<String>, axis: Axis = .horizontal) {
+        self.label = label
+        self.prompt = prompt
+        _text = text
+        self.axis = axis
+    }
+
+    var body: some View {
+        TextField(label, text: $text, prompt: Text(verbatim: ""), axis: axis).textFieldStyle(.plain)
+            .background(alignment: .leading) {
+                if text.isEmpty { Text(prompt).foregroundStyle(Theme.third).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
+            }
+            .accessibilityLabel(label).accessibilityHint(prompt)
+    }
 }
 
 struct Rule: View { var body: some View { Rectangle().fill(Theme.line).frame(height: 1).accessibilityHidden(true) } }

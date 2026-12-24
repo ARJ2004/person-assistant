@@ -73,9 +73,9 @@ struct AddProjectForm: View {
                 }
             }.modifier(FolderDrop(add: take))
         }
-        Field(title: "Name") { TextField("Name", text: $name, prompt: Text.prompt("For example: Orders Portal")).fieldLook().focused($isNaming) }.frame(maxWidth: 380)
+        Field(title: "Name") { PromptField("Name", prompt: "For example: Orders Portal", text: $name).fieldLook().focused($isNaming) }.frame(maxWidth: 380)
         Field(title: "Words clients use for it", note: "Optional. The app suggests this project when a message has these words. Separate them with commas.") {
-            TextField("Words clients use for it", text: $words, prompt: Text.prompt("For example: orders, purchase order, delivery")).fieldLook()
+            PromptField("Words clients use for it", prompt: "For example: orders, purchase order, delivery", text: $words).fieldLook()
         }.frame(maxWidth: 560)
     }
 

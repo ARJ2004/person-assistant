@@ -123,7 +123,7 @@ final class AppModel {
             return (try? store.changes(of: owner))?.last.flatMap { live[$0.id] }
         }
         if let found = live[run.id] { return found }
-        return LiveRun(activity: engineItem(run.engine) != nil ? "Waiting for \(run.engine.programName)" : "Waiting for a free slot", text: "", startedAt: run.queuedAt)
+        return LiveRun(activity: trouble(with: run.engine) != nil ? "Waiting for \(run.engine.programName)" : "Waiting for a free slot", text: "", startedAt: run.queuedAt)
     }
 
     // MARK: Doing

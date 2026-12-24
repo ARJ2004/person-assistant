@@ -38,12 +38,12 @@ struct HomeView: View {
     private var lists: some View {
         VStack(alignment: .leading, spacing: 30) {
             WaitingSection(rows: page.waiting, projectID: projectID)
-            if !page.working.isEmpty { WorkingSection(rows: page.working) }
+            if !page.working.isEmpty { WorkingSection(rows: page.working, showsProject: projectID == nil) }
             if !page.approved.isEmpty {
-                RequestSection(title: "Approved, to finish", note: "Do the work or start the change, then mark it done", rows: page.approved)
+                RequestSection(title: "Approved, to finish", note: "Do the work or start the change, then mark it done", rows: page.approved, showsProject: projectID == nil)
             }
-            if !page.drafts.isEmpty { DraftSection(rows: page.drafts) }
-            if !page.done.isEmpty { RequestSection(title: "Finished", rows: page.done, linksToAll: true) }
+            if !page.drafts.isEmpty { DraftSection(rows: page.drafts, showsProject: projectID == nil) }
+            if !page.done.isEmpty { RequestSection(title: "Finished", rows: page.done, linksToAll: true, showsProject: projectID == nil) }
         }
     }
 }
@@ -152,6 +152,7 @@ private struct WaitingRow: View {
 
 private struct WorkingSection: View {
     let rows: [HomePage.Working]
+    let showsProject: Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -165,7 +166,7 @@ private struct WorkingSection: View {
             LazyVStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     if index > 0 { Rule() }
-                    WorkingRow(row: row)
+                    WorkingRow(row: row, showsProject: showsProject)
                 }
             }.ledgerPanel()
         }
@@ -174,6 +175,7 @@ private struct WorkingSection: View {
 
 private struct WorkingRow: View {
     let row: HomePage.Working
+    let showsProject: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.isNarrow) private var isNarrow
 
@@ -204,7 +206,7 @@ private struct WorkingRow: View {
     private var labels: some View {
         VStack(alignment: .leading, spacing: 1) {
             StateLabel(state: row.request.state)
-            Text(row.project).font(.control).foregroundStyle(Theme.second)
+            if showsProject { Text(row.project).font(.control).foregroundStyle(Theme.second).lineLimit(1) }
         }
     }
 }
@@ -213,6 +215,7 @@ private struct WorkingRow: View {
 
 private struct DraftSection: View {
     let rows: [HomePage.Row]
+    let showsProject: Bool
     @Environment(AppModel.self) private var model
     @Environment(AppDelegate.self) private var delegate: AppDelegate?
     @State private var deleting: HomePage.Row?
@@ -224,7 +227,7 @@ private struct DraftSection: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     if index > 0 { Rule() }
                     HStack(spacing: 24) {
-                        RequestRow(row: row) { delegate?.quickPaste.show(draft: row.id) }
+                        RequestRow(row: row, showsProject: showsProject) { delegate?.quickPaste.show(draft: row.id) }
                         HStack(spacing: 4) {
                             Button("Continue") { delegate?.quickPaste.show(draft: row.id) }.buttonStyle(.small)
                             IconButton(title: "Delete this draft", symbol: "trash") { deleting = row }
@@ -245,6 +248,7 @@ private struct RequestSection: View {
     var note = ""
     let rows: [HomePage.Row]
     var linksToAll = false
+    let showsProject: Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -257,7 +261,7 @@ private struct RequestSection: View {
             LazyVStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     if index > 0 { Rule() }
-                    RequestRow(row: row) { model.screen = .request(row.id) }
+                    RequestRow(row: row, showsProject: showsProject) { model.screen = .request(row.id) }
                 }
             }.ledgerPanel()
         }
@@ -266,16 +270,16 @@ private struct RequestSection: View {
 
 private struct RequestRow: View {
     let row: HomePage.Row
+    let showsProject: Bool
     let action: () -> Void
     @Environment(\.isNarrow) private var isNarrow
-    @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 24) {
                 StateLabel(state: row.request.state).frame(width: isNarrow ? nil : 156, alignment: .leading)
                 Text(row.title).font(.control).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                if !isNarrow {
+                if !isNarrow && showsProject {
                     Text(row.project.isEmpty ? "No project" : row.project).font(.control).foregroundStyle(Theme.second).lineLimit(1)
                         .frame(width: 126, alignment: .leading)
                 }
@@ -283,7 +287,7 @@ private struct RequestRow: View {
                     .frame(minWidth: isNarrow ? 0 : 120, alignment: .trailing)
             }
             .padding(.horizontal, 20).padding(.vertical, 9)
-            .background(isHovered ? Theme.selected.opacity(0.6) : .clear).contentShape(Rectangle())
-        }.buttonStyle(.plain).onHover { isHovered = $0 }
+            .contentShape(Rectangle()).hoverShade(radius: 0)
+        }.buttonStyle(.plain)
     }
 }

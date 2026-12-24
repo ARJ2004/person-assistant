@@ -47,12 +47,11 @@ struct PastRequestsView: View {
     private var filters: some View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("Search messages, briefs, answers and reports").font(.smallStrong)
+                Text("Search").font(.smallStrong)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Theme.second).accessibilityHidden(true)
-                    TextField("Search", text: $text, prompt: Text.prompt("For example: delivery date")).textFieldStyle(.plain).font(.reading).focused($focus, equals: .search)
+                    PromptField("Search", prompt: "Words in a message, brief, answer or report", text: $text).font(.reading).focused($focus, equals: .search)
                         .onSubmit { selection = selection ?? rows.first?.id; focus = .table }
-                        .accessibilityLabel("Search messages, briefs, answers and reports")
                     if !text.isEmpty { IconButton(title: "Clear the search", symbol: "xmark.circle.fill") { text = "" } }
                 }
                 .padding(.leading, 10).padding(.trailing, text.isEmpty ? 10 : 0).frame(minHeight: 32)
@@ -77,14 +76,14 @@ struct PastRequestsView: View {
 
     private var table: some View {
         Table(rows, selection: $selection, sortOrder: $order) {
-            TableColumn("Request", value: \.title) { Text($0.title).font(.readingStrong).lineLimit(1).help($0.title) }.width(min: 150, ideal: 280)
-            TableColumn("Project", value: \.project) { Text($0.project).font(.control).lineLimit(1).help($0.project) }.width(min: 70, ideal: 95)
-            TableColumn("Type", value: \.type) { Text($0.type).font(.control).lineLimit(1) }.width(min: 70, ideal: 88)
-            TableColumn("From", value: \.sender) { Text($0.sender).font(.control).lineLimit(1).help($0.sender) }.width(min: 60, ideal: 115)
+            TableColumn("Request", value: \.title) { Text($0.title).font(.readingStrong).lineLimit(1).help($0.title).frame(minHeight: 24) }.width(min: 150, ideal: 270)
             TableColumn("State", value: \.stateName) { row in
                 // The same words as on Home, so a request that waits isn't called something else here.
                 if let item = row.waiting { WaitingTag(title: item.shortLabel, symbol: item.symbol) } else { StateLabel(state: row.state) }
             }.width(min: 125, ideal: 142)
+            TableColumn("Project", value: \.project) { Text($0.project).font(.control).lineLimit(1).help($0.project) }.width(min: 70, ideal: 95)
+            TableColumn("Type", value: \.type) { Text($0.type).font(.control).lineLimit(1) }.width(min: 70, ideal: 88)
+            TableColumn("From", value: \.sender) { Text($0.sender).font(.control).lineLimit(1).help($0.sender) }.width(min: 60, ideal: 115)
             TableColumn("Last activity", value: \.updatedAt) {
                 Text(When.words($0.updatedAt)).font(.control).foregroundStyle(Theme.second).lineLimit(1)
             }.width(min: 95, ideal: 130)

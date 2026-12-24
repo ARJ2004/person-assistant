@@ -134,7 +134,7 @@ private struct SenderField: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         HStack(spacing: 0) {
-            TextField("Who sent it", text: $editor.sender, prompt: Text.prompt("Client, purchasing team")).textFieldStyle(.plain).font(.control)
+            PromptField("Who sent it", prompt: "For example: Client, purchasing team", text: $editor.sender).font(.control)
             if !model.settings.senders.isEmpty {
                 Menu {
                     ForEach(model.settings.senders, id: \.self) { name in Button(name) { editor.sender = name } }

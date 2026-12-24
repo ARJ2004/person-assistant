@@ -163,7 +163,7 @@ struct SavingField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        TextField(prompt, text: $text, prompt: Text.prompt(prompt)).fieldLook().focused($isFocused).onSubmit(commit)
+        PromptField(prompt, prompt: prompt, text: $text).fieldLook().focused($isFocused).onSubmit(commit)
             .onChange(of: value, initial: true) { if !isFocused { text = value } }
             .onChange(of: isFocused) { if !isFocused { commit() } }
             .onDisappear(perform: commit)
@@ -203,7 +203,7 @@ struct LinesEditor: View {
                 }.ledgerPanel()
             }
             HStack(spacing: 8) {
-                TextField(prompt, text: $new, prompt: Text.prompt(prompt)).fieldLook().font(.code).onSubmit(add).accessibilityLabel(addTitle)
+                PromptField(addTitle, prompt: prompt, text: $new).fieldLook().font(.code).onSubmit(add).accessibilityLabel(addTitle)
                 Button(addTitle, action: add).buttonStyle(.small).disabled(cleaned.isEmpty || lines.contains(cleaned))
             }.frame(maxWidth: 460)
         }
