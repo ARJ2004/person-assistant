@@ -7,8 +7,7 @@ import XCTest
 /// Takes minutes and downloads up to 1.5 GB, so it only runs when RUN_SPEECH_TESTS is 1.
 @MainActor
 final class RealSpeechPathTests: AssistantTestCase {
-    override func setUp() async throws {
-        try await super.setUp()
+    private func useKeptModels() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["RUN_SPEECH_TESTS"] == "1", "Set RUN_SPEECH_TESTS=1 to run this")
         // Models that are here already aren't downloaded once more.
         if let kept = ProcessInfo.processInfo.environment["SPEECH_MODELS_FOLDER"] {
@@ -29,6 +28,7 @@ final class RealSpeechPathTests: AssistantTestCase {
     }
 
     func testAnOldTextOfACallIsMadeAgain() async throws {
+        try useKeptModels()
         let code = root.appendingPathComponent("code", isDirectory: true)
         try FileManager.default.createDirectory(at: code, withIntermediateDirectories: true)
         let project = try assistant.addProject(name: "Orders Portal", folders: [code])

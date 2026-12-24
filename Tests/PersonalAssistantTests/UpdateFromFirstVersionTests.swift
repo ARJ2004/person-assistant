@@ -75,8 +75,8 @@ final class UpdateFromFirstVersionTests: AssistantTestCase {
     private let shelf = ModelShelf(["hinglish", "speakers"]), engine = HeldEngine()
     private var data: URL!, model: AppModel!, app: Assistant!
 
-    override func setUp() async throws {
-        try await super.setUp()
+    /// Called by each test. An override of the async `setUp` that calls the one above it ends in a crash inside Swift 6.1's runtime.
+    private func makeOldData() throws {
         data = root.appendingPathComponent("first-version", isDirectory: true)
         let paths = try AppPaths(root: data)
         _ = try writeRecording(to: data.appendingPathComponent("meetings/m"), pieces: [(.microphone, at: 0, seconds: 2), (.call, at: 0, seconds: 2)])
@@ -107,10 +107,6 @@ final class UpdateFromFirstVersionTests: AssistantTestCase {
                 .init(title: "Add an export button", summary: "The same as before", quote: "we will add an export button too", line: 2)])))
         ])
     }
-    override func tearDown() async throws {
-        await quit()
-        try await super.tearDown()
-    }
 
     private func launch() async throws {
         app = try Assistant(paths: AppPaths(root: data), engines: [engine], secrets: MemorySecrets())
@@ -137,6 +133,7 @@ final class UpdateFromFirstVersionTests: AssistantTestCase {
     private static let old = ["nan", "Okay we will add an export button too", "Clothes the in voice"]
 
     func testTheWholeWayWithAQuitInEveryStep() async throws {
+        try makeOldData()
         try await launch()
         // Right after the update: nothing is lost and nothing starts by itself, and what's here still does its work.
         XCTAssertEqual(speech.chosen, .best)
@@ -210,9 +207,11 @@ final class UpdateFromFirstVersionTests: AssistantTestCase {
         XCTAssertTrue(shelf.here.contains("hinglish"))
         XCTAssertEqual(shelf.jobs.count, 3, "One try was cut off by the quit")
         XCTAssertTrue(FileManager.default.fileExists(atPath: data.appendingPathComponent("backups/before-version-\(Schema.steps.count).sqlite").path))
+        await quit()
     }
 
     func testWithoutTheInternetNothingIsLostAndTheButtonStays() async throws {
+        try makeOldData()
         try await launch()
         shelf.set(.offline)
         speech.textAgain("m", better: true)
@@ -226,9 +225,11 @@ final class UpdateFromFirstVersionTests: AssistantTestCase {
         speech.startDownload()
         try await eventually(within: 10) { try meeting().state == .sorted && meeting().textSetup?.model == "best" }
         XCTAssertEqual(try texts().first, "Please add dispatch date to the order page")
+        await quit()
     }
 
     func testAFullDiskSaysWhatToDo() async throws {
+        try makeOldData()
         try await launch()
         shelf.set(.full)
         speech.textAgain("m", better: true)
@@ -240,9 +241,11 @@ final class UpdateFromFirstVersionTests: AssistantTestCase {
         speech.forgetTextAgain("m")
         XCTAssertNil(try meeting().textAgain)
         XCTAssertTrue(speech.hasOlderText(try meeting()), "It's offered again")
+        await quit()
     }
 
     func testAStoppedDownloadWaitsForTheUser() async throws {
+        try makeOldData()
         try await launch()
         shelf.set(.stopsAfterOne)
         speech.startDownload()
@@ -255,9 +258,11 @@ final class UpdateFromFirstVersionTests: AssistantTestCase {
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(shelf.fetched, ["multilingual"])
         XCTAssertEqual(speech.standIn, .hinglish, "The half that arrived already helps, and the older model does the rest")
+        await quit()
     }
 
     func testKeepingTheOlderModel() async throws {
+        try makeOldData()
         try await launch()
         try await eventually { try meeting("new").state == .ready }
         shelf.set(.offline)
@@ -274,5 +279,6 @@ final class UpdateFromFirstVersionTests: AssistantTestCase {
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(speech.chosen, .hinglish)
         XCTAssertEqual(shelf.fetched, [])
+        await quit()
     }
 }
