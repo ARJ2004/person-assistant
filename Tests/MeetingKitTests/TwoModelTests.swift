@@ -156,8 +156,17 @@ final class TwoModelTests: FolderTestCase {
 
     func testTheWordsReachTheGeneralModel() async throws {
         let options = TranscriptionOptions(words: ["Orders Portal", "challan"])
-        _ = try await transcriber().transcribe(recording(own: 300, call: []), model: .best, options: options)
+        _ = try await transcriber().transcribe(recording(own: 300, call: [700]), model: .best, options: options)
         XCTAssertTrue(calls.values.contains("general 300 en Orders Portal,challan"), "\(calls.values)")
+        XCTAssertTrue(calls.values.contains("hinglish 700 en,hi "), "\(calls.values)")
+    }
+
+    func testACallInOneLanguage() async throws {
+        let recording = try recording(own: 300, call: [700])
+        let hindi = try await transcriber().transcribe(recording, model: .best, options: TranscriptionOptions(languages: ["hi"]))
+        XCTAssertEqual(hindi.map(\.text), ["hinglish 300", "hinglish 700"])
+        let english = try await transcriber().transcribe(recording, model: .best, options: TranscriptionOptions(languages: ["en"]))
+        XCTAssertEqual(english.map(\.text), ["general 300", "general 700"])
     }
 
     func testStopsInTheSecondPass() async throws {

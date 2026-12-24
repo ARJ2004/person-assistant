@@ -156,13 +156,17 @@ public actor Transcriber {
         // While a part is still missing, an older model stands in for it or the other part does it alone.
         let parts = store.ready(for: model)
         guard let first = parts.first else { throw ModelStoreError.notInstalled(model.name) }
-        let second = parts.count > 1 && options.languages.contains(StretchChoice.hindi) ? parts[1] : nil
+        let mayBeHindi = options.languages.isEmpty || options.languages.contains(StretchChoice.hindi)
+        let second = parts.count > 1 && mayBeHindi ? parts[1] : nil
 
         let length = tracks.flatMap(\.pieces).reduce(0) { $0 + $1.duration }
         let meter = SpeechMeter(from: 0, to: second == nil ? SpeechMeter.end : SpeechMeter.firstPass, total: length, report: progress)
         let engine = try await engine(for: first, at: 0, progress: progress)
         // A model with one language, or a call in one, leaves nothing to find out.
         let choosesLanguage = first.language == .detected && options.languages.count != 1
+        let onlyLanguage = options.languages.count == 1 ? options.languages.first.map { LanguageGuess(code: $0, probability: 1) } : nil
+        // The Hinglish models weren't trained with words to expect.
+        let words = first.language == .detected ? options.words : []
         var heard: [Heard] = [], finished: TimeInterval = 0
         for index in tracks.indices {
             var loudness = LoudnessTrace(), found = Heard()
@@ -171,13 +175,13 @@ public actor Transcriber {
                 onSound: { loudness.add($0, at: $1) },
                 onTime: { meter.reach(finished + $0) },
                 language: { piece in
-                    let guess = choosesLanguage ? try await engine.language(of: piece.samples, among: options.languages) : nil
+                    let guess = choosesLanguage ? try await engine.language(of: piece.samples, among: options.languages) : onlyLanguage
                     found.guesses.append(guess)
                     return guess
                 },
                 body: { run in
                     let languages = run.guess.map { [$0.code] } ?? options.languages
-                    let lines = try await lines(of: run.chunk, engine: engine, languages: languages, words: options.words)
+                    let lines = try await lines(of: run.chunk, engine: engine, languages: languages, words: words)
                     found.stretches.append(Stretch(duration: run.chunk.duration, guess: second == nil ? nil : run.guess, first: lines))
                 }
             )
@@ -223,7 +227,7 @@ public actor Transcriber {
                     defer { next += 1 }
                     guard heard[index].stretches.indices.contains(next), heard[index].stretches[next].needsSecond else { return }
                     heard[index].stretches[next].second = try await lines(
-                        of: run.chunk, engine: engine, languages: options.languages, words: options.words
+                        of: run.chunk, engine: engine, languages: options.languages, words: []
                     )
                     finished += run.chunk.duration
                     meter.reach(finished)
