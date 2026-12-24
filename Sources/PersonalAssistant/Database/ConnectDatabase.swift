@@ -187,7 +187,7 @@ private struct DatabaseConnected: View {
                 Text(DatabaseWords.writeDetail).font(.control).lineSpacing(2).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
                 if !script.isEmpty {
                     Text("To make one, an administrator of the database runs this. Then connect with the new user.").font(.control).fixedSize(horizontal: false, vertical: true)
-                    ReadOnlyScript(text: script)
+                    ReadOnlyScript(text: script, maxHeight: 112)
                 }
             }.waitingPanel()
         }
@@ -197,9 +197,10 @@ private struct DatabaseConnected: View {
 /// The script that makes a user who can only read, for a person to run.
 struct ReadOnlyScript: View {
     let text: String
+    var maxHeight: CGFloat = 190
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CodeBox(text: text, maxHeight: 170).clipShape(RoundedRectangle(cornerRadius: 6))
+            CodeBox(text: text, maxHeight: maxHeight).clipShape(RoundedRectangle(cornerRadius: 6))
             CopyButton("Copy script", text: text)
         }
     }

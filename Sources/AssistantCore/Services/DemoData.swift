@@ -35,12 +35,14 @@ public enum DemoData {
             func request(_ id: RowID, _ project: RowID, _ title: String, _ type: RequestType, _ state: RequestState, _ sender: String,
                          _ words: String, minutes: Double, channel: String = "WhatsApp", resume: RequestState? = nil) throws {
                 try store.insert(Request(id: id, projectID: project, title: title, type: type, state: .draft, sender: sender, channel: channel,
-                                         receivedAt: ago(minutes + 8), createdAt: ago(minutes), updatedAt: ago(minutes)))
+                                         receivedAt: ago(minutes + 28), createdAt: ago(minutes + 20), updatedAt: ago(minutes)))
                 try store.insert(Source(id: newID(), kind: .text, text: words, sha256: sha256(Data(words.utf8)), detail: "Pasted text",
-                                        createdAt: ago(minutes)), for: id)
+                                        createdAt: ago(minutes + 20)), for: id)
                 try store.setState(state, resume: resume, of: id)
                 try at("UPDATE request SET updated_at = ? WHERE id = ?", ago(minutes), id)
                 try store.log("draft", for: id)
+                // Before what was looked up for it.
+                try at("UPDATE event SET created_at = ? WHERE request_id = ?", ago(minutes + 20), id)
                 try store.index(id)
             }
             func item(_ kind: AttentionKind, _ request: RowID, _ need: String, _ why: String, minutes: Double) throws -> RowID {
