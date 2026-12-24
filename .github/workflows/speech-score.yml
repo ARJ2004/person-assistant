@@ -47,7 +47,6 @@ jobs:
           - { half: b, model: best, passes: "app+calls=meeting+from=126.5+until=244.5" }
           - { half: b, model: best, passes: "app+calls=hindi+until=110" }
           - { half: b, model: best, passes: "app+calls=mixed+until=110" }
-          - { half: b, model: hinglish-apex, passes: "en+pause=1.5+calls=hindi,mixed+until=150" }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4
