@@ -1,0 +1,90 @@
+name: Ready-to-open app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # The release workflow uses this one, so a release is built and checked the same way.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Ready-to-open app
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      # From nothing, with no cache, so what people download comes only from this commit.
+      - name: Build
+        run: |
+          set -o pipefail
+          Scripts/build-app.sh release 2>&1 | Scripts/ci-filter.sh
+      - name: Pack
+        id: pack
+        run: |
+          version=$(Scripts/version.sh)
+          mkdir -p "$RUNNER_TEMP/packed"
+          cd "$RUNNER_TEMP/packed"
+          # ditto keeps the signature and the right to run. An ordinary zip may lose both.
+          ditto -c -k --keepParent "$GITHUB_WORKSPACE/dist/Person Assistant.app" "Person-Assistant-$version.zip"
+          shasum -a 256 "Person-Assistant-$version.zip" | tee "Person-Assistant-$version.zip.sha256"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # What's checked is what people get: the app out of the zip, with nothing of the build left to fall back on.
+      - name: Check the app out of the zip
+        run: |
+          mv .build "$RUNNER_TEMP/build-out-of-reach"
+          rm -rf dist
+          mkdir "$RUNNER_TEMP/unpacked"
+          ditto -x -k "$RUNNER_TEMP/packed/Person-Assistant-${{ steps.pack.outputs.version }}.zip" "$RUNNER_TEMP/unpacked"
+          Scripts/check-app.sh "$RUNNER_TEMP/unpacked/Person Assistant.app" "$RUNNER_TEMP/check"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Person-Assistant-${{ steps.pack.outputs.version }}
+          path: ${{ runner.temp }}/packed/*
+          if-no-files-found: error
+          # It's compressed already.
+          compression-level: 0
+          retention-days: 30
+  install:
+    name: Install script
+    runs-on: macos-15
+    timeout-minutes: 45
+    # Apple's small Command Line Tools and not Xcode, because that's all the README asks for.
+    env:
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install
+        run: |
+          Scripts/install.sh --no-open | tail -5
+          codesign --verify --strict "/Applications/Person Assistant.app"
+      - name: Update
+        run: |
+          app="/Applications/Person Assistant.app" data="$HOME/Library/Application Support/Person Assistant"
+          # Files of an older version, half a copy from a try that was cut off, and something the user saved.
+          touch "$app/Contents/Resources/from-the-old-version"
+          mkdir -p "$app.new/Contents" "$data" && touch "$app.new/Contents/half" "$data/saved"
+          Scripts/install.sh --no-open | tail -3
+          codesign --verify --strict "$app"
+          for path in "$app/Contents/Resources/from-the-old-version" "$app/Contents/half" "$app.new" "dist/Person Assistant.app"; do
+            [ ! -e "$path" ] || { echo "::error::$path is still there"; exit 1; }
+          done
+          [ -e "$data/saved" ] || { echo "::error::It touched the user's data"; exit 1; }
+      - name: Leave an open app alone
+        run: |
+          app="/Applications/Person Assistant.app"
+          open -n -g "$app" --args --demo "$RUNNER_TEMP/demo"
+          sleep 5
+          if Scripts/install.sh --no-open 2> said.txt; then echo "::error::It went on while the app was open"; exit 1; fi
+          cat said.txt
+          grep -q "Quit it first" said.txt
+          pgrep -xq PersonAssistant

@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Draft 2, for review. Updated after the architecture and design work |
+| Status | Draft 2, built as version 0.1.0 and not tried with a signed-in account yet. See [changes since draft 2](#16-changes-since-draft-2) |
 | Date | December 24, 2026 |
 | Platform | macOS 14.4 or later, Apple silicon |
 | Working name | Person Assistant (from the repo name, can change) |
@@ -339,3 +339,26 @@ Before building, collect five to ten past requests with known answers, and run t
 - Speech: [WhisperKit](https://github.com/argmaxinc/WhisperKit), [Hinglish model](https://huggingface.co/nitinh/whisperkit-hinglish-coreml), [Shruti](https://huggingface.co/udgamlabs/shruti)
 - Recording other apps' sound: [AudioCap sample](https://github.com/insidegui/AudioCap)
 - Studies: [project guide files](https://arxiv.org/html/2602.11988v3), [skills](https://www.skillsbench.ai/blogs/skillsbench-1-1), [asking before acting](https://arxiv.org/html/2603.26233), [adding code context first](https://www.alphaxiv.org/abs/2603.05744)
+
+## 16. Changes since draft 2
+
+The requirements above are as they were. The first version was built from them on December 24, 2026, R1 and R2 together. [Section 11 of the architecture](ARCHITECTURE.md#11-requirements) says for each one whether it's built.
+
+**Not met as written:**
+
+- **ENG-8.** Codex can't be held to safety rules 2 and 3 in section 9: it reads files by running commands, and can read outside the project. The app says so and leaves the choice to the user. It isn't used to change code.
+- **ENG-9.** The app shows when Claude's plan is nearly used up. It doesn't stop to ask before a long run, and doesn't know it for Codex.
+- **SET-5.** A map of file and symbol names takes the place of code navigation and a code graph.
+- **SET-7.** The app measures the guide and all skills together and says whether they help. The user decides what to keep.
+- **CHG-5.** An earlier decision is found by a similar title, not by its reasons.
+- **RPT-7** isn't built. It was planned for later.
+- **Speed and accessibility** in section 10 haven't been measured or audited.
+
+**Different from the plan:**
+
+- The releases in section 12 weren't built one after the other, so the two weeks of real use between them haven't happened.
+- The tests before R1 and the baseline in section 11 haven't been done, so none of its measures has a value yet. Speech was tried only on short clips, not on past recordings.
+- Added: chat about a project, and answers to follow-up questions under a report.
+- WhisperKit was chosen for speech. Shruti wasn't compared.
+
+**Open questions in section 14:** the name stays Person Assistant, and the icon is a ruled page with one marked line. Recordings are kept until the user deletes them. The other two are still open.
