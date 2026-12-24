@@ -33,7 +33,7 @@ jobs:
           gzip -9 -c .speech-samples/${{ matrix.half }}/samples.json | base64 -w 3000
           echo "SAMPLES END"
   score:
-    name: ${{ matrix.model }} ${{ matrix.half }} ${{ matrix.compute }}
+    name: ${{ matrix.model }} ${{ matrix.half }} ${{ strategy.job-index }}
     needs: samples
     runs-on: macos-15
     timeout-minutes: 45
@@ -43,11 +43,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { half: a, model: multilingual, compute: gpu, passes: "en+detect+calls=meeting" }
-          - { half: a, model: multilingual, compute: encoder, passes: "en+detect+calls=meeting" }
-          - { half: a, model: apex, compute: gpu, passes: "en+calls=meeting" }
-          - { half: a, model: apex, compute: encoder, passes: "en+calls=meeting" }
-          - { half: a, model: hinglish, compute: gpu, passes: "en+calls=meeting" }
+          - { half: a, model: apex, passes: "en+calls=mixed+until=190 en+calls=hindi+until=150 en+calls=english" }
+          - { half: a, model: hinglish, passes: "en+calls=mixed+until=190 en+calls=hindi+until=150" }
+          - { half: a, model: multilingual, passes: "hi+calls=mixed+until=190 hi+calls=hindi+until=150" }
+          - { half: a, model: multilingual, passes: "detect+only+pause=0.5+calls=meeting" }
+          - { half: a, model: openai_whisper-large-v3-v20240930, passes: "en+words+calls=english en+never+calls=english+until=180 en+pad=0.5+calls=english+until=180 en+level+calls=english+until=180" }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4
@@ -71,8 +71,6 @@ jobs:
         env:
           SPEECH_SAMPLES: ${{ github.workspace }}/.speech-samples/${{ matrix.half }}
           SPEECH_MODEL: ${{ matrix.model }}
-          SPEECH_COMPUTE: ${{ matrix.compute }}
-          SPEECH_MINUTES: "5"
           SPEECH_PASSES: ${{ matrix.passes }}
           SPEECH_RESULTS: ${{ runner.temp }}/results.jsonl
         run: |

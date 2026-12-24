@@ -103,6 +103,7 @@ final class SpeechScoreTests: FolderTestCase {
             for call in calls where pass.wants(call.name) {
                 let started = Date()
                 var audio = try AudioReader.samples(of: samples.appendingPathComponent(call.file))
+                if let until = pass.number("until") { audio = Array(audio.prefix(Int(until * 16_000))) }
                 if let rate = pass.number("rate") { audio = try saved(audio, bitRate: UInt32(rate)) }
                 var settings = SpeechChunker.Settings()
                 if let pause = pass.number("pause") { settings.pause = pause }
