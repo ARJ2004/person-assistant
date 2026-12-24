@@ -154,7 +154,8 @@ final class LookupTests: AppTestCase {
         try app.play(Answers.steps(first: [
             .init(when: Answers.gatherTask, answer: gather(asking: [ask("One", "SELECT id FROM invoices"), ask("Two", "SELECT id FROM payments")]), once: true),
             .init(when: results, answer: Answers.gather(), once: true),
-            .init(when: Answers.investigateTask, answer: investigate(asking: [ask("AGAIN", "SELECT id FROM invoices")]), once: true), .init(when: "AGAIN", answer: Answers.report())]))
+            .init(when: Answers.investigateTask, answer: investigate(asking: [ask("AGAIN", "SELECT id FROM invoices")]), once: true),
+            .init(when: Answers.checkTask, answer: Answers.check()), .init(when: "AGAIN", answer: Answers.report())]))
         let id = try await app.reachReport(in: project)
         XCTAssertEqual(try app.assistant.lookups(of: id).map(\.state), [.failed, .failed, .failed])
         XCTAssertEqual(app.database.asked.count, 2, "The second of a round doesn't wait for the same silence")

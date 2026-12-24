@@ -10,20 +10,23 @@ Only the newest version gets fixes.
 
 ## What the app may do
 
-- **Run Claude Code or Codex** with the user's own sign-in, and nothing of theirs in the environment except names such as `HOME` and `PATH`. The app never reads or stores a password, token or key.
+- **Run Claude Code or Codex** with the user's own sign-in, and nothing of theirs in the environment except names such as `HOME` and `PATH`. The app never reads or stores the sign-in of Claude, ChatGPT or a Git host.
 - **Let Claude Code read and search** the project's folders and the files of one request. No commands, no web, no connected apps, no hooks or servers from the repository. The app checks the list of tools each run reports, and stops a run that has more.
 - **Let Claude Code edit files** only in a separate working copy, for a change the user approved.
 - **Run commands itself**, as the user and with the user's rights: Git and `gh`, the project's saved check commands, and commands the user allowed word for word. These aren't in a sandbox. They run in the separate copy, on code that the AI has edited.
 - **Record** the microphone and the sound of other apps, when the user starts it or has chosen automatic recording. A recording stays on the Mac.
-- **Reach the network** only to download a speech model from huggingface.co and check it against its published hash. Claude Code, Codex, Git and commands use the network themselves.
+- **Read a project's database,** when the user has connected one. The AI asks for a query, the app checks it, runs it and gives back the rows. The AI never gets the address, the user name or the password. The connection string is in the Mac's Keychain, on this Mac only.
+- **Reach the network** only for that database, and to download a speech model from huggingface.co and check it against its published hash. Claude Code, Codex, Git and commands use the network themselves.
 
-It never merges, never sends anything to a client, and never connects to a database.
+It never merges, never sends anything to a client, and never changes a database.
 
 ## Known limits
 
 - Text from a client, a repository or a meeting may try to steer the AI. It can't give a run more tools, but it can bend what a report says. Read a report before you act on it.
 - Blocked files, such as `.env`, are blocked by Claude Code's own rules. That's a strong filter, not a wall.
 - **Codex has weaker limits.** It can read any file the user can, and doesn't skip secret files. The app says so and uses it only after the user accepts that. It's never used to change code.
+- **Rows from a connected database go to the AI service you picked,** and are saved with the request. Columns with names like `password`, `token` or `card_number` are held back by their name. A secret in a column called `notes` isn't.
+- Reading is held to by the app's own check of each query, a read-only session and a read-only transaction. A function in your database that reaches outside of it, for example to another server, could still do so. **Use a database user that may only read.** The app says when yours can also write, and has a script for one that can't.
 - Data on the Mac isn't encrypted by the app. Other programs running as the same user can read it.
 - The app isn't in Apple's sandbox and isn't notarized.
 

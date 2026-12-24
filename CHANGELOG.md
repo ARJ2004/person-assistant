@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0, not released yet
+
+- Connect a project to its database: PostgreSQL, MySQL, MariaDB or an SQLite file. The app sees in the project's files which one it uses, and asks for the connection string once for each project.
+- From then on, a request like "move this invoice back to in progress" is looked up in the database too: the record, its status, the rows that belong to it and its history. The report shows each query and what came back, and statements about data are checked like statements about code. Chat can look things up as well.
+- It only reads. Queries that could change something are refused by the app and by the database, results are limited, and columns that look like passwords, tokens or card numbers stay hidden.
+- The connection string is kept in the Mac's Keychain. The AI never sees it.
+- `pa database` connects, tests and asks from a terminal.
+
 ## 0.1.1, not released yet
 
 - Fixed: the app could close in the middle of a recording on a Mac with a Retina screen. The small recording window kept resizing itself without end. The recording up to then was saved.

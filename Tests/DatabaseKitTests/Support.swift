@@ -13,7 +13,11 @@ enum Servers {
         if ProcessInfo.processInfo.environment["TEST_DATABASES"] != nil { XCTFail("\(name) isn't set") }
         throw XCTSkip("Needs the servers of Scripts/test-databases.sh")
     }
-    static func port(_ name: String) throws -> Int { try XCTUnwrap(Int(value(name))) }
+    static func port(_ name: String) throws -> Int {
+        // Outside of XCTUnwrap, which takes a skipped test for a failed one.
+        let text = try value(name)
+        return try XCTUnwrap(Int(text))
+    }
 
     static let password = "Zx9-very%secret"
     static func postgres(user: String = "owner", password: String? = password, database: String = "orders", port: Int? = nil, tls: DatabaseTarget.TLS = .prefer,

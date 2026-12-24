@@ -13,6 +13,7 @@ final class SQLiteTests: ReaderTestCase {
         try write("""
             CREATE TABLE invoices (id INTEGER PRIMARY KEY, number TEXT NOT NULL, status TEXT, total REAL, card_number TEXT, raw BLOB);
             CREATE TABLE payments (id INTEGER PRIMARY KEY, invoice_id INTEGER REFERENCES invoices (id), amount REAL);
+            CREATE INDEX by_number ON invoices (number);
             CREATE VIEW open_invoices AS SELECT id, card_number AS c FROM invoices;
             INSERT INTO invoices VALUES (1, 'INV-1023', 'paid', 0.1, '4111', X'00FF'), (2, 'INV-1024', NULL, 12345678901.123, NULL, NULL);
             WITH RECURSIVE g (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < 200) INSERT INTO payments SELECT n, 1, n FROM g;

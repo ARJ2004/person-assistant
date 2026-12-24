@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | As built, version 0.1.1. Written from the code on December 24, 2026 |
+| Status | As built, version 0.2.0. Written from the code on December 24, 2026 |
 | Scope | [PRD.md](PRD.md). Terms, request states and requirement IDs here are the PRD's |
 
 Where this document and the code differ, the code is right. File names are given so that you can check.
@@ -15,7 +15,7 @@ Personal Assistant is one native Mac app. It keeps everything in a local SQLite 
 
 A request moves through short, separate steps: sort, gather, brief, investigate, check and, if the user wants it, change. A step is one process that starts, returns JSON that fits a schema, and ends. Nothing waits in memory for the user. That gives three things: questions can wait for weeks, a restart loses nothing, and every step can be tested with a stand-in program.
 
-Safety doesn't depend on the AI behaving. An investigation has three tools, Read, Grep and Glob. A change run can also edit files, in a copy. No run ever has a shell. When a command has to run, the app runs it, and only if the user approved those exact words.
+Safety doesn't depend on the AI behaving. An investigation has three tools, Read, Grep and Glob. In a project with a connected database it can also ask the app for a look-up, which only reads. A change run can also edit files, in a copy. No run ever has a shell. When a command has to run, the app runs it, and only if the user approved those exact words.
 
 | # | Decision | Why | What it costs |
 | --- | --- | --- | --- |
@@ -29,6 +29,7 @@ Safety doesn't depend on the AI behaving. An investigation has three tools, Read
 | D8 | Claude Code's saved conversation is a convenience. The database can always rebuild it | Claude Code deletes old ones | A second, complete prompt is kept with each continued run |
 | D9 | No App Sandbox, not in the Mac App Store | A sandboxed app can't run another company's program with the user's files and sign-in | We take on the file safety ourselves |
 | D10 | One `Engine` protocol for Claude Code and Codex | The rules around plan usage may change | A small layer |
+| D11 | The AI asks for a query in its answer, and the app runs it between two turns | No run needs a tool, a server or the connection. The app can check, limit, save and show each query | One more turn for each round of look-ups |
 
 ## 2. Stack
 
@@ -40,7 +41,8 @@ One Swift package, [`Package.swift`](../Package.swift). There's no Xcode project
 | Excel files | Our own reader for `.xlsx`, on `/usr/bin/unzip` and `XMLParser`, in [`Tables.swift`](../Sources/AssistantCore/Services/Tables.swift) |
 | Global shortcut | Carbon's `RegisterEventHotKey`, which needs no permission |
 | Child processes | `posix_spawn`, in [`ChildProcess.swift`](../Sources/AssistantCore/Engine/ChildProcess.swift). It gives each run its own process group and closes everything the app has open |
-| Speech to text, and telling speakers apart | [WhisperKit and SpeakerKit](https://github.com/argmaxinc/WhisperKit) 1.2, the only package |
+| Speech to text, and telling speakers apart | [WhisperKit and SpeakerKit](https://github.com/argmaxinc/WhisperKit) 1.2 |
+| A project's database | [PostgresNIO](https://github.com/vapor/postgres-nio) and [MySQLNIO](https://github.com/vapor/mysql-nio), in `DatabaseKit` alone, and the SQLite in macOS |
 | Recording | Core Audio process taps and `AVAudioEngine`. The part on the audio thread is C, in `MeetingKitRealtime` |
 | Voice notes in Opus | Our own Ogg reader and the Opus decoder in macOS |
 | Paste window, menu bar, notifications | `NSPanel`, `MenuBarExtra`, `UserNotifications` |
@@ -68,6 +70,7 @@ flowchart LR
     ai["The AI service the user picked"]
     host["Git host"]
     hub["huggingface.co"]
+    base["The project's database"]
 
     client -- "pasted, or recorded" --> app
     user <--> app
@@ -75,6 +78,7 @@ flowchart LR
     engine -- "reads only" --> repo
     engine -- "edits files, for a change" --> copy
     engine -- "prompts and what it reads" --> ai
+    app -- "queries that only read, some through ssh" --> base
     app --> data
     app --> speech
     app -- "opens a file at a line" --> editor
@@ -103,6 +107,7 @@ flowchart TB
         history["History<br/>export, delete, clean-up"]
         prompts["Prompts, Schemas,<br/>ProjectKnowledge, EvidenceChecker"]
         center["RunCenter<br/>queue, limits, recovery"]
+        lookups["DatabaseFlow and QueryCheck<br/>look-ups"]
         store["Store"]
         claude["ClaudeCodeEngine"]
         codex["CodexEngine"]
@@ -112,6 +117,7 @@ flowchart TB
         record["MeetingRecorder"]
         text["Transcriber"]
     end
+    drivers["DatabaseKit<br/>PostgreSQL, MySQL, SQLite, ssh"]
     pa["pa, the command line tool"]
 
     screens --> model
@@ -130,6 +136,8 @@ flowchart TB
     flow --> prompts
     others --> prompts
     change --> flow
+    center -- "look-ups first" --> lookups
+    lookups -- "DatabaseReading" --> drivers
     flow -- "queues runs in" --> store
     center -- "takes runs from" --> store
     center -- "gives results to" --> door
@@ -250,6 +258,9 @@ erDiagram
     chat ||--o{ run : "has"
     meeting ||--o{ run : "has"
     engine_session |o--o{ run : "is continued by"
+    request ||--o{ lookup : "asks"
+    chat ||--o{ lookup : "asks"
+    project ||--o| project_database : "is connected to"
     request ||--o{ attention_item : "raises"
     attention_item ||--o{ question : "groups"
     request ||--o{ brief : "has versions of"
@@ -331,6 +342,9 @@ flowchart TB
 | `ProjectKnowledge` | The guide, the skills and the code map for a prompt | |
 | `EvidenceChecker` | Compares quotes with files and gives a claim its final label | Trust the AI's word alone |
 | `Intake` | Saves originals and makes copies that an engine can read. Splits a message. Suggests a project by matching words on this Mac | Use the AI |
+| `DatabaseFlow` | Connects a project, asks for the connection once, saves and runs look-ups, keeps the list of tables | Know how a server is spoken to |
+| `QueryCheck`, `HiddenColumns` | Refuse a query that could change something or shows a hidden column | Know any row |
+| `DatabaseReader`, in `DatabaseKit` | The three drivers and the SSH connection, behind the `DatabaseReading` protocol | Know about requests or prompts |
 | `ChangeFlow`, `CheckRunner` | Working copy, commands, commit, checks, push | Merge |
 | `History` | Export, delete, clean-up | |
 | `Store` | Typed reads and writes | |
@@ -480,7 +494,40 @@ Everything else is the same as with Claude Code. Only its flags, events and fail
 
 A chat belongs to one project, and can be about one request. It keeps the id of its conversation and continues it. When that conversation is gone, or the engine or folder changed, a new one starts with the last 30 messages from the database. Answers show as they're written. Chat has the same three tools as an investigation.
 
-### 5.9 Project setup, skills, map and scores
+### 5.9 Look-ups in the project's database
+
+**Finding and connecting.** `DatabaseFinder` reads the files that name a database: package lists, settings for frameworks, example settings, compose files and migrations. It never opens a real `.env`. When a project uses a database the app can read and none is connected, the first step that could use it raises one item. Nothing waits for it. `ConnectionText` reads the string in its usual forms.
+
+**A round.** Gather, investigate (with "Ask more" and "Ask for a change"), check and chat can end a turn with up to five queries, four times in a step. No other step can: the schema has no place for them and `DatabaseFlow` refuses the rest.
+
+1. The answer's queries are saved as `lookup` rows, the run ends, and the next run of the same conversation is queued. All of that is one transaction.
+2. `RunCenter` starts that run by having the queries answered first. A quit or a crash in between only means that those still waiting are asked again.
+3. The rows go into the prompt between markers with a random id. The complete prompt for a new conversation gets them too.
+4. A query that was refused or failed is one line for the AI, and the work goes on. A connection that doesn't work raises one item, not one for each query.
+
+The AI also gets a file with the tables, columns, types and foreign keys, made by the app and no older than a day.
+
+**Only reading,** in layers that don't rely on each other:
+
+| Layer | PostgreSQL | MySQL and MariaDB | SQLite |
+| --- | --- | --- | --- |
+| The app's own look at the text | One statement: SELECT, WITH, SHOW or EXPLAIN without ANALYZE. No locks, no function that writes, waits, reads files or goes online | The same | The same |
+| How it's sent | As a query inside another query, which takes nothing but a SELECT, and never two statements | Two statements were never agreed with the server | One statement for each call |
+| The session | `default_transaction_read_only`, except through PgBouncer, which refuses it | `SET SESSION TRANSACTION READ ONLY` | The file is opened for reading only |
+| The transaction | `BEGIN READ ONLY`, always rolled back | The same | An authorizer allows only reading |
+| Time | `statement_timeout`, for that transaction alone | `max_execution_time` or `max_statement_time` | A check every 2,000 steps |
+
+Limits: 15 seconds, 50 rows, 500 characters of a value, 20,000 of a result. One connection for each project, closed after two idle minutes. A stop also ends the statement on the server, over a second connection. Quitting waits a few seconds at most, whatever the network does.
+
+**Hidden columns.** `HiddenColumns` knows names such as `password`, `otp`, `card_number` and `aadhaar`, and the project can add its own. A query that names one is refused. `SELECT *` gives "(hidden)" for it, going by the column's own name in the table and not by the one the query gave it. Whole rows and JSON made of a row are refused when the table has one.
+
+**Values** are the text the database itself makes of them, so a number isn't rounded and a time isn't moved. Bytes come as hexadecimal.
+
+**Evidence.** A claim can name a look-up and quote a value or a row. The app compares the quote with the saved rows. The check run sees the same rows, and can ask for more.
+
+**Look again** runs a report's queries once more and shows what's different. Nothing is saved over.
+
+### 5.10 Project setup, skills, map and scores
 
 - **Scan,** on this Mac with no AI: languages, commands that may work, files that seem to hold live secrets, and a **code map** of file and symbol names. The map goes into the prompts of gather and chat.
 - **Setup:** a run drafts a guide and up to six questions. A second one finishes it with the answers. The user corrects it and saves it in the repository or on this Mac.
@@ -497,6 +544,7 @@ The schema is in [`Schema.swift`](../Sources/AssistantCore/Store/Schema.swift), 
 - A request can't leave Draft without a project.
 - One conversation can't have two live processes. One request or chat can't have two open runs.
 - One open item for each thing that waits (`dedupe_key`).
+- A look-up belongs to one request or one chat, never both, and its label is used once there.
 - No fourth question.
 - A project can't be deleted while it has requests. They go through the delete code first, so no files or conversations are left behind.
 
@@ -518,6 +566,7 @@ A copy of the database is made before a migration. A database from a newer versi
   requests/<id>/material/     what an engine may read: CSV, text and PNG copies
   runs/<id>/                  prompt.md rules.md settings.json stream.jsonl stderr.log process
   guides/                     guides kept on this Mac, and code maps
+  databases/<project>/        the list of tables for the AI. No rows, and nothing about the connection
   meetings/<id>/              recordings
   models/                     speech models
   worktrees/<id>/             working copies of changes
@@ -531,6 +580,8 @@ Files are written before their rows, and a run is saved as starting before its p
 ### 6.3 Delete and export
 
 Deleting a request stops its runs, removes working copies, deletes its conversations in Claude Code's or Codex's own folder by exact id, then its files, rows and search text, and empties the write-ahead log. It's marked first, so a delete that was cut off is finished at the next launch. Removing a project does this for everything in it. The project's folders aren't touched. A branch that holds commits stays.
+
+Removing a project also deletes its connection string from the Keychain.
 
 Export gives one Markdown file with the words, questions, brief, report, follow-ups and decisions.
 
@@ -562,6 +613,10 @@ Export gives one Markdown file with the words, questions, brief, report, follow-
 | T12 | An approval used for something else | A decision holds the hash of the report that was shown. A command's approval holds the hash of its exact words | |
 | T13 | A command that was allowed does harm | The user reads it first. It gets no keys from the app's environment. It runs in the copy | **It isn't in a sandbox.** It runs with the user's rights, on code the AI edited. The same goes for the project's checks |
 | T14 | Another program on the Mac reads the data | Only this user can | Programs of the same user can. FileVault covers a lost Mac |
+| T15 | A look-up changes the database, or slows it down | The layers and limits in 5.9, each tested on its own on real servers | A function of the database's own that reaches outside of it. A user who may only read closes that, and the app says when the user can also write |
+| T16 | The connection string gets out | It's in the Keychain only. Prompts, arguments, files, logs and errors never hold it: a test looks for it in all of them. The AI doesn't get the host or the user either | A password typed into the code itself, which the AI can read there |
+| T17 | Personal data in rows goes to the AI service | Hidden columns, few rows, precise queries | Names, amounts and notes do go there. The README says so |
+| T18 | Instructions hidden in a row | The same as T1 | The same as T1 |
 
 ### 8.2 What each step may do
 
@@ -579,7 +634,8 @@ Export gives one Markdown file with the words, questions, brief, report, follow-
 - The app runs these itself: `git`, `gh`, `zsh` for approved commands and to find a program, `unzip`, `xed`, and `fdesetup status` to say when FileVault is off.
 - An approved command runs in a login shell, because projects need the user's own tools. It's stopped after 30 minutes, and what it leaves running is ended.
 - A model's files are pinned to a revision and checked by hash.
-- There's no server and no open port.
+- `/usr/bin/ssh`, when a database is reached through a host. It never asks for a password, and listens only on this Mac while it's used.
+- There's no server. No port is open but that one.
 
 ### 8.4 What leaves the Mac
 
@@ -587,27 +643,31 @@ The [README](../README.md#what-leaves-your-mac) has the list.
 
 ## 9. Permissions, signing and packaging
 
-`Resources/Info.plist` is the one place for the version and for the words of the two recording questions. The only entitlement is the microphone. The Hardened Runtime is on.
+`Resources/Info.plist` is the one place for the version, for the words of the two recording questions and for those of the local network question. The only entitlement is the microphone. The Hardened Runtime is on.
 
 `Scripts/build-app.sh` builds the program, puts it in an app with its icon, plist and licence files, and signs it. Without `CODESIGN_IDENTITY` it's signed for this Mac only (ad hoc), and macOS asks for permissions again after each build. The app isn't notarized. Updates are made by hand.
 
-No package the app uses brings resource files. That matters: Swift looks for them beside `Contents`, where a signed app may have nothing, and ends the program when they're missing. `build-app.sh` stops when a package starts to bring some.
+The connection strings are in the login keychain, whose items belong to the app that made them. Without a certificate each build is a new app to macOS, so it asks again after an update.
+
+Swift looks for a package's resource files beside `Contents`, where a signed app may have nothing, and ends the program when they're missing. The packages for databases bring only privacy manifests, which nothing opens. `build-app.sh` lets exactly those through and stops when a package brings anything else.
 
 | Workflow | When | What it does |
 | --- | --- | --- |
-| [CI](../.github/workflows/ci.yml) | Each push to `main` and `work/**`, and pull requests | Five jobs: builds and tests, with the pinned packages. The flags with the real Claude Code. Pictures of the screens. A recording played for minutes on a virtual Retina screen. On `main`, speech with real models and the real audio devices |
+| [CI](../.github/workflows/ci.yml) | Each push to `main` and `work/**`, and pull requests | Five jobs: builds and tests, with the pinned packages, then the tests of `DatabaseKit` on real servers. The flags with the real Claude Code. Pictures of the screens. A recording played for minutes on a virtual Retina screen. On `main`, speech with real models and the real audio devices |
 | [Ready-to-open app](../.github/workflows/app.yml) | `main`, or by hand | Builds from nothing, zips, unzips, checks what came out, and uploads it. Also installs and updates with `install.sh`, using only the Command Line Tools |
 | [Release](../.github/workflows/release.yml) | A tag `v*` | Checks that the tag fits the version, builds as above, and makes a draft release with the zip and its SHA-256 |
 
 ## 10. Tests
 
-About 400 tests. They need no sign-in, no network and no permission.
+They need no sign-in, no network and no permission.
 
 | Level | How | Where |
 | --- | --- | --- |
 | Core | A real child process, `fake-claude`, plays the part of Claude Code. It checks the flags it was given, then answers, crashes, hangs, hits a limit, has too many tools, or stops in the middle of a line | `Tests/AssistantCoreTests` |
 | Restarts and races | The same, with the app quit, crashed, stopped and cancelled at each step | `RestartTests`, `RaceTests`, `TroubleTests` |
 | Changes | Real Git repositories in temporary folders | `ChangeTests` |
+| Look-ups | A made-up database, with `fake-claude` asking: every step, restarts, stops, refused queries, no connection, four rounds, and a search for the password in everything that's sent or saved | `LookupTests`, `QueryCheckTests`, `ConnectionTextTests`, `DatabaseFinderTests` |
+| Real databases | PostgreSQL, MySQL, MariaDB, PgBouncer and SSH, which [`test-databases.sh`](../Scripts/test-databases.sh) starts on CI, and SQLite. As a user who may write, so that only the app's own layers protect the data | `Tests/DatabaseKitTests` |
 | Codex | Its events and arguments, from its documentation | `CodexTests` |
 | Recording and speech | Made-up tones and stand-ins for devices. Damaged voice notes. Downloads from a local stand-in | `Tests/MeetingKitTests` |
 | Real speech | Clips spoken by macOS's voices, through the real models. Off unless asked for | `RealSpeechTests` |
@@ -697,6 +757,18 @@ There's no automated test that clicks through the app, and no accessibility audi
 | HIS-4 | Built | `History.deleteRequest`, `Engine.forget` |
 | APP-1 | Built | `SettingsView` |
 | APP-2 | Built | `applicationShouldTerminate`, `finishThenStop` |
+| DB-1 | Built | `DatabaseFinder` |
+| DB-2 | Built | `DatabaseFlow.askOnce`, `AttentionKind.database` |
+| DB-3 | Built | `DatabaseReader`, `Tunnel` |
+| DB-4 | Built | `Prompts.databaseRules`. How well the AI follows it isn't known yet |
+| DB-5 | Built | `QueryCheck` and the drivers. See 5.9 |
+| DB-6 | Built | `ReadLimits`, `DatabaseFlow` |
+| DB-7 | Built | `lookup`, `History.markdown` |
+| DB-8 | Built | `EvidenceChecker` |
+| DB-9 | Built | `SecretStore` |
+| DB-10 | Built | `HiddenColumns`, `QueryCheck` |
+| DB-11 | Built | `Assistant.readOnlyUserScript` |
+| DB-12 | Built | `Assistant.lookAgain` |
 
 Safety rules in section 9 of the PRD: all are built for Claude Code. Rules 2 and 3 don't hold for Codex.
 
@@ -718,6 +790,8 @@ Most dangerous first.
 | S7 | Can real projects be built and tested in a fresh working copy? | It has no `.env` and no installed packages | Two real projects of different kinds |
 | S8 | Does the real Codex accept these flags and send these events? | Written from its documentation | One request with a ChatGPT plan |
 | S9 | Should approved commands run in a sandbox? | T13 | Try `sandbox-exec` or Claude Code's own on real projects |
+| S10 | Does the AI ask for few, precise look-ups, and are its findings right? | It decides whether the reports help | A few real requests on a copy of a real database |
+| S11 | Do hosted databases connect as they should? | Each provider has its own certificates and poolers | One connection to each kind that's used |
 
 Smaller ones:
 

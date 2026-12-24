@@ -9,12 +9,13 @@ A native Mac app for developers who get change requests from clients in chats, e
 
 *Everything in the pictures is made up.*
 
-**Status:** version 0.1.1, not released yet. It's tested on GitHub's Macs with a stand-in for Claude Code, and is in its first days of real use. See [what's proven and what isn't](#whats-proven-and-what-isnt).
+**Status:** version 0.2.0, not released yet. It's tested on GitHub's Macs with a stand-in for Claude Code, and is in its first days of real use. See [what's proven and what isn't](#whats-proven-and-what-isnt).
 
 ## What it does
 
 - **Turns a message into a report.** Paste text, a screenshot, an `.xlsx` or CSV file, or a voice note. The app sorts it, finds the code it's about, asks at most three questions, shows you a brief to correct, then investigates. The report says how it works today, what would change, the options with their risks, how to test and undo it, and gives a reply to the client in English and Hinglish.
 - **Shows its evidence.** What it found in the code comes with a file, a line and a quote. Everything else is marked as a guess or as not found. A statement is confirmed only when its quote is really in that file and a second run, which never saw the first one's reasoning, agrees with a matching quote of its own.
+- **Looks in the project's database,** once you've connected it: PostgreSQL, MySQL, MariaDB or SQLite. Ask to move an invoice back to in progress, and the report says what its status is now, which rows belong to it and what the change would touch, with every query and its rows. [It only reads](#connecting-a-database).
 - **Keeps one list of what waits on you**, across projects: questions, briefs, reports, permissions, changes, requests heard in meetings, and anything stuck.
 - **Chats about a project**, reading its files as it answers.
 - **Records calls** with no bot in the meeting, turns them into text on your Mac, and lists the requests it heard, each with its quote.
@@ -54,6 +55,12 @@ The script builds the app, puts it in Applications and opens it. The first build
 
 Use ⌘1 to ⌘5 for the main screens. Press Esc in the paste window to close it and keep a draft.
 
+### Connecting a database
+
+The app sees in the project's files which database it uses, and asks for the connection string once. You can also add it in the project's settings. These work: `postgresql://user:password@host:5432/name`, `mysql://...`, `jdbc:postgresql://...`, `jdbc:mysql://...`, `host=... dbname=...`, or the path of an SQLite file. If the database is behind a server you reach with SSH, give that host's name too.
+
+It only reads: one query at a time, in a read-only transaction, with at most 50 rows and 15 seconds. Use a database user that may only read all the same. The app has a script for one. The string is kept in your Keychain, and the AI never sees it.
+
 For [meetings](docs/pictures/meeting-light.jpg), download the speech model on the Meetings screen first. When another app starts using the microphone, the app offers to record. You're the one who has to tell the others.
 
 ## What macOS asks for, and why
@@ -64,6 +71,8 @@ For [meetings](docs/pictures/meeting-light.jpg), download the speech model on th
 | Files in Documents, Desktop or Downloads | When a project's folder is there | To read the code | Runs can't read that project |
 | Microphone | At your first recording | Your side of a call | Only the call's sound is recorded |
 | System audio recording | At your first recording | The other side of a call | The call's track is silent, and the app says so within seconds |
+| Keychain | After an update, when a database is connected | To read the connection string it saved | That project's look-ups fail, and reports say so |
+| Local network, on macOS 15 and later | When a database is on your own network | To reach it | The database can't be reached |
 
 The shortcut needs no permission. The app never asks for Accessibility, Full Disk Access or your screen.
 
@@ -73,6 +82,8 @@ The shortcut needs no permission. The app never asks for Accessibility, Full Dis
 | --- | --- | --- |
 | The client's words, files and screenshots, your answers, the brief, and the parts of the code that a run reads | The AI service you picked, through Claude Code or Codex | During a run or a chat |
 | The project's guide, similar past requests from the same project, and matching lines from its meetings | The same | During a run |
+| The names of a connected database's tables and columns, and the rows of each look-up. Never the address, user or password | The same | During a run or a chat, if you connected one |
+| Queries | Your database | The same |
 | The text of a meeting, only the part for that project | The same | When it looks for requests in it |
 | A branch and the text of a pull request | Your Git host | When you press Open pull request |
 | Nothing about you: a request for a model's files | huggingface.co | When you download a speech model |
@@ -104,6 +115,7 @@ Every push is built and tested on GitHub's Macs (macOS 15, and a recording's scr
 **Tested there:**
 
 - The whole path from paste to report, change and pull request text, with a stand-in for Claude Code. It includes quitting and crashing at each step, being signed out, a plan limit and bad answers.
+- Look-ups on real PostgreSQL, MySQL, MariaDB and SQLite, with a pooler, TLS and SSH: writes refused by each layer on its own, time limits, stops, hidden columns, and a password that never leaves the Keychain.
 - The flags with the real Claude Code, signed out, in a project made to break the limits: each kind of run got only the tools it should have, and the project's own hooks, servers and settings didn't run. No AI answered.
 - Speech to text with the real models, on short clips spoken by macOS's own voices.
 - The microphone and call recording code start on a real Mac, but with no permission there, so all they gave was silence.
@@ -114,6 +126,7 @@ Every push is built and tested on GitHub's Macs (macOS 15, and a recording's scr
 - A run with a signed-in Claude Code, and how good the reports are on real requests.
 - Accuracy on real calls, with people talking over each other. The first real recording showed a crash that's fixed in 0.1.1. A recording on a Retina screen is now played in every test run.
 - The real Codex program. Only its flags and events, as documented, are tested.
+- A hosted database, such as one at a cloud provider. Only servers on the test Mac were tried.
 - Any version of macOS other than 15, and use for more than a few minutes.
 
 ## Troubleshooting
@@ -123,6 +136,10 @@ Every push is built and tested on GitHub's Macs (macOS 15, and a recording's scr
 **"Claude Code is signed out."** Run `claude auth login` in Terminal, then press Try again. Requests that were waiting carry on by themselves. If you keep Claude Code's settings in another folder, choose that folder under Programs too.
 
 **"Claude Code isn't using your subscription."** It's set up with an API key or another provider. Sign in with your plan using the same command.
+
+**A database can't be reached.** The message says what's wrong. Most often a VPN is off. Test again in the project's settings. If the server's certificate can't be checked, add the file your provider gives you to the string, as `sslrootcert=/path/to/file` or `ssl-ca=/path/to/file`.
+
+**macOS asks about the Keychain after an update.** The app is signed for this Mac only, so macOS takes each new build for a new app. Choose Always Allow.
 
 **No sound from the call.** macOS gives silence, and no error, when it isn't allowed. Open System Settings, Privacy & Security, Screen & System Audio Recording, turn on Personal Assistant under System Audio Recording Only, and go back to the app. Test recording on the Meetings screen shows whether it helped.
 
@@ -143,6 +160,7 @@ swift build                             # everything
 swift test                              # all tests. The ones that need a speech model or a device are skipped
 Scripts/build-app.sh debug              # dist/Personal Assistant.app
 swift run pa doctor                     # is Claude Code or Codex there, and signed in?
+swift run pa database "Orders Portal"   # which database a project uses, and whether it's connected
 ```
 
 Made-up data, and a picture of every screen:
@@ -158,10 +176,11 @@ The folder after `--demo` holds its data, so your own isn't touched. No request 
 | --- | --- |
 | `Sources/AssistantCore` | Everything the app knows and does. No screens and no third-party code |
 | `Sources/MeetingKit`, `Sources/MeetingKitRealtime` | Noticing calls, recording, speech to text |
+| `Sources/DatabaseKit` | Reading PostgreSQL, MySQL, MariaDB and SQLite |
 | `Sources/PersonalAssistant` | The app: windows, menu bar, notifications |
 | `Sources/pa` | The same core from a terminal |
 | `Sources/fake-claude` | The stand-in for Claude Code in tests |
-| `Tests` | Tests for the three main targets |
+| `Tests` | Tests for the four main targets |
 | `Scripts`, `.github` | Building, installing, checking and packaging |
 
 - [Architecture](docs/ARCHITECTURE.md): how it works, and which requirements are met

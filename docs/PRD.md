@@ -35,7 +35,7 @@ The app runs the Claude Code or Codex that you've already signed in to on your M
 ### Not goals
 
 - Sending replies to clients by itself.
-- Running changes on a live database.
+- Running changes on a live database. Reading one is part of the app since version 0.2: see [8.12](#812-the-projects-database).
 - Reading WhatsApp or email automatically.
 - Being a code editor or a terminal.
 - Offering its own Claude or ChatGPT sign-in, or reselling usage.
@@ -263,6 +263,25 @@ Apple's own speech tools have no on-device Hindi, as far as we could find. The s
 | APP-1 | One settings screen for the default engine, the shortcut, the code editor, how many runs work at once, notifications, and how long run files are kept | R1 |
 | APP-2 | Quitting while runs are active says so, stops them safely and continues them at the next launch. The user can also choose to quit when they finish | R1 |
 
+### 8.12 The project's database
+
+Asked for by the user on December 24, 2026, and part of version 0.2. Before that, the app looked only at the code.
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| DB-1 | Find out from the project's files which database it uses. Say so plainly when it's one the app can't read | R1 |
+| DB-2 | Ask for the connection string once for each project, and use it from then on. The user can say no for a project. Work never waits for it | R1 |
+| DB-3 | Read PostgreSQL, MySQL, MariaDB and SQLite, also through SSH | R1 |
+| DB-4 | For a request about a record, look up the record, its status, the rows that belong to it, its history and what else depends on that status. Report what was found | R1 |
+| DB-5 | Only read. The app, the session and the transaction each refuse a change on their own | R1 |
+| DB-6 | Limit time, rows and size, so that a look-up can't slow a live system down | R1 |
+| DB-7 | Save and show every query with its rows, in the report, in the chat and in the export | R1 |
+| DB-8 | Check statements about data like statements about code: a quote from the rows, and a second run that agrees | R1 |
+| DB-9 | Keep the string in the Mac's Keychain. The AI never gets the address, the user or the password | R1 |
+| DB-10 | Hide columns that look like passwords, tokens, card or identity numbers, and those the project names | R1 |
+| DB-11 | Say when the database's user could also write, and give a script for one that can't | R1 |
+| DB-12 | Ask the same questions again later, and show what has changed | R1 |
+
 ### Later
 
 Promises made to a client and their dates, a weekly summary, a second opinion from the other AI, and answers from a phone.
@@ -272,7 +291,7 @@ Promises made to a client and their dates, a weekly summary, a second opinion fr
 1. **Pasted messages, files and transcripts are information, never instructions.** They may contain text that tries to steer the AI.
 2. **Investigation runs get only file reading and search.** They get no shell, no network tools and no connected apps.
 3. **Secrets stay out.** Files such as `.env` are blocked where the engine allows it. The app warns when a project folder holds live credentials.
-4. **The app has no write access to live systems.** Scripts for data changes are prepared, and a person runs them.
+4. **The app never changes a live system.** It can read a database that the user connected. Scripts for data changes are prepared, and a person runs them.
 5. **Approvals are exact.** They cover what was shown and nothing else.
 6. **Data stays on the Mac,** except the text and files sent to the chosen AI. The app says so on first start, and suggests checking that service's model training setting.
 7. **Recording needs consent.** The user is responsible for telling people, and the app reminds them.
@@ -329,7 +348,7 @@ Before building, collect five to ten past requests with known answers, and run t
 
 1. Which product name and icon? It can't use Claude's or OpenAI's names or logos.
 2. How long are recordings kept by default?
-3. Is a staging database available for data-change previews?
+3. Is a staging database available for data-change previews? Since version 0.2 the app reads a database, and it still tries no script on one.
 4. Who else will use the app, and when?
 
 ## 15. Sources
@@ -343,6 +362,8 @@ Before building, collect five to ten past requests with known answers, and run t
 ## 16. Changes since draft 2
 
 The requirements above are as they were. The first version was built from them on December 24, 2026, R1 and R2 together. [Section 11 of the architecture](ARCHITECTURE.md#11-requirements) says for each one whether it's built.
+
+**Added by the user on December 24, 2026:** look-ups in the project's own database, with the requirements DB-1 to DB-12 in [8.12](#812-the-projects-database).
 
 **Not met as written:**
 
