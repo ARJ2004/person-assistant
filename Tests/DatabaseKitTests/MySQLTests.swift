@@ -80,24 +80,24 @@ class MySQLTests: ReaderTestCase {
         try await assertUnchanged("in the end")
     }
 
-    private static let slow = "SELECT SLEEP(3) FROM payments"
+    fileprivate static let slow = "SELECT SLEEP(3) FROM payments"
 
     func testALongQueryEnds() async throws {
         let target = try Servers.mysql(server), began = Date()
-        let words = await problem { _ = try await ask(Self.slow, target, ReadLimits(seconds: 1)) }
+        let words = await problem { _ = try await ask(MySQLTests.slow, target, ReadLimits(seconds: 1)) }
         XCTAssertEqual(words.kind, .query)
         XCTAssertTrue(words.message.contains("stopped"), words.message)
         XCTAssertLessThan(Date().timeIntervalSince(began), 6)
         let next = try await ask("SELECT 1", target)
         XCTAssertEqual(next.rows, [["1"]])
-        let whole = await problem { _ = try await ask(Self.slow, target) }
+        let whole = await problem { _ = try await ask(MySQLTests.slow, target) }
         XCTAssertEqual(whole.message, "The query took too long, so it was stopped. Ask for less.")
     }
 
     func testAStopReachesTheServer() async throws {
         let target = try Servers.mysql(server), server = server, reader = try XCTUnwrap(reader)
         func running() async throws -> Int { Int(try await Writer.mysql(server, ["SELECT count(*) FROM information_schema.processlist WHERE info LIKE 'SELECT SLEEP(3)%'"])[0] ?? "") ?? -1 }
-        let work = Task { try await reader.read(Self.slow, in: target, key: "p", limits: ReadLimits(), hides: { _ in false }) }
+        let work = Task { try await reader.read(MySQLTests.slow, in: target, key: "p", limits: ReadLimits(), hides: { _ in false }) }
         try await wait("the statement", seconds: 10) { try await running() == 1 }
         work.cancel()
         let result = await work.result

@@ -7,7 +7,8 @@ set -euo pipefail
 mkdir -p "$1"
 dir=$(cd "$1" && pwd) lines=$2
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 LC_ALL=en_US.UTF-8
-brew install -q postgresql@17 mysql@8.4 mariadb@11.4 pgbouncer > "$dir/brew.txt" 2>&1 || { tail -40 "$dir/brew.txt"; exit 1; }
+# MariaDB first: its first start reads the settings that MySQL puts down, and stops at them.
+brew install -q mariadb@11.4 postgresql@17 mysql@8.4 pgbouncer > "$dir/brew.txt" 2>&1 || { tail -40 "$dir/brew.txt"; exit 1; }
 postgres=$(brew --prefix postgresql@17)/bin mysql=$(brew --prefix mysql@8.4)/bin maria=$(brew --prefix mariadb@11.4)/bin
 # Only for these servers, which nobody else can reach. Its signs are ones that often break connection strings.
 password='Zx9-very%secret'
