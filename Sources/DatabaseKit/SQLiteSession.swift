@@ -27,7 +27,8 @@ final class SQLiteSession: DatabaseSession, @unchecked Sendable {
     private init(_ handle: OpaquePointer) { self.handle = handle }
     deinit { sqlite3_close_v2(handle) }
 
-    static func open(_ path: String) throws -> SQLiteSession {
+    /// Without its rules, only the way the file is opened protects it. That's for a test of just that.
+    static func open(_ path: String, withRules: Bool = true) throws -> SQLiteSession {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let handle else {
             sqlite3_close_v2(handle)
@@ -46,6 +47,7 @@ final class SQLiteSession: DatabaseSession, @unchecked Sendable {
             // The first read of the file, which finds out whether it's a database at all.
             _ = try session.rows("SELECT count(*) FROM sqlite_master", 1, 100)
         } catch { throw DatabaseProblem(.connection, "The file isn't an SQLite database the app can read. \(error.localizedDescription)") }
+        guard withRules else { return session }
         // After the app's own settings, nothing but reading.
         sqlite3_set_authorizer(handle, { context, action, first, second, _, _ in
             SQLiteSession.allows(action, first.map { String(cString: $0) } ?? "", second.map { String(cString: $0) } ?? "",

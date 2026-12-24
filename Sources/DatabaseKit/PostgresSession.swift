@@ -45,7 +45,16 @@ final class PostgresSession: DatabaseSession {
         // Through SSH the address is this Mac, but the certificate is for the server.
         if place.host != target.host, !isAddress(target.host) { configuration.options.tlsServerName = target.host }
         configuration.options.additionalStartupParameters = [("client_encoding", "UTF8"), ("application_name", "Personal Assistant")] + settings
-        return try await PostgresConnection.connect(on: MultiThreadedEventLoopGroup.singleton.any(), configuration: configuration, id: 1, logger: quiet)
+        let settled = configuration
+        let opening = Task { try await PostgresConnection.connect(on: MultiThreadedEventLoopGroup.singleton.any(), configuration: settled, id: 1, logger: quiet) }
+        // The library's own limit ends when the server takes the call. One that says nothing after that would be waited for without end.
+        do { return try await Deadline.run(12) { try await opening.value } } catch {
+            // One that comes through after all isn't kept.
+            opening.cancel()
+            Task { try? await opening.value.close() }
+            let reason: any Error = error is Deadline.Passed ? ChannelError.connectTimeout(.seconds(12)) : error
+            throw reason
+        }
     }
 
     private static func tls(_ target: DatabaseTarget) throws -> PostgresConnection.Configuration.TLS {

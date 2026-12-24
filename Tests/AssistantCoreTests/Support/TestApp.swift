@@ -222,7 +222,7 @@ final class TestApp: @unchecked Sendable {
         let old = assistant, next = base.appendingPathComponent("data-\(copies)", isDirectory: true)
         try FileManager.default.createDirectory(at: next, withIntermediateDirectories: true)
         try old.store.database.backUp(to: next.appendingPathComponent("assistant.sqlite"))
-        for folder in ["runs", "requests", "worktrees", "guides", "meetings", "empty"] {
+        for folder in ["runs", "requests", "worktrees", "guides", "meetings", "empty", "databases"] {
             try FileManager.default.createSymbolicLink(
                 at: next.appendingPathComponent(folder), withDestinationURL: root.appendingPathComponent(folder))
         }
