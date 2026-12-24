@@ -61,7 +61,9 @@ public struct ReadResult: Sendable, Equatable {
 public struct DatabaseCheck: Sendable, Equatable {
     public var version: String
     public var canWrite: Bool?
-    public init(version: String, canWrite: Bool?) { self.version = version; self.canWrite = canWrite }
+    /// Of the connection to the server itself. Nil for a file.
+    public var isEncrypted: Bool?
+    public init(version: String, canWrite: Bool?, isEncrypted: Bool? = nil) { self.version = version; self.canWrite = canWrite; self.isEncrypted = isEncrypted }
 }
 
 /// The tables of a database, without any row.
@@ -129,6 +131,11 @@ public protocol DatabaseReading: Sendable {
               hides: @escaping @Sendable (String) -> Bool) async throws -> ReadResult
     func close(_ key: RowID) async
     func closeAll() async
+    /// Where notes go about programs that a connection needs, such as ssh, so that none of them outlives the app for long.
+    func keepNotes(in folder: URL)
+}
+extension DatabaseReading {
+    public func keepNotes(in folder: URL) {}
 }
 
 /// A limit on how long something is waited for, whatever the thing itself does. A dead network answers nothing, not even a stop.

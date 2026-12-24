@@ -49,16 +49,34 @@ enum DatabaseWords {
         return link.port.map { "\(link.host), port \($0)" } ?? link.host
     }
 
-    static func writeWarning(for link: DatabaseLink) -> String {
-        link.kind == .sqlite ? "This file can also be written to" : "The user \(link.user.isEmpty ? "in the string" : link.user) could also change data"
+    /// How safe the way to the server is. Nil for a file, and until it has been tested.
+    static func way(of link: DatabaseLink) -> String? {
+        guard link.kind != .sqlite, let isEncrypted = link.isEncrypted else { return nil }
+        if isEncrypted { return "Encrypted" }
+        return link.isExposed ? "Not encrypted" : link.sshHost != nil ? "Encrypted by SSH" : "Not encrypted, and it stays on this Mac"
     }
-    static let writeDetail = "The app reads only, in a read-only session. A user that can't write at all is safer still."
+    static let exposed = "This connection isn't encrypted"
+    static let exposedDetail = "The password and every row could be read by others on the way. Ask for a server with encryption and add sslmode=require to the string, or connect through SSH."
+
+    static func writeWarning(for link: DatabaseLink) -> String {
+        let user = link.user.isEmpty ? "in the string" : link.user
+        return link.canWrite == nil ? "The app can't tell whether the user \(user) could also change data" : "The user \(user) could also change data"
+    }
+    static let writeDetail = "The app only reads, but its own checks can have a fault. Only a user that can't write is a real wall, so connect with one, above all for a live database."
+    /// Said only where there's a server with users, and the user isn't known to be one that can't write.
+    static func needsWarning(_ link: DatabaseLink) -> Bool { link.kind != .sqlite && link.canWrite != false }
 
     /// Which columns are left out in every project. The words are the ones that the look-ups themselves go by.
     static let alwaysHidden = "What's in a column with one of these words in its name never leaves the database: \(HiddenColumns.names.joined(separator: ", "))."
 }
 
 extension Lookup {
+    /// "Read today, 14:05." and, when it's so, that the rows are another database's than the one that's connected now.
+    func readWords(connected link: DatabaseLink?) -> String {
+        [ranAt.map { "Read \(When.words($0).inSentence)." },
+         isElsewhere(than: link) ? "From another database than the one that's connected now: \(source ?? "")." : nil].compactMap { $0 }.joined(separator: " ")
+    }
+
     /// How a look-up reads in a list.
     var headline: String {
         let what = why.isEmpty ? "one query" : why
@@ -107,7 +125,14 @@ struct DatabaseFindings: Equatable {
     var failed: [Lookup] = []
 
     var isEmpty: Bool { groups.isEmpty && others.isEmpty }
-    var readAt: Date? { (groups.compactMap(\.lookup) + others).compactMap(\.ranAt).max() }
+    private var shown: [Lookup] { groups.compactMap(\.lookup) + others }
+
+    /// Where the rows below come from. When each was read stands under it.
+    func words(connected link: DatabaseLink?) -> String {
+        let old = shown.filter { $0.isElsewhere(than: link) }.count
+        if old > 0 { return old == shown.count ? "Read from another database than the one that's connected now." : "Some of this was read from another database than the one that's connected now." }
+        return "Read\(link.map { " from \(DatabaseWords.name(of: $0))" } ?? "") while the report was written. It may have changed since."
+    }
 
     init(_ findings: [ReportBody.DataFinding], lookups: [Lookup]) {
         // Two findings from one look-up share its table.

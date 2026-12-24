@@ -13,20 +13,47 @@ protocol DatabaseSession: Sendable {
     func close()
 }
 
+/// A random mark in a comment of each statement. Behind a pooler or an address for several servers, the number of a connection can
+/// be someone else's by the time a stop arrives. The mark says whose statement it is.
+final class StatementMark: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = ""
+    /// Starts a new one, for one look-up.
+    func renew() -> String {
+        let mark = "personal-assistant-\(newID())"
+        lock.withLock { value = mark }
+        return mark
+    }
+    func on(_ sql: String) -> String {
+        let mark = lock.withLock { value }
+        return mark.isEmpty ? sql : "/* \(mark) */ \(sql)"
+    }
+}
+
 /// Reads PostgreSQL, MySQL, MariaDB and SQLite databases, and only reads. Each project has one connection at a time, which is
 /// closed after two idle minutes.
 public actor DatabaseReader: DatabaseReading {
     private var lines: [RowID: Line] = [:]
     private let idleSeconds: Double
     private let ssh: String
+    private let notes = Notes()
+
+    /// The folder for notes about ssh, once it's known.
+    fileprivate final class Notes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var folder: URL?
+        var place: URL? { get { lock.withLock { folder } } set { lock.withLock { folder = newValue } } }
+    }
 
     public init() { self.init(idleSeconds: 120) }
     /// Tests change the wait, and the program that stands for ssh.
     init(idleSeconds: Double, ssh: String = "/usr/bin/ssh") { self.idleSeconds = idleSeconds; self.ssh = ssh }
 
+    public nonisolated func keepNotes(in folder: URL) { notes.place = folder }
+
     private func line(_ key: RowID) -> Line {
         if let line = lines[key] { return line }
-        let line = Line(idleSeconds: idleSeconds, ssh: ssh)
+        let line = Line(idleSeconds: idleSeconds, ssh: ssh, notes: notes)
         lines[key] = line
         return line
     }
@@ -62,25 +89,33 @@ public actor DatabaseReader: DatabaseReading {
 private actor Line {
     private let idleSeconds: Double
     private let ssh: String
+    private let notes: DatabaseReader.Notes
     private var target: DatabaseTarget?
     private var session: (any DatabaseSession)?
     private var tunnel: Tunnel?
     private var last: Task<Void, Never>?
+    /// How to stop each question that's asked or waits its turn.
+    private var stops: [Int: @Sendable () -> Void] = [:]
     private var usedAt = Date()
-    private var turn = 0
+    /// Goes up when a question begins and when it ends, so a wait that began before it closes nothing under it.
+    private var turn = 0, asked = 0
     private var isClosed = false
     /// Statements that are being stopped on the server.
     private var leaving: [Int: Task<Void, Never>] = [:]
 
-    init(idleSeconds: Double, ssh: String) { self.idleSeconds = idleSeconds; self.ssh = ssh }
+    init(idleSeconds: Double, ssh: String, notes: DatabaseReader.Notes) { self.idleSeconds = idleSeconds; self.ssh = ssh; self.notes = notes }
 
     var isOpen: Bool { session?.isOpen == true }
 
     func run<T: Sendable>(_ target: DatabaseTarget, seconds: Double, _ work: @escaping @Sendable (any DatabaseSession) async throws -> T) async throws -> T {
         let before = last
+        asked += 1
+        let number = asked
         let task = Task { () async throws -> T in
+            defer { self.stops[number] = nil }
             await before?.value
             try Task.checkCancellation()
+            self.turn += 1
             let session = try await self.ready(target)
             let inner = Task.detached { try await work(session) }
             do {
@@ -100,10 +135,12 @@ private actor Line {
             }
         }
         last = Task { _ = await task.result }
+        stops[number] = { task.cancel() }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     private func ready(_ wanted: DatabaseTarget) async throws -> any DatabaseSession {
+        if isClosed { throw CancellationError() }
         if let session, target == wanted, session.isOpen {
             // A connection that sat for a while may be gone without a word, after a change of network for example.
             if Date().timeIntervalSince(usedAt) < 15 { return session }
@@ -112,9 +149,15 @@ private actor Line {
         drop()
         var place = (host: wanted.host, port: wanted.port)
         if let host = wanted.sshHost {
-            let opened = try await Tunnel.open(through: host, to: place, program: ssh)
-            tunnel = opened
-            place = ("127.0.0.1", opened.port)
+            let opening = try Tunnel.start(through: host, to: place, program: ssh, notes: notes.place)
+            // Kept before it's through, so that closing reaches it.
+            tunnel = opening
+            do { try await opening.ready() } catch {
+                opening.close()
+                drop()
+                throw isClosed ? CancellationError() : error
+            }
+            place = ("127.0.0.1", opening.port)
         }
         do {
             let opened: any DatabaseSession = switch wanted.kind {
@@ -127,7 +170,7 @@ private actor Line {
             target = wanted
             return opened
         } catch {
-            let words: any Error = tunnel?.isOpen == false ? DatabaseProblem(.connection, "The SSH connection through \(wanted.sshHost ?? "the host") ended.") : error
+            let words: any Error = isClosed ? CancellationError() : tunnel?.isOpen == false ? DatabaseProblem(.connection, "The SSH connection through \(wanted.sshHost ?? "the host") ended.") : error
             drop()
             throw words
         }
@@ -165,7 +208,13 @@ private actor Line {
     /// Comes back when nothing of it is left on the server, or after a few seconds.
     func close() async {
         isClosed = true
+        for stop in stops.values { stop() }
+        let way = tunnel
+        // Still on its way to the server, so there's nothing to stop there.
+        if session == nil { drop() }
+        if let last { _ = try? await Deadline.run(3) { await last.value } }
         for task in leaving.values { await task.value }
         drop()
+        if let way { _ = try? await Deadline.run(1.5) { await way.ended() } }
     }
 }

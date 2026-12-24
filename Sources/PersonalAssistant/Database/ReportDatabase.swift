@@ -63,13 +63,14 @@ struct DatabaseNow: View {
             FailedLookups(lookups: findings.failed)
             if !findings.others.isEmpty { others }
         }
+        .environment(\.connectedDatabase, link)
         .onChange(of: wanted, initial: true) { if findings.others.contains(where: { $0.label == wanted }) { showsOthers = true } }
     }
 
     private var head: some View {
         VStack(alignment: .leading, spacing: 6) {
             MainAndActions {
-                Text(verbatim: "Read \(findings.readAt.map { When.words($0).inSentence } ?? "when the report was written")\(link.map { " from \(DatabaseWords.name(of: $0))" } ?? "").")
+                Text(verbatim: findings.words(connected: link))
                     .font(.control).foregroundStyle(Theme.second).fixedSize(horizontal: false, vertical: true)
                 if link != nil {
                     Button(action: lookAgain) { Label(again.isLooking ? "Looking…" : "Look again", systemImage: "arrow.clockwise") }.buttonStyle(.small)
@@ -124,6 +125,9 @@ private struct ChangedSince: View {
         let changes = RowChanges(difference)
         VStack(alignment: .leading, spacing: 8) {
             Label("This has changed since", systemImage: "arrow.triangle.2.circlepath").font(.controlStrong)
+            if difference.isElsewhere {
+                Text("Another database is connected now, so these may be other rows and not later ones.").font(.control).fixedSize(horizontal: false, vertical: true)
+            }
             PointList(points: changes.words)
             if difference.now.state == .done { LookupRows(lookup: difference.now, marked: changes.marked) }
         }

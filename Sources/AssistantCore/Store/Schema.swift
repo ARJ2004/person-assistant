@@ -2,7 +2,7 @@ import Foundation
 
 /// Numbered steps. A step is never edited once it has been released: add a new one.
 enum Schema {
-    static let steps: [String] = [first, databases, speech]
+    static let steps: [String] = [first, databases, speech, lookupSources]
 
     static func migrate(_ database: Database, backupFolder: URL?, steps: [String] = Schema.steps) throws {
         let current = try database.query("PRAGMA user_version").first?.int("user_version") ?? 0
@@ -20,6 +20,12 @@ enum Schema {
             }
         }
     }
+
+    /// Version 0.2.0. Which database a look-up was asked of, and whether the way to it is encrypted.
+    private static let lookupSources = """
+    ALTER TABLE lookup ADD COLUMN source TEXT;
+    ALTER TABLE project_database ADD COLUMN is_encrypted INTEGER;
+    """
 
     /// Version 0.2.0. Corrections of a meeting's text, the words a project expects in calls, and the new speech model for those
     /// who never picked another one than the old default.

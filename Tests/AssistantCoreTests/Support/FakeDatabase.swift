@@ -15,7 +15,7 @@ final class FakeDatabase: DatabaseReading, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [(words: String, result: ReadResult)] = []
     private var trouble: (any Error)?
-    private var gate: String?
+    private var gate: String?, checkGate: String?, isEncrypted: Bool? = true
     private var seen: [String] = [], targets: [DatabaseTarget] = [], stops = 0, closings: [RowID] = []
 
     /// What a query that holds these words gets. Anything else gets no rows.
@@ -28,6 +28,9 @@ final class FakeDatabase: DatabaseReading, @unchecked Sendable {
     func fail(_ error: (any Error)?) { lock.withLock { trouble = error } }
     /// Queries wait until this file is there.
     func hold(at path: String?) { lock.withLock { gate = path } }
+    /// Trying a connection waits until this file is there.
+    func holdChecks(at path: String?) { lock.withLock { checkGate = path } }
+    func encrypts(_ value: Bool?) { lock.withLock { isEncrypted = value } }
     var asked: [String] { lock.withLock { seen } }
     var reachedWith: [DatabaseTarget] { lock.withLock { targets } }
     var stopped: Int { lock.withLock { stops } }
@@ -38,7 +41,8 @@ final class FakeDatabase: DatabaseReading, @unchecked Sendable {
     }
     func check(_ target: DatabaseTarget, key: RowID) async throws -> DatabaseCheck {
         try reach(target)
-        return DatabaseCheck(version: "16.4", canWrite: true)
+        while let path = lock.withLock({ checkGate }), !FileManager.default.fileExists(atPath: path) { try await Task.sleep(for: .milliseconds(5)) }
+        return DatabaseCheck(version: "16.4", canWrite: true, isEncrypted: lock.withLock { isEncrypted })
     }
     func outline(_ target: DatabaseTarget, key: RowID) async throws -> DatabaseOutline {
         try reach(target)

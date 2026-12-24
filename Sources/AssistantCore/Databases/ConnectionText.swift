@@ -139,18 +139,18 @@ enum ConnectionText {
         if target.user.isEmpty, target.kind == .postgres, ["localhost", "127.0.0.1", "::1"].contains(target.host) { target.user = NSUserName() }
         if target.password?.isEmpty == true { target.password = nil }
         guard !target.user.isEmpty else { throw AssistantError("The connection string has no user name.") }
-        guard options["sslcert"] == nil, options["sslkey"] == nil else {
+        guard !["sslcert", "ssl-cert", "ssl_cert", "sslkey", "ssl-key", "ssl_key"].contains(where: { options[$0] != nil }) else {
             throw AssistantError("This string signs in with a certificate of its own, and the app can't do that yet. Use a user with a password.")
         }
-        target.tls = tls(options, isJava: isJava)
-        target.rootCertificate = (options["sslrootcert"] ?? options["ssl-ca"] ?? options["sslca"]).flatMap {
-            $0.isEmpty || $0 == "system" ? nil : ($0 as NSString).expandingTildeInPath
-        }
+        target.tls = try tls(options, target.kind, isJava: isJava)
+        let certificate = options["sslrootcert"] ?? options["ssl-ca"] ?? options["ssl_ca"] ?? options["sslca"]
+        target.rootCertificate = certificate.flatMap { $0.isEmpty || $0 == "system" ? nil : ($0 as NSString).expandingTildeInPath }
         if let file = target.rootCertificate, !FileManager.default.isReadableFile(atPath: file) {
             throw AssistantError("The certificate file that the string names isn't there, or can't be read.")
         }
         // As with libpq, a certificate to check against is a wish to check.
-        if target.rootCertificate != nil, target.tls == .require { target.tls = .checkAuthority }
+        if target.rootCertificate != nil, target.tls == .require || (target.kind == .mysql && target.tls == .prefer) { target.tls = .checkAuthority }
+        if certificate == "system", target.tls != .off { target.tls = .checkAll }
         if target.kind == .postgres {
             let path = options["currentschema"] ?? options["schema"] ?? options["search_path"]
                 ?? options["options"]?.firstMatch(of: /search_path(?:=|\s+)([A-Za-z0-9_,$]+)/).map { String($0.1) }
@@ -159,25 +159,54 @@ enum ConnectionText {
         return target
     }
 
-    private static func tls(_ options: [String: String], isJava: Bool) -> DatabaseTarget.TLS {
-        func isOn(_ name: String) -> Bool? { options[name].map { $0.isEmpty || ["true", "1", "yes", "on"].contains($0.lowercased()) } }
-        if let mode = (options["sslmode"] ?? options["ssl-mode"] ?? options["ssl_mode"])?.lowercased().replacingOccurrences(of: "_", with: "-") {
-            switch mode {
-            case "disable", "disabled": return .off
-            case "require", "required", "no-verify": return .require
-            case "verify-ca": return .checkAuthority
-            case "verify-full", "verify-identity": return .checkAll
-            default: return .prefer
-            }
+    /// How sure of the server the string wants to be. A value the app doesn't know is refused, because going on without
+    /// encryption, or without the check, would be the opposite of what was asked for.
+    private static func tls(_ options: [String: String], _ kind: DatabaseKind, isJava: Bool) throws -> DatabaseTarget.TLS {
+        /// Nil when the option isn't there.
+        func isOn(_ name: String) throws -> Bool? {
+            guard let value = options[name]?.lowercased() else { return nil }
+            guard let known = switches[value] else { throw unknownValue(of: name) }
+            return known
         }
-        if options["sslaccept"]?.lowercased() == "strict" { return .checkAll }
-        if isOn("verifyservercertificate") == true { return .checkAll }
-        if isOn("requiressl") == true { return .require }
-        if let wanted = isOn("ssl") ?? isOn("usessl") ?? isOn("tls") {
+        for name in ["sslmode", "ssl-mode", "ssl_mode"] {
+            guard let value = options[name] else { continue }
+            guard let mode = modes[plain(value)] else { throw unknownValue(of: name) }
+            return mode
+        }
+        if let value = options["sslaccept"]?.lowercased() {
+            guard ["strict", "accept_invalid_certs"].contains(value) else { throw unknownValue(of: "sslaccept") }
+            if value == "strict" { return .checkAll }
+        }
+        for name in ["verifyservercertificate", "ssl-verify-server-cert", "ssl_verify_identity"] { if try isOn(name) == true { return .checkAll } }
+        if try isOn("ssl_verify_cert") == true { return .checkAuthority }
+        if try isOn("requiressl") == true { return .require }
+        for name in ["ssl", "usessl", "tls"] {
+            guard let value = options[name] else { continue }
+            if value.hasPrefix("{") { return try json(value, kind, name) }
             // PostgreSQL's Java driver checks everything when ssl is on. Others only encrypt.
-            return wanted ? (isJava && options["ssl"] != nil && options["sslfactory"] == nil ? .checkAll : .require) : .off
+            if let isOn = switches[value.lowercased()] { return !isOn ? .off : isJava && name == "ssl" && options["sslfactory"] == nil ? .checkAll : .require }
+            guard let mode = modes[plain(value)] else { throw unknownValue(of: name) }
+            return mode
         }
         return .prefer
+    }
+
+    private static let switches = ["": true, "true": true, "1": true, "yes": true, "on": true, "false": false, "0": false, "no": false, "off": false]
+    private static let modes: [String: DatabaseTarget.TLS] = [
+        "disable": .off, "disabled": .off, "allow": .prefer, "prefer": .prefer, "preferred": .prefer, "require": .require, "required": .require, "no-verify": .require,
+        "skip-verify": .require, "trust": .require, "verify-ca": .checkAuthority, "verify-full": .checkAll, "verify-identity": .checkAll]
+    private static func plain(_ value: String) -> String { value.lowercased().replacingOccurrences(of: "_", with: "-") }
+    private static func unknownValue(of name: String) -> AssistantError {
+        AssistantError("The app doesn't know the value of \(name) in this string, so it didn't connect. Use sslmode=require to encrypt, "
+                       + "sslmode=verify-full to also check the server, or sslmode=disable for neither.")
+    }
+
+    /// The options that Node's drivers take, such as {"rejectUnauthorized":true}. They always encrypt.
+    private static func json(_ text: String, _ kind: DatabaseKind, _ name: String) throws -> DatabaseTarget.TLS {
+        guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)), let settings = value as? [String: Any] else { throw unknownValue(of: name) }
+        guard settings["rejectUnauthorized"] as? Bool == true else { return .require }
+        // MySQL's driver checks who signed the certificate, and the host only when asked.
+        return kind == .mysql && settings["verifyIdentity"] as? Bool != true ? .checkAuthority : .checkAll
     }
 
     private static func number(_ text: String) throws -> Int {

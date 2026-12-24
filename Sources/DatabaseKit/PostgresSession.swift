@@ -9,10 +9,12 @@ final class PostgresSession: DatabaseSession {
     private let connection: PostgresConnection
     private let target: DatabaseTarget
     private let place: (host: String, port: Int)
+    private let isEncrypted: Bool
+    private let mark = StatementMark()
     private static let quiet = Logger(label: "database") { _ in SwiftLogNoOpLogHandler() }
 
     private init(_ connection: PostgresConnection, _ target: DatabaseTarget, _ place: (host: String, port: Int)) {
-        self.connection = connection; self.target = target; self.place = place
+        self.connection = connection; self.target = target; self.place = place; isEncrypted = target.tls != .off
     }
 
     var isOpen: Bool { !connection.isClosed }
@@ -22,13 +24,25 @@ final class PostgresSession: DatabaseSession {
     // MARK: Connecting
 
     static func open(_ target: DatabaseTarget, at place: (host: String, port: Int)) async throws -> PostgresSession {
+        var wanted = target
+        // Encrypted when the server can. Asked for in two steps, so that the app knows what it got.
+        if target.tls == .prefer { wanted.tls = .require }
+        do {
+            do { return try await opened(wanted, place) } catch let error as PSQLError where target.tls == .prefer && error.code == .sslUnsupported {
+                wanted.tls = .off
+                return try await opened(wanted, place)
+            }
+        } catch { throw problem(error, target) }
+    }
+
+    private static func opened(_ target: DatabaseTarget, _ place: (host: String, port: Int)) async throws -> PostgresSession {
         do {
             // Read-only from the first moment. A pooler such as PgBouncer refuses settings here, because it shares its connections.
             // There the transaction alone keeps to reading, and nothing is set that another user of the pool could get.
             return PostgresSession(try await connect(target, place, settings: [("default_transaction_read_only", "on"), ("statement_timeout", "30000")]), target, place)
         } catch let error as PSQLError where refusesSettings(error) {
-            do { return PostgresSession(try await connect(target, place, settings: []), target, place) } catch { throw problem(error, target) }
-        } catch { throw problem(error, target) }
+            return PostgresSession(try await connect(target, place, settings: []), target, place)
+        }
     }
 
     private static func refusesSettings(_ error: PSQLError) -> Bool {
@@ -73,7 +87,7 @@ final class PostgresSession: DatabaseSession {
     @discardableResult
     private func rows(_ sql: String) async throws -> [[String?]] {
         var result: [[String?]] = []
-        for try await row in try await connection.query(PostgresQuery(unsafeSQL: sql), logger: Self.quiet) { result.append(Self.texts(row)) }
+        for try await row in try await connection.query(PostgresQuery(unsafeSQL: mark.on(sql)), logger: Self.quiet) { result.append(Self.texts(row)) }
         return result
     }
     private static func texts(_ row: PostgresRow) -> [String?] {
@@ -83,6 +97,7 @@ final class PostgresSession: DatabaseSession {
 
     /// Everything in `work` is one read-only transaction. When the task is cancelled, the statement is stopped on the server too.
     private func reading<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let mark = mark.renew()
         do {
             try await rows("BEGIN TRANSACTION READ ONLY")
             // For this transaction only, so nothing is left behind in a shared connection.
@@ -93,7 +108,7 @@ final class PostgresSession: DatabaseSession {
                                        + settings.map { "pg_catalog.set_config('\($0.0)', \(Self.quoted($0.1)), true)" }.joined(separator: ", "))
             guard let process = first.first?.first.flatMap({ $0 }).flatMap({ Int32($0) }) else { throw DatabaseProblem(.connection, "The server gave an answer the app doesn't know.") }
             let result = try await withTaskCancellationHandler { try await work() } onCancel: {
-                Task.detached { await self.stop(process) }
+                Task.detached { await Self.stop(process, mark, self.target, self.place) }
             }
             try await rows("ROLLBACK")
             return result
@@ -103,12 +118,24 @@ final class PostgresSession: DatabaseSession {
         }
     }
 
-    /// PostgreSQL takes the wish to stop a statement on another connection.
-    private func stop(_ process: Int32) async {
-        let target = target, place = place
+    /// PostgreSQL takes the wish to stop a statement on another connection. That one may end up at another server, or the number
+    /// may have gone to someone else, so only a statement with this look-up's own mark is stopped.
+    static func stop(_ process: Int32, _ mark: String, _ target: DatabaseTarget, _ place: (host: String, port: Int)) async {
         _ = try? await Deadline.run(2.5) {
-            let other = try await Self.connect(target, place, settings: [])
-            do { for try await _ in try await other.query(PostgresQuery(unsafeSQL: "SELECT pg_catalog.pg_cancel_backend(\(process))::text"), logger: Self.quiet) {} } catch {}
+            let other = try await connect(target, place, settings: [])
+            let words = """
+                SELECT pg_catalog.pg_cancel_backend(pid)::text FROM pg_catalog.pg_stat_activity WHERE pid = \(process)
+                  AND pid <> pg_catalog.pg_backend_pid() AND state = 'active' AND pg_catalog.strpos(query, \(quoted(mark))) > 0
+                """
+            do {
+                // The wish can be there before the statement is.
+                for _ in 0..<8 {
+                    var count = 0
+                    for try await _ in try await other.query(PostgresQuery(unsafeSQL: words), logger: quiet) { count += 1 }
+                    if count > 0 { break }
+                    try await Task.sleep(for: .milliseconds(200))
+                }
+            } catch {}
             try? await other.close()
         }
     }
@@ -122,7 +149,7 @@ final class PostgresSession: DatabaseSession {
 
     /// SHOW and EXPLAIN can't stand inside another query. They bring back text, and never a table's rows.
     private func plain(_ sql: String, _ limits: ReadLimits) async throws -> ReadResult {
-        let answer = try await connection.query(PostgresQuery(unsafeSQL: sql), logger: Self.quiet)
+        let answer = try await connection.query(PostgresQuery(unsafeSQL: mark.on(sql)), logger: Self.quiet)
         let columns = answer.columns.map { ReadResult.Column(name: $0.name) }
         var rows: [[String?]] = []
         for try await row in answer { if rows.count <= limits.rows { rows.append(Self.texts(row).map { $0.map { String($0.prefix(limits.cellCharacters + 1)) } }) } }
@@ -131,7 +158,7 @@ final class PostgresSession: DatabaseSession {
 
     private func wrapped(_ sql: String, _ limits: ReadLimits) async throws -> ReadResult {
         // First only its shape, which runs nothing. Two statements can't be sent this way.
-        let shape = try await connection.query(PostgresQuery(unsafeSQL: "SELECT * FROM (\n\(sql)\n) AS looked_up LIMIT 0"), logger: Self.quiet)
+        let shape = try await connection.query(PostgresQuery(unsafeSQL: mark.on("SELECT * FROM (\n\(sql)\n) AS looked_up LIMIT 0")), logger: Self.quiet)
         let found = Array(shape.columns)
         for try await _ in shape {}
         guard !found.isEmpty else { throw DatabaseProblem(.query, "The query brings back no columns.") }
@@ -180,7 +207,7 @@ final class PostgresSession: DatabaseSession {
                     OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                       WHERE c.relkind IN ('r', 'p') AND \(Self.ownSchemas) AND pg_catalog.has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE'))))::text
                 """).first ?? []
-            return DatabaseCheck(version: row.first.flatMap { $0 } ?? "", canWrite: row.count > 1 ? row[1].map { $0 == "true" } : nil)
+            return DatabaseCheck(version: row.first.flatMap { $0 } ?? "", canWrite: row.count > 1 ? row[1].map { $0 == "true" } : nil, isEncrypted: self.isEncrypted)
         }
     }
 
