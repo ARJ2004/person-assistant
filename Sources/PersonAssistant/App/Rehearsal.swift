@@ -7,6 +7,10 @@ import SwiftUI
 struct Rehearsal {
     let length: TimeInterval
     let part: String
+    static let fraction: CGFloat = {
+        let list = CommandLine.arguments
+        return list.firstIndex(of: "--fraction").flatMap { Double(list[$0 + 1]) }.map { CGFloat($0) } ?? 0
+    }()
 
     static func fromArguments() -> Rehearsal? {
         let list = CommandLine.arguments
@@ -20,8 +24,10 @@ struct Rehearsal {
     func begin(_ model: AppModel) {
         Task {
             try? await Task.sleep(for: .seconds(1.5))
+            if has("window") { MainWindowOpener.open(); try? await Task.sleep(for: .seconds(1)) }
             let main = NSApp.windows.first { $0.title == "Person Assistant" }
             if !has("window") { main?.close() }
+            print("scale \(NSScreen.main?.backingScaleFactor ?? 0), main window \(main?.isVisible ?? false)")
             let places: [(CGFloat, CGFloat)] = [(0.9, 1), (0.5, 0.5), (0, 0.02), (0.703, 0.301), (1, 0)]
             await model.recorder.rehearse(for: length) { step in
                 if has("window"), let main {
