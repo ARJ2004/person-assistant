@@ -34,6 +34,9 @@ final class CallWatchTests: XCTestCase {
         XCTAssertEqual(take(&watch, .started(other), offered: browser), .nothing, "One offer at a time")
         XCTAssertEqual(take(&watch, .stopped(other), offered: browser), .nothing)
         XCTAssertEqual(take(&watch, .stopped(browser), offered: browser), .withdraw)
+        _ = take(&watch, .started(browser))
+        _ = take(&watch, .started(other), offered: browser)
+        XCTAssertEqual(take(&watch, .stopped(browser), offered: browser), .offer(other), "The call behind it gets its turn")
     }
 
     func testOnlyTheRecordedCallEndsARecording() {
@@ -73,10 +76,27 @@ final class RecordingAdviceTests: XCTestCase {
 
     func testAMutedMicrophoneAndALostTrackAreBothTold() {
         let lost = TrackStatus(state: .unavailable("It was unplugged."), level: 0, hasHeardSound: true)
-        XCTAssertEqual(RecordingAdvice.list(for: status(silent: [.microphone])), [.microphoneSilent])
+        let never = TrackStatus(state: .recording, level: 0, hasHeardSound: false, quietFor: 6)
+        XCTAssertEqual(RecordingAdvice.list(for: status(mic: never, silent: [.microphone])), [.microphoneSilent])
+        func worked(quietFor time: Double) -> TrackStatus { TrackStatus(state: .recording, level: 0, hasHeardSound: true, quietFor: time) }
+        XCTAssertEqual(RecordingAdvice.list(for: status(mic: worked(quietFor: 30), silent: [.microphone])), [], "Some headsets are silent while one listens")
+        XCTAssertEqual(RecordingAdvice.list(for: status(mic: worked(quietFor: 130), silent: [.microphone])), [.microphoneSilent])
         let list = RecordingAdvice.list(for: status(mic: lost, silent: [.microphone]))
         XCTAssertEqual(list, [.unavailable(.microphone, "It was unplugged.")])
         XCTAssertTrue(list[0].text.contains("It was unplugged."))
+    }
+}
+
+final class TrialLineTests: XCTestCase {
+    func testEachResultSaysWhatToDo() {
+        let good = TrialLine.list(for: RecordingCheck(microphone: .heard, call: .heard), hadSound: true)
+        XCTAssertTrue(good.allSatisfy { $0.isGood && $0.settings == nil })
+        let refused = TrialLine.list(for: RecordingCheck(microphone: .silent, call: .silent), hadSound: true)
+        XCTAssertTrue(refused.allSatisfy { !$0.isGood && $0.settings != nil })
+        XCTAssertTrue(refused[1].text.contains("Screen & System Audio Recording"))
+        XCTAssertFalse(TrialLine.list(for: RecordingCheck(microphone: .heard, call: .silent), hadSound: false)[1].text.contains("Allow"),
+                       "Silence proves nothing when nothing was played")
+        XCTAssertTrue(TrialLine.list(for: RecordingCheck(microphone: .unavailable("Unplugged."), call: .heard), hadSound: true)[0].text.contains("Unplugged."))
     }
 }
 

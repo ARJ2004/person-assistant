@@ -44,6 +44,17 @@ final class PieceWriterTests: FolderTestCase {
         XCTAssertEqual(writer.pieces[1].startOffset, 9, accuracy: 0.002)
     }
 
+    /// A headset that gives twice as much sound as it says, until that is noticed.
+    func testTooMuchSoundDoesNotMakeTheRestLate() throws {
+        let writer = PieceWriter(folder: folder, track: .call, pieceLength: 5)
+        let block = Tone.samples(seconds: 0.1)
+        for index in 1...40 { try writer.append(block + block, endingAt: Double(index) / 10) }
+        for index in 41...200 { try writer.append(block, endingAt: Double(index) / 10) }
+        writer.closePiece()
+        XCTAssertEqual(try XCTUnwrap(writer.pieces.last).end, 20, accuracy: 0.31)
+        XCTAssertGreaterThan(writer.pieces.reduce(0) { $0 + $1.duration }, 23.9, "Nothing is thrown away")
+    }
+
     func testAnHourIsSmall() throws {
         let writer = PieceWriter(folder: folder, track: .call)
         try write(Tone.samples(seconds: 20), with: writer)

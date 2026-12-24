@@ -37,6 +37,9 @@ public actor Transcriber {
     private let makeSeparator: @Sendable (URL) async throws -> SpeakerSeparator
     private var loaded: (model: SpeechModel, engine: SpeechEngine)?
     private var isBusy = false
+    /// The whole track has to be in memory to tell speakers apart. Four hours take about 920 MB.
+    private static let longestSeparation: TimeInterval = 4 * 3_600
+    private static let smallMac: UInt64 = 12 * 1_024 * 1_024 * 1_024
 
     public init(store: SpeechModelStore) {
         self.init(
@@ -68,20 +71,21 @@ public actor Transcriber {
             let length = (recording.micPieces + recording.callPieces).reduce(0) { $0 + $1.duration }
             var meter = Meter(total: length, report: progress)
             let engine = try await engine(for: model, progress: progress)
+            var echo = EchoFinder()
             let microphone = try await segments(
                 of: recording.micPieces, track: .microphone, speaker: TranscriptMerger.you,
-                engine: engine, options: options, meter: &meter
+                engine: engine, options: options, meter: &meter, trace: &echo.microphone
             )
             var call = try await segments(
                 of: recording.callPieces, track: .call, speaker: TranscriptMerger.caller,
-                engine: engine, options: options, meter: &meter
+                engine: engine, options: options, meter: &meter, trace: &echo.call
             )
             if options.separatesSpeakers {
                 progress(SpeechProgress(stage: .separatingSpeakers, fraction: 0.95))
                 call = try await labelled(call, pieces: recording.callPieces)
             }
             progress(SpeechProgress(stage: .separatingSpeakers, fraction: 1))
-            return TranscriptMerger.merge(microphone: microphone, call: call)
+            return TranscriptMerger.merge(microphone: microphone, call: call) { echo.likeness(from: $0.start, to: $0.end) }
         }
     }
 
@@ -98,8 +102,9 @@ public actor Transcriber {
             let piece = RecordingPiece(url: file, startOffset: 0, duration: try AudioReader.duration(of: file))
             var meter = Meter(total: piece.duration, report: progress)
             let engine = try await engine(for: model, progress: progress)
+            var unused = LoudnessTrace()
             var found = try await segments(
-                of: [piece], track: .call, speaker: speaker, engine: engine, options: options, meter: &meter
+                of: [piece], track: .call, speaker: speaker, engine: engine, options: options, meter: &meter, trace: &unused
             )
             if options.separatesSpeakers { found = try await labelled(found, pieces: [piece]) }
             progress(SpeechProgress(stage: .transcribing, fraction: 1))
@@ -153,7 +158,8 @@ public actor Transcriber {
         speaker: String,
         engine: SpeechEngine,
         options: TranscriptionOptions,
-        meter: inout Meter
+        meter: inout Meter,
+        trace: inout LoudnessTrace
     ) async throws -> [SpokenSegment] {
         var chunker = SpeechChunker()
         var raw: [RawSegment] = []
@@ -164,6 +170,7 @@ public actor Transcriber {
             try AudioReader.read(piece) { samples in
                 try Task.checkCancellation()
                 chunks += chunker.add(samples, at: position)
+                trace.add(samples, at: position)
                 position += Double(samples.count) / SpeechAudio.sampleRate
             }
             for chunk in chunks {
@@ -196,6 +203,13 @@ public actor Transcriber {
     private func labelled(_ segments: [SpokenSegment], pieces: [RecordingPiece]) async throws -> [SpokenSegment] {
         guard segments.count > 1, store.isInstalled(.speakers) else { return segments }
         do {
+            let length = pieces.map(\.end).max() ?? 0
+            guard length <= Self.longestSeparation else { return segments }
+            if ProcessInfo.processInfo.physicalMemory < Self.smallMac, length > 1_200, let engine = loaded?.engine {
+                // The speech model and an hour of sound at once push a small Mac into swapping.
+                loaded = nil
+                await engine.unload()
+            }
             let separator = try await makeSeparator(store.location(of: .speakers))
             let turns = try await separator.turns(in: try wholeTrack(pieces))
             return TranscriptMerger.label(segments, with: turns)
@@ -208,6 +222,8 @@ public actor Transcriber {
     /// The track as one block, with silence where a piece is missing. An hour takes about 230 MB.
     private func wholeTrack(_ pieces: [RecordingPiece]) throws -> [Float] {
         var samples: [Float] = []
+        // Growing step by step would hold the track twice for a moment.
+        samples.reserveCapacity(Int((pieces.map(\.end).max() ?? 0) * SpeechAudio.sampleRate) + 16_000)
         for piece in pieces.sorted(by: { $0.startOffset < $1.startOffset }) {
             let start = Int(piece.startOffset * SpeechAudio.sampleRate)
             if start > samples.count {

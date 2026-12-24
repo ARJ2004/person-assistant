@@ -111,7 +111,7 @@ struct RecordingPane: View {
         VStack(alignment: .leading, spacing: 7) {
             if let stop = recorder.stopsAt {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("The call has ended. Recording stops in \(max(0, Int(stop.timeIntervalSince(context.date)))) seconds.").monospacedDigit()
+                    Text("The call seems to be over. Recording stops in \(max(0, Int(stop.timeIntervalSince(context.date)))) seconds.").monospacedDigit()
                 }
             } else { Text("The call seems to be over. Stop recording?") }
             WrappingRow(spacing: 6, lineSpacing: 6) {
@@ -142,7 +142,7 @@ private struct AdviceRow: View {
     }
 }
 
-private struct LevelRow: View {
+struct LevelRow: View {
     @Environment(AppModel.self) private var model
     let title: String, track: RecordingTrack, width: CGFloat
 

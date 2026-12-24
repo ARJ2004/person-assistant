@@ -1,6 +1,7 @@
 #include "MeetingKitRealtime.h"
 
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -159,4 +160,20 @@ OSStatus MKTapReaderIOProc(AudioObjectID device,
     }
     atomic_fetch_sub(&reader->running, 1);
     return noErr;
+}
+
+OSStatus MKUseOnlyLastInputStream(AudioObjectID device, AudioDeviceIOProcID procedure, uint32_t streams) {
+    if (streams < 2) { return noErr; }
+    UInt32 size = (UInt32)(offsetof(AudioHardwareIOProcStreamUsage, mStreamIsOn) + streams * sizeof(UInt32));
+    AudioHardwareIOProcStreamUsage *usage = calloc(1, size);
+    if (usage == NULL) { return kAudio_MemFullError; }
+    usage->mIOProc = (void *)procedure;
+    usage->mNumberStreams = streams;
+    usage->mStreamIsOn[streams - 1] = 1;
+    AudioObjectPropertyAddress address = {
+        kAudioDevicePropertyIOProcStreamUsage, kAudioObjectPropertyScopeInput, kAudioObjectPropertyElementMain
+    };
+    OSStatus status = AudioObjectSetPropertyData(device, &address, 0, NULL, size, usage);
+    free(usage);
+    return status;
 }

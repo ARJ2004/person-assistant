@@ -15,6 +15,10 @@ final class PieceWriter {
     /// A hole this long starts a new piece, so later speech keeps its place in time.
     private let longestGap: TimeInterval = 0.5
     private let longestDrift: TimeInterval = 0.1
+    /// More sound than time has passed: a device was faster than it said. What follows starts a new
+    /// piece in the right place, or the rest of the recording would be late against the other track.
+    private let longestLead: TimeInterval = 1.5
+    private let longestLeadBetweenPieces: TimeInterval = 0.3
 
     private(set) var pieces: [RecordingPiece] = []
     private var open: OpenPiece?
@@ -40,7 +44,10 @@ final class PieceWriter {
     func append(_ samples: [Float], endingAt end: TimeInterval) throws {
         guard !samples.isEmpty else { return }
         let heardFrom = end - Double(samples.count) / SpeechAudio.sampleRate
-        if let current = open, heardFrom - current.end > longestGap { closePiece() }
+        if let current = open {
+            let gap = heardFrom - current.end
+            if gap > longestGap || gap < -longestLead { closePiece() }
+        }
 
         var rest = samples[...]
         while !rest.isEmpty {
@@ -80,7 +87,9 @@ final class PieceWriter {
 
     private func startPiece(at heardFrom: TimeInterval) throws {
         // Two pieces that follow each other should meet exactly, unless the clocks have moved apart.
-        let start = pieces.last.map { heardFrom - $0.end > longestDrift ? heardFrom : $0.end } ?? heardFrom
+        let start = pieces.last.map { last in
+            (-longestLeadBetweenPieces...longestDrift).contains(heardFrom - last.end) ? last.end : heardFrom
+        } ?? heardFrom
         lastNumber += 1
         let name = PieceName(track: track, number: lastNumber, startOffset: start)
         let url = folder.appendingPathComponent(name.fileName)

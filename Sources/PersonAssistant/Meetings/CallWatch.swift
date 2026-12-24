@@ -40,11 +40,16 @@ struct CallWatch {
             using.removeAll { $0.bundleID == app.bundleID }
             dismissed.remove(app.bundleID)
             if isRecording { return recorded?.bundleID == app.bundleID ? .ended : .nothing }
-            return offered?.bundleID == app.bundleID ? .withdraw : .nothing
+            guard offered?.bundleID == app.bundleID else { return .nothing }
+            // Another call may have been waiting behind this one.
+            return unanswered.map { .offer($0) } ?? .withdraw
         }
     }
 
     mutating func dismiss(_ app: MicApp) { dismissed.insert(app.bundleID) }
+
+    /// A call that is on now and wasn't said no to.
+    var unanswered: MicApp? { using.first { !dismissed.contains($0.bundleID) } }
 
     /// The call a recording by hand is most likely of. Nil when it isn't clear.
     var onlyApp: MicApp? { using.count == 1 ? using.first : nil }
@@ -65,11 +70,15 @@ enum RecordingAdvice: Equatable, Identifiable {
         }
     }
 
+    /// Some headsets give plain silence whenever their owner only listens, so a microphone that worked gets this long.
+    static let mutedForLong: TimeInterval = 120
+
     static func list(for status: RecorderStatus) -> [RecordingAdvice] {
         guard status.phase == .recording else { return [] }
         var result: [RecordingAdvice] = []
         if case .unavailable(let reason) = status.microphone.state { result.append(.unavailable(.microphone, reason)) } else if
-            status.microphone.state == .recording, status.silentTracks.contains(.microphone) { result.append(.microphoneSilent) }
+            status.microphone.state == .recording, status.silentTracks.contains(.microphone),
+            !status.microphone.hasHeardSound || status.microphone.quietFor >= mutedForLong { result.append(.microphoneSilent) }
         if case .unavailable(let reason) = status.call.state { result.append(.unavailable(.call, reason)) } else if
             status.call.state == .recording, status.silentTracks.contains(.call), !status.call.hasHeardSound { result.append(.callSilent) }
         return result
@@ -79,7 +88,7 @@ enum RecordingAdvice: Equatable, Identifiable {
         switch self {
         case .microphoneSilent: "Your microphone gives no sound. Check that it isn't muted, and that the right one is chosen in System Settings."
         case .callSilent:
-            "No sound from the call yet. If others are already talking, allow Person Assistant in System Settings, under Privacy & Security, Screen & System Audio Recording."
+            "No sound from the call yet. If others are already talking, allow Person Assistant in System Settings, under Privacy & Security, Screen & System Audio Recording. The recording picks it up by itself."
         case .unavailable(.microphone, let reason): "Your microphone isn't being recorded. \(reason)"
         case .unavailable(.call, let reason): "The call isn't being recorded. \(reason)"
         }

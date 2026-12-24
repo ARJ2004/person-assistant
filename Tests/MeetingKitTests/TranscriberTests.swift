@@ -82,6 +82,25 @@ final class TranscriberTests: FolderTestCase {
         XCTAssertEqual(progress.values.map(\.fraction), progress.values.map(\.fraction).sorted())
     }
 
+    /// The engine hears the same tone in both tracks but calls it something else, as Whisper does with an echo.
+    func testTheCallFromTheSpeakersIsNotWrittenTwice() async throws {
+        let caller = AudioFixture.babble(seconds: 6, seed: 3), own = AudioFixture.babble(seconds: 4, seed: 9)
+        let echo = Tone.silence(seconds: 0.18) + caller.map { $0 * 0.2 }
+        let gap = Tone.silence(seconds: 3)
+        func write(_ audio: [Float], _ track: RecordingTrack) throws -> [RecordingPiece] {
+            let writer = PieceWriter(folder: folder, track: track)
+            try writer.append(audio, endingAt: Double(audio.count) / 16_000)
+            writer.closePiece()
+            return writer.pieces
+        }
+        let recording = RecordingResult(
+            micPieces: try write(echo + gap + own, .microphone), callPieces: try write(caller, .call), duration: 14
+        )
+        let result = try await transcriber().transcribe(recording, model: .small)
+        XCTAssertEqual(result.map(\.track), [.call, .microphone])
+        XCTAssertGreaterThan(try XCTUnwrap(result.last).start, 8)
+    }
+
     func testLabelsCallers() async throws {
         let turns = [SpeakerTurn(start: 8, end: 12, speaker: 1), SpeakerTurn(start: 16, end: 18, speaker: 0)]
         let transcriber = try transcriber(separator: FakeSeparator(result: .success(turns)))

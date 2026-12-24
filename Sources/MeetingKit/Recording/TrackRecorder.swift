@@ -14,6 +14,7 @@ final class TrackRecorder: @unchecked Sendable {
     // Only touched on the queue.
     private let writer: PieceWriter
     private var resampler: Resampler?
+    private var rateMeter = RateMeter()
     private var silence: SilenceMonitor
     private var state: TrackStatus.State = .starting
     private var isTaking = true
@@ -57,12 +58,14 @@ final class TrackRecorder: @unchecked Sendable {
 
     func snapshot() -> Snapshot {
         queue.sync {
-            let isSilent = state == .recording && isTaking && silence.isSilent(at: clock.elapsed)
+            let now = clock.elapsed
+            let isSilent = state == .recording && isTaking && silence.isSilent(at: now)
             return Snapshot(
                 status: TrackStatus(
                     state: state,
                     level: isTaking ? silence.takeLevel() : 0,
-                    hasHeardSound: silence.hasHeardSound
+                    hasHeardSound: silence.hasHeardSound,
+                    quietFor: silence.quiet(at: now)
                 ),
                 isSilent: isSilent
             )
@@ -75,6 +78,7 @@ final class TrackRecorder: @unchecked Sendable {
             if paused {
                 writer.closePiece()
                 resampler = nil
+                rateMeter.interrupt()
             }
         }
     }
@@ -97,6 +101,7 @@ final class TrackRecorder: @unchecked Sendable {
         switch event {
         case .started:
             state = .recording
+            rateMeter.interrupt()
             settle(.recording)
         case .lost(let reason):
             state = .unavailable(reason)
@@ -112,9 +117,8 @@ final class TrackRecorder: @unchecked Sendable {
     private func save(_ chunk: AudioChunk, at time: TimeInterval) {
         guard time >= retrySavingAt else { return }
         do {
-            if resampler?.inputRate != chunk.sampleRate {
-                resampler = try Resampler(inputRate: chunk.sampleRate)
-            }
+            let rate = rateMeter.rate(claimed: chunk.sampleRate, frames: chunk.samples.count, at: time)
+            if resampler?.inputRate != rate { resampler = try Resampler(inputRate: rate) }
             let samples = try resampler?.process(chunk.samples) ?? []
             try writer.append(samples, endingAt: time)
             if case .unavailable = state { state = .recording }

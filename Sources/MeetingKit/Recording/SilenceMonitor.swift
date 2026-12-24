@@ -23,7 +23,9 @@ struct SilenceMonitor {
     }
 
     /// Also true when no audio arrives at all, since that is measured against the clock.
-    func isSilent(at time: TimeInterval) -> Bool { time - lastSound >= Self.patience }
+    func isSilent(at time: TimeInterval) -> Bool { quiet(at: time) >= Self.patience }
+
+    func quiet(at time: TimeInterval) -> TimeInterval { max(0, time - lastSound) }
 
     /// The loudest moment since the last call, from 0 to 1 over the top 60 decibels.
     mutating func takeLevel() -> Float {

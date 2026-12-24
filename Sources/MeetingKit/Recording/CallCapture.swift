@@ -1,3 +1,4 @@
+import AppKit
 import AudioToolbox
 import CoreAudio
 import Foundation
@@ -25,6 +26,16 @@ final class CallCapture: AudioCapture {
     private var drainTimer: DispatchSourceTimer?
     private let drainQueue = DispatchQueue(label: "MeetingKit.call.drain", qos: .userInitiated)
     private let listenerQueue = DispatchQueue(label: "MeetingKit.call.changes")
+    private var settingsObserver: NSObjectProtocol?
+    private let heard = Flag()
+
+    /// Set once there has been any sound, which proves that the permission is on.
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var isSet: Bool { lock.withLock { value } }
+        func set() { lock.withLock { value = true } }
+    }
 
     /// Tests run without an app bundle, so they can turn the usage text check off.
     init(needsUsageText: Bool = true) { self.needsUsageText = needsUsageText }
@@ -60,24 +71,37 @@ final class CallCapture: AudioCapture {
             throw CaptureError("There's no sound output, so the call can't be recorded. Connect speakers or headphones.")
         }
 
-        // The app's own sounds stay out of the recording.
-        let own = try AudioObject.process(pid: ProcessInfo.processInfo.processIdentifier)
-        let description = CATapDescription(monoGlobalTapButExcludeProcesses: own.map { [$0.id] } ?? [])
+        watchSettings()
+
+        // The app's own sounds stay out of the recording. Without that it's still worth recording.
+        let thisApp = try? AudioObject.process(pid: ProcessInfo.processInfo.processIdentifier)
+        let description = CATapDescription(monoGlobalTapButExcludeProcesses: thisApp.map { [$0.id] } ?? [])
         description.name = "Call recording"
         description.isPrivate = true
         description.muteBehavior = .unmuted
         try check(AudioHardwareCreateProcessTap(description, &tap), "Listening to the call")
 
-        try createAggregate(tapID: description.uuid.uuidString, output: output)
+        let holdsOutput = try createAggregate(tapID: description.uuid.uuidString, output: output)
 
-        let format = try streamFormat()
+        // A headset's own microphone comes before the tap in the same device.
+        let own = holdsOutput ? try? output.objects(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput) : nil
+        let streams = try inputStreams(atLeast: (own?.count ?? 0) + 1)
+        let format = try streams[streams.count - 1].value(
+            kAudioStreamPropertyVirtualFormat, initial: AudioStreamBasicDescription()
+        )
         guard format.mFormatID == kAudioFormatLinearPCM,
               format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
               format.mBitsPerChannel == 32, format.mSampleRate > 0
         else { throw CaptureError("The call's sound is in a format the app can't record.") }
 
+        // All streams of an aggregate device run at the device's own rate. The tap's stream can still
+        // name another one, such as 48000 while a headset's microphone holds the device at 24000.
+        let device = AudioObject(id: aggregate)
+        let nominal = (try? device.value(kAudioDevicePropertyNominalSampleRate, initial: Float64(0))) ?? 0
+        let rate = nominal > 0 ? nominal : format.mSampleRate
+
         // Four seconds of room, far more than the timer below ever needs.
-        guard let reader = MKTapReaderCreate(UInt32(format.mSampleRate * 4)) else {
+        guard let reader = MKTapReaderCreate(UInt32(max(rate, format.mSampleRate) * 4)) else {
             throw AudioReadError.outOfMemory
         }
         self.reader = reader
@@ -85,14 +109,18 @@ final class CallCapture: AudioCapture {
             AudioDeviceCreateIOProcID(aggregate, MKTapReaderIOProc, UnsafeMutableRawPointer(reader), &procedure),
             "Connecting to the call's sound"
         )
-        let device = AudioObject(id: aggregate)
-        let rate = try device.value(kAudioDevicePropertyNominalSampleRate, initial: Float64(0))
+        if let procedure {
+            // Only a saving: the reader takes the last stream either way.
+            _ = MKUseOnlyLastInputStream(aggregate, procedure, UInt32(streams.count))
+        }
         for selector in [kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyDeviceIsAlive] {
-            listeners.append(try AudioPropertyListener(device, selector, queue: listenerQueue) {
+            // Without it, the silence that follows a lost device is noticed a few seconds later.
+            guard let listener = try? AudioPropertyListener(device, selector, queue: listenerQueue, onChange: {
                 let isAlive = (try? device.value(kAudioDevicePropertyDeviceIsAlive, initial: UInt32(0))) == 1
                 let rateNow = try? device.value(kAudioDevicePropertyNominalSampleRate, initial: Float64(0))
-                if !isAlive || rateNow != rate { changed?() }
-            })
+                if !isAlive || rateNow != nominal { changed?() }
+            }) else { continue }
+            listeners.append(listener)
         }
         // The first time, this waits while macOS asks for permission.
         let status = AudioDeviceStart(aggregate, procedure)
@@ -101,10 +129,11 @@ final class CallCapture: AudioCapture {
         }
         try check(status, "Starting the call recording")
         isStarted = true
-        startDraining(MKTapReaderRing(reader), rate: format.mSampleRate, onAudio)
+        startDraining(MKTapReaderRing(reader), rate: rate, onAudio)
     }
 
-    private func createAggregate(tapID: String, output: AudioObject) throws {
+    /// Returns whether the output device is part of it.
+    private func createAggregate(tapID: String, output: AudioObject) throws -> Bool {
         var composition: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Call recording",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -119,12 +148,12 @@ final class CallCapture: AudioCapture {
         ]
         let kind = try? output.value(kAudioDevicePropertyTransportType, initial: UInt32(0))
         // A multi-output device is an aggregate itself and can't go inside another one.
-        if kind != kAudioDeviceTransportTypeAggregate,
+        if kind != kAudioDeviceTransportTypeAggregate, kind != kAudioDeviceTransportTypeAutoAggregate,
            let outputID = try? output.string(kAudioDevicePropertyDeviceUID) {
             var full = composition
             full[kAudioAggregateDeviceMainSubDeviceKey] = outputID
             full[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: outputID]]
-            if AudioHardwareCreateAggregateDevice(full as CFDictionary, &aggregate) == noErr { return }
+            if AudioHardwareCreateAggregateDevice(full as CFDictionary, &aggregate) == noErr { return true }
             aggregate = AudioObjectID(kAudioObjectUnknown)
         }
         composition[kAudioAggregateDeviceUIDKey] = UUID().uuidString
@@ -132,18 +161,31 @@ final class CallCapture: AudioCapture {
             AudioHardwareCreateAggregateDevice(composition as CFDictionary, &aggregate),
             "Setting up the call recording"
         )
+        return false
     }
 
-    /// The format of the tap's stream as the audio thread will see it. The tap's stream is the last
-    /// one: the output device's own inputs, if it has any, come before it.
-    private func streamFormat() throws -> AudioStreamBasicDescription {
-        let streams = try AudioObject(id: aggregate).objects(
-            kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput
-        )
-        guard let stream = streams.last else {
-            throw CaptureError("macOS gave no sound stream for the call.")
+    /// The device's input streams, the tap's last. A new aggregate device can need a moment before
+    /// they are all there, and reading too early would take a headset's microphone for the call.
+    private func inputStreams(atLeast count: Int) throws -> [AudioObject] {
+        let device = AudioObject(id: aggregate)
+        for attempt in 0..<20 {
+            if attempt > 0 { usleep(50_000) }
+            let streams = try? device.objects(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput)
+            if let streams, streams.count >= count { return streams }
         }
-        return try stream.value(kAudioStreamPropertyVirtualFormat, initial: AudioStreamBasicDescription())
+        throw CaptureError("macOS gave no sound stream for the call.")
+    }
+
+    /// A tap that was made before the user allowed it stays silent for good. So when they come back
+    /// from System Settings and nothing was heard yet, a new one is made.
+    private func watchSettings() {
+        let changed = onDeviceChange, heard = heard
+        settingsObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: nil
+        ) { notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if app?.bundleIdentifier == "com.apple.systempreferences", !heard.isSet { changed?() }
+        }
     }
 
     private func startDraining(
@@ -152,11 +194,15 @@ final class CallCapture: AudioCapture {
         _ onAudio: @escaping @Sendable (AudioChunk) -> Void
     ) {
         var block = [Float](repeating: 0, count: Int(MKRingCapacity(ring)))
+        let heard = heard
         let timer = DispatchSource.makeTimerSource(queue: drainQueue)
         timer.schedule(deadline: .now() + 0.05, repeating: 0.05, leeway: .milliseconds(5))
         timer.setEventHandler {
             let count = Int(MKRingRead(ring, &block, UInt32(block.count)))
-            if count > 0 { onAudio(AudioChunk(samples: Array(block[0..<count]), sampleRate: rate)) }
+            guard count > 0 else { return }
+            let chunk = AudioChunk(samples: Array(block[0..<count]), sampleRate: rate)
+            if !heard.isSet, chunk.hasSound { heard.set() }
+            onAudio(chunk)
         }
         timer.resume()
         drainTimer = timer
@@ -164,6 +210,8 @@ final class CallCapture: AudioCapture {
 
     func close() {
         listeners = []
+        if let settingsObserver { NSWorkspace.shared.notificationCenter.removeObserver(settingsObserver) }
+        settingsObserver = nil
         if let drainTimer {
             drainTimer.cancel()
             // The handler may be running now, and it reads the ring freed below.

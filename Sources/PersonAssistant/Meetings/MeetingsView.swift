@@ -16,6 +16,7 @@ struct MeetingsView: View {
                     RecordingPane().clipShape(RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.control, lineWidth: 1)).frame(maxWidth: 560)
                 } else if let app = recorder.offered { OfferPane(app: app).ledgerPanel().frame(maxWidth: 560) }
+                if let trial = recorder.trial, !recorder.isBusy { TrialPane(trial: trial).ledgerPanel().frame(maxWidth: 560) }
                 if !recorder.speech.isModelReady { SpeechModelCard(isNeeded: model.meetings.contains { $0.state == .recorded }) }
                 list
             }
@@ -34,6 +35,8 @@ struct MeetingsView: View {
             WrappingRow {
                 Button("Add an audio file…", action: addFile).buttonStyle(.normal).disabled(isAdding)
                 if !recorder.isBusy {
+                    Button("Test recording") { recorder.tryRecording() }.buttonStyle(.normal).disabled(recorder.isTrying)
+                        .help("Record for ten seconds to see whether both sides are heard. Nothing is kept")
                     Button { recorder.start() } label: { Label("Record a meeting", systemImage: "record.circle") }
                         .buttonStyle(.main).keyboardShortcut("r", modifiers: .command).help("Start recording now (Command-R)")
                 }

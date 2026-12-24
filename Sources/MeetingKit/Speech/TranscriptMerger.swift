@@ -5,23 +5,37 @@ enum TranscriptMerger {
     static let you = "You"
     static let caller = "Caller"
 
-    static func merge(microphone: [SpokenSegment], call: [SpokenSegment]) -> [SpokenSegment] {
-        let own = microphone.filter { !isEcho($0, of: call) }
+    /// - Parameter likeness: how closely the microphone's sound follows the call's during a segment, when known.
+    static func merge(
+        microphone: [SpokenSegment],
+        call: [SpokenSegment],
+        likeness: (SpokenSegment) -> Double? = { _ in nil }
+    ) -> [SpokenSegment] {
+        let own = microphone.filter { !isEcho($0, of: call, likeness: likeness($0)) }
         return (own + call).sorted {
             ($0.start, $0.track == .microphone ? 0 : 1, $0.end) < ($1.start, $1.track == .microphone ? 0 : 1, $1.end)
         }
     }
 
     /// Without headphones, the microphone hears the call from the speakers and everything would be
-    /// written twice, once under the wrong name.
-    static func isEcho(_ segment: SpokenSegment, of call: [SpokenSegment]) -> Bool {
+    /// written twice, once under the wrong name. Words and sound are weighed together: an echo's words
+    /// can come out differently, and a person can repeat what the caller just said.
+    static func isEcho(_ segment: SpokenSegment, of call: [SpokenSegment], likeness: Double? = nil) -> Bool {
+        let near = call.filter { $0.start < segment.end + 1.5 && $0.end > segment.start - 1.5 }
+        guard !near.isEmpty else { return false }
         let words = HallucinationFilter.words(segment.text)
-        // Two people often say "okay" at once, so short lines stay.
-        guard words.count >= 4 else { return false }
-        let heard = Set(call.filter { $0.start < segment.end + 1.5 && $0.end > segment.start - 1.5 }
-            .flatMap { HallucinationFilter.words($0.text) })
-        let shared = words.filter(heard.contains).count
-        return Double(shared) >= Double(words.count) * 0.8
+        guard !words.isEmpty else { return false }
+        let heard = Set(near.flatMap { HallucinationFilter.words($0.text) })
+        let shared = Double(words.filter(heard.contains).count) / Double(words.count)
+        guard let likeness, segment.end - segment.start >= 0.5 else {
+            // Two people often say "okay" at once, so short lines stay.
+            return words.count >= 4 && shared >= 0.8
+        }
+        // Under a second and a half, two voices can rise and fall alike by chance.
+        guard segment.end - segment.start >= 1.5 else { return likeness >= 0.9 && shared >= 0.5 }
+        if likeness >= 0.88 { return true }
+        if likeness >= 0.75, shared >= 0.5 { return true }
+        return likeness >= 0.4 && words.count >= 4 && shared >= 0.8
     }
 
     /// Gives each segment the speaker who talks the most during it.

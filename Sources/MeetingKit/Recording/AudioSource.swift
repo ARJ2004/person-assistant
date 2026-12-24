@@ -4,6 +4,9 @@ import Foundation
 struct AudioChunk: Sendable, Equatable {
     let samples: [Float]
     let sampleRate: Double
+
+    /// False for plain zeros, which is what macOS gives when recording isn't allowed.
+    var hasSound: Bool { samples.contains { $0 != 0 } }
 }
 
 enum AudioSourceEvent: Sendable, Equatable {
