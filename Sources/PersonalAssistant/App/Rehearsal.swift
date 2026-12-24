@@ -31,13 +31,15 @@ struct Rehearsal {
             if !has("window") { main?.close() }
             print("scale \(NSScreen.main?.backingScaleFactor ?? 0), main window \(main?.isVisible ?? false)")
             let places: [(CGFloat, CGFloat)] = [(0.9, 1), (0.5, 0.5), (0, 0.02), (0.703, 0.301), (1, 0)]
+            // One that shows what look-ups brought back.
+            let report = model.attention.first { $0.kind == .report }?.requestID
             await model.recorder.rehearse(for: length) { step in
                 if has("window"), let main {
                     // A sheet with a table's page behind it, while the window changes its size.
                     if step % 47 == 12, let project = model.projects.first?.id { model.askingDatabase = DatabaseAsk(project: project) }
                     if step % 47 == 34 { model.askingDatabase = nil }
                     if step % 23 == 0 { model.screen = [.home, .meetings, .chat(nil), .history, model.meetings.first.map { .meeting($0.id) } ?? .settings,
-                                                      model.databasePreview?.findings.keys.first.map { .request($0) } ?? .home][step / 23 % 6] }
+                                                      report.map { .request($0) } ?? .home][step / 23 % 6] }
                     if step % 31 == 0 {
                         let size = [NSSize(width: 1280, height: 860), NSSize(width: 900, height: 600), NSSize(width: 1033.5, height: 641.5)][step / 31 % 3]
                         main.setFrame(NSRect(origin: main.frame.origin, size: size), display: true)

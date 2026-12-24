@@ -33,7 +33,11 @@ private final class FakeSource: AudioSource, @unchecked Sendable {
         let block = Tone.samples(seconds: 0.05, rate: 48_000, frequency: 440, level: level)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 0.05 / speed, repeating: 0.05 / speed)
-        timer.setEventHandler { handler(.audio(AudioChunk(samples: block, sampleRate: 48_000))) }
+        timer.setEventHandler { [weak timer] in
+            // On a busy Mac several ticks arrive as one. A device keeps the sound of all of them, so this does too.
+            let ticks = max(1, Int(timer?.data ?? 1))
+            handler(.audio(AudioChunk(samples: Array(repeatElement(block, count: ticks).joined()), sampleRate: 48_000)))
+        }
         timer.resume()
         self.timer = timer
     }

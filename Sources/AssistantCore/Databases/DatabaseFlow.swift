@@ -52,10 +52,13 @@ struct DatabaseFlow: Sendable {
             throw Self.asError(error)
         }
         await reader.close(key)
+        // A stop that came while the last answer did still means no.
+        if Task.isCancelled { throw Self.asError(CancellationError()) }
         let link = DatabaseLink(
             projectID: project, kind: target.kind, host: target.host, port: target.kind == .sqlite ? nil : target.port, database: target.database,
             user: target.user, sshHost: target.sshHost, hiddenColumns: try store.hiddenColumns(of: project), canWrite: check.canWrite, testedAt: Date())
         // The secret first: a link without one would only fail later. A file's path is kept whole, because it may have been a relative one.
+        let before = (try? secrets.read(project)) ?? nil
         try secrets.save(target.kind == .sqlite ? target.database : text.trimmingCharacters(in: .whitespacesAndNewlines), for: project)
         do {
             try store.write {
@@ -64,7 +67,8 @@ struct DatabaseFlow: Sendable {
                 try store.close(dedupeKey: Self.itemKey(project))
             }
         } catch {
-            try? secrets.delete(project)
+            // The link that's still saved, if there is one, keeps its own secret.
+            if let before { try? secrets.save(before, for: project) } else { try? secrets.delete(project) }
             throw error
         }
         known.set(target, for: project)

@@ -84,16 +84,12 @@ struct ReportStep: View {
     private func lookAgain() {
         again.isLooking = true
         let id = details.request.id
-        Task {
-            var result = LookedAgain(at: Date())
-            do { result.differences = try await model.lookAgain(id) } catch { result.problem = error.localizedDescription }
-            again = result
-        }
+        Task { again = await model.lookAgain(id) }
     }
 
     private func connectOrLook(_ reason: DatabaseMissing.Reason) {
         let id = details.request.id
-        if reason == .notLookedAt { model.perform { try await model.assistant.investigateWithDatabase(id) } } else if let project = details.request.projectID {
+        if reason == .notLookedAt { model.investigateWithDatabase(id) } else if let project = details.request.projectID {
             model.askingDatabase = DatabaseAsk(project: project, request: id)
         }
     }

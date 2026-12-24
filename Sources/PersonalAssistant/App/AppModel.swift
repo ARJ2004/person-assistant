@@ -30,8 +30,6 @@ final class AppModel {
     var askingDatabase: DatabaseAsk?
     /// What each project's files say about its database.
     var databaseGuesses: [RowID: [DatabaseGuess]] = [:]
-    /// Made-up databases, for pictures alone. Nil in the app people use.
-    @ObservationIgnored var databasePreview: DatabasePreview?
 
     private(set) var settings: AppSettings
     private(set) var projects: [Project] = []
@@ -81,7 +79,7 @@ final class AppModel {
             // One that's still being saved is newer than what the store has.
             if savesLeft == 0 { settings = store.appSettings() }
             projects = try store.projects()
-            attention = try store.attention() + (databasePreview?.items ?? [])
+            attention = try store.attention()
             itemProjects = Dictionary(uniqueKeysWithValues: attention.compactMap { item in
                 (item.projectID ?? request(item.requestID)?.projectID).map { (item.id, $0) }
             })
