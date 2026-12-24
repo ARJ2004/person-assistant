@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | As built, version 0.1.0. Written from the code on December 24, 2026 |
+| Status | As built, version 0.1.1. Written from the code on December 24, 2026 |
 | Scope | [PRD.md](PRD.md). Terms, request states and requirement IDs here are the PRD's |
 
 Where this document and the code differ, the code is right. File names are given so that you can check.
@@ -595,7 +595,7 @@ No package the app uses brings resource files. That matters: Swift looks for the
 
 | Workflow | When | What it does |
 | --- | --- | --- |
-| [CI](../.github/workflows/ci.yml) | Each push to `main` and `work/**`, and pull requests | Four jobs: builds and tests, with the pinned packages. The flags with the real Claude Code. Pictures of the screens. On `main`, speech with real models and the real audio devices |
+| [CI](../.github/workflows/ci.yml) | Each push to `main` and `work/**`, and pull requests | Five jobs: builds and tests, with the pinned packages. The flags with the real Claude Code. Pictures of the screens. A recording played for minutes on a virtual Retina screen. On `main`, speech with real models and the real audio devices |
 | [Ready-to-open app](../.github/workflows/app.yml) | `main`, or by hand | Builds from nothing, zips, unzips, checks what came out, and uploads it. Also installs and updates with `install.sh`, using only the Command Line Tools |
 | [Release](../.github/workflows/release.yml) | A tag `v*` | Checks that the tag fits the version, builds as above, and makes a draft release with the zip and its SHA-256 |
 

@@ -9,7 +9,7 @@ A native Mac app for developers who get change requests from clients in chats, e
 
 *Everything in the pictures is made up.*
 
-**Status:** version 0.1.0, not released yet. It's tested on GitHub's Macs with a stand-in for Claude Code. It hasn't been used with a signed-in account or on a real call yet. See [what's proven and what isn't](#whats-proven-and-what-isnt).
+**Status:** version 0.1.1, not released yet. It's tested on GitHub's Macs with a stand-in for Claude Code, and is in its first days of real use. See [what's proven and what isn't](#whats-proven-and-what-isnt).
 
 ## What it does
 
@@ -99,7 +99,7 @@ A guide you chose to save in a repository stays there.
 
 ## What's proven and what isn't
 
-Every push is built and tested on GitHub's Macs (macOS 15, Apple silicon).
+Every push is built and tested on GitHub's Macs (macOS 15, and a recording's screens on macOS 26 too, Apple silicon).
 
 **Tested there:**
 
@@ -112,7 +112,7 @@ Every push is built and tested on GitHub's Macs (macOS 15, Apple silicon).
 **Not proven yet:**
 
 - A run with a signed-in Claude Code, and how good the reports are on real requests.
-- Recording a real call, and accuracy on real people talking over each other.
+- Accuracy on real calls, with people talking over each other. The first real recording showed a crash that's fixed in 0.1.1. A recording on a Retina screen is now played in every test run.
 - The real Codex program. Only its flags and events, as documented, are tested.
 - Any version of macOS other than 15, and use for more than a few minutes.
 
