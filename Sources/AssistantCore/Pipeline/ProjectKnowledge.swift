@@ -15,18 +15,29 @@ struct ProjectKnowledge: Sendable {
         if let chosen = project.guidePath, manager.isReadableFile(atPath: chosen) { return URL(fileURLWithPath: chosen) }
         let local = localGuide(of: project.id)
         if manager.isReadableFile(atPath: local.path) { return local }
-        for folder in try store.folders(of: project.id) {
+        let folders = try store.folders(of: project.id).map(\.url), checker = EvidenceChecker(folders: folders)
+        for folder in folders {
             for name in Self.guideNames {
-                let file = folder.url.appendingPathComponent(name)
-                if manager.isReadableFile(atPath: file.path) { return file }
+                let file = folder.appendingPathComponent(name)
+                // A repository can hold a link to anything on this Mac, and the guide goes into every prompt.
+                if checker.resolve(file.path) != nil { return file }
             }
         }
         return nil
     }
 
     func guide(of project: Project) throws -> String? {
-        guard let file = try guideFile(of: project), let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        guard let file = try guideFile(of: project), let text = Self.start(of: file) else { return nil }
         return text.count > 20_000 ? String(text.prefix(20_000)) + "\n(The rest was cut.)" : text
+    }
+
+    /// The first 100 KB, which is more than is ever used.
+    private static func start(of file: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let limit = 100_000, data = (try? handle.read(upToCount: limit)) ?? Data()
+        // A cut can fall inside a letter.
+        return String(data: data, encoding: .utf8) ?? (data.count == limit ? String(decoding: data, as: UTF8.self) : nil)
     }
 
     func skills(of project: RowID, for stage: Stage) throws -> String? {

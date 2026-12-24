@@ -41,7 +41,7 @@ public struct RunSpec: Codable, Sendable, Hashable {
 
     public init(access: Access, conversation: ConversationMode, workingFolder: String, extraFolders: [String] = [],
                 prompt: String, rebuildPrompt: String? = nil, rules: String, schema: String?, model: String? = nil, maxTurns: Int,
-                timeout: Double, quietTimeout: Double = 300,
+                timeout: Double, quietTimeout: Double = 600,
                 blockedFiles: [String] = Project.defaultBlockedFiles, images: [String] = []) {
         self.access = access; self.conversation = conversation; self.workingFolder = workingFolder
         self.extraFolders = extraFolders; self.prompt = prompt; self.rebuildPrompt = rebuildPrompt; self.rules = rules; self.schema = schema

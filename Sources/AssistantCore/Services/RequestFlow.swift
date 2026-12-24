@@ -53,10 +53,10 @@ struct RequestFlow: Sendable {
                  access: Access = .readProject, folder: String? = nil, priority: Int = 0) throws {
         let limits: (turns: Int, minutes: Double) = switch stage {
         case .sort: (4, 3)
-        case .gather: (60, 12)
+        case .gather: (60, 20)
         case .brief: (25, 8)
-        case .investigate: (200, 40)
-        case .check: (120, 25)
+        case .investigate: (200, 60)
+        case .check: (120, 30)
         case .change: (250, 60)
         default: (60, 15)
         }
@@ -117,6 +117,7 @@ struct RequestFlow: Sendable {
             _ = try workingFolders(project)
             try move(id, to: .preparing)
             try store.index(id)
+            try prompts.keepLongMessage(of: id)
             if request.type == nil || request.title.isEmpty {
                 try enqueue(.sort, for: request, project, prompt: prompts.sort(request), schema: Schemas.sort, access: .nothing)
             } else {
@@ -363,7 +364,9 @@ struct RequestFlow: Sendable {
     }
 
     private func compareFiles(of run: Run, _ outcome: RunOutcome) throws -> EvidenceChecker {
-        let checker = EvidenceChecker(folders: try run.projectID.map { try store.folders(of: $0).map(\.url) } ?? [])
+        // A statement can also be about a sheet the client sent.
+        let checker = EvidenceChecker(folders: try (run.projectID.map { try store.folders(of: $0).map(\.url) } ?? [])
+                                      + (run.requestID.map { [paths.material(of: $0)] } ?? []))
         guard case .answer(let text) = outcome else { return checker }
         switch run.stage {
         case .investigate:
@@ -521,7 +524,7 @@ struct RequestFlow: Sendable {
             try move(request.id, to: .reportReady)
             return try openReportItem(request, report)
         }
-        try enqueue(.check, for: request, project, prompt: prompts.check(claims, project), schema: Schemas.check, priority: 1)
+        try enqueue(.check, for: request, project, prompt: try prompts.check(claims, project), schema: Schemas.check, priority: 1)
     }
 
     // MARK: Attention

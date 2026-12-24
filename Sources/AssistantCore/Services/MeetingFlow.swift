@@ -6,7 +6,7 @@ struct MeetingFlow: Sendable {
     let paths: AppPaths
     let flow: RequestFlow
 
-    /// One run for each project, with only that project's part of the transcript (PRJ-5).
+    /// At least one run for each project, with only that project's part of the transcript (PRJ-5).
     func findRequests(in id: RowID) throws {
         try store.write {
             guard var meeting = try store.meeting(id) else { throw AssistantError("That meeting no longer exists.") }
@@ -27,9 +27,9 @@ struct MeetingFlow: Sendable {
                 dropped.state = .dropped
                 try store.save(dropped)
             }
-            for (project, part) in parts {
+            for (project, piece) in parts.flatMap({ part in Self.pieces(of: part.1).map { (part.0, $0) } }) {
                 let prompt = Prompts(store: store, paths: paths)
-                    .findRequests(part, meeting: meeting, project: project, onlyPart: isShared)
+                    .findRequests(piece, meeting: meeting, project: project, onlyPart: isShared)
                 try store.insert(Run(
                     id: newID(), meetingID: id, projectID: project.id, engine: flow.engine(for: project), stage: .findRequests,
                     attempt: 1, state: .queued, priority: 1,
@@ -41,6 +41,18 @@ struct MeetingFlow: Sendable {
             meeting.problem = nil
             try store.save(meeting)
         }
+    }
+
+    /// A day-long workshop doesn't fit into one run, so a very long transcript gets one for each piece.
+    static func pieces(of segments: [Segment], longest: Int = 150_000) -> [[Segment]] {
+        var result: [[Segment]] = [], length = 0
+        for segment in segments {
+            let size = segment.text.count + segment.speaker.count + 10
+            if result.isEmpty || length + size > longest { result.append([]); length = 0 }
+            result[result.count - 1].append(segment)
+            length += size
+        }
+        return result
     }
 
     /// What one project's run may see (PRJ-4).
@@ -63,9 +75,10 @@ struct MeetingFlow: Sendable {
             switch outcome {
             case .answer(let text):
                 let part = Self.part(of: try store.segments(of: id), for: projectID, isShared: meeting.projectIDs.count > 1)
+                let words = part.map { Self.plain($0.text) }
                 for item in try JSON.decode(FoundRequests.self, from: text).requests {
                     // A quote that isn't really in the transcript is dropped.
-                    guard let segment = Self.segment(for: item, in: part) else { continue }
+                    guard let segment = Self.segment(for: item, in: part, words: words) else { continue }
                     try store.save(HeardRequest(
                         id: newID(), meetingID: id, projectID: projectID, title: String(item.title.prefix(100)),
                         summary: item.summary, quote: item.quote, speaker: segment.speaker, start: segment.start, state: .open))
@@ -81,18 +94,23 @@ struct MeetingFlow: Sendable {
         }
     }
 
-    static func segment(for item: FoundRequests.Item, in segments: [Segment]) -> Segment? {
-        func plain(_ text: String) -> String {
-            text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.union(.nonBaseCharacters).contains($0) }
-                .map(String.init).joined()
-        }
+    private static let letters = CharacterSet.alphanumerics.union(.nonBaseCharacters)
+    /// Only letters and digits, so that commas and capitals don't count.
+    private static func plain(_ text: String) -> String {
+        var result = String.UnicodeScalarView()
+        result.append(contentsOf: text.lowercased().unicodeScalars.filter(letters.contains))
+        return String(result)
+    }
+
+    /// `words` is the plain text of each segment. It's made once, because a long meeting has a lot of it.
+    static func segment(for item: FoundRequests.Item, in segments: [Segment], words: [String]) -> Segment? {
         let wanted = plain(item.quote)
         guard wanted.count >= 4 else { return nil }
         // The line number comes from the AI, so it can be anything.
-        if item.line >= 1, item.line <= segments.count, plain(segments[item.line - 1].text).contains(wanted) {
+        if item.line >= 1, item.line <= segments.count, words[item.line - 1].contains(wanted) {
             return segments[item.line - 1]
         }
-        return segments.first { plain($0.text).contains(wanted) }
+        return words.firstIndex { $0.contains(wanted) }.map { segments[$0] }
     }
 
     private func openItem(for meeting: Meeting) throws {

@@ -116,6 +116,25 @@ final class TroubleTests: AppTestCase {
         XCTAssertTrue(item.need.contains("didn't say which tools this run had"), item.need)
     }
 
+    func testAStepThatTakesTooLongIsAskedOnceToFinish() async throws {
+        try app.play(Answers.steps(), signedIn: false)
+        let id = try app.draft(in: try await app.addProject())
+        try app.assistant.setType(.bug, of: id)
+        try app.assistant.rename(id, to: "Move dates")
+        try await app.assistant.start(id)
+        try await app.wait("the item") { try !app.store.attention().isEmpty }
+        try await app.waitUntilIdle()
+        var run = try XCTUnwrap(try app.store.openRun(of: id))
+        run.spec.timeout = 2
+        try app.store.update(run)
+        try app.play(Answers.steps(first: [.init(when: Answers.gatherTask, act: "hang", once: true)]))
+        await app.assistant.tryAgain(.claudeCode)
+        try await app.waitForItem(.brief, of: id)
+        XCTAssertEqual(try attempts(.gather, id).map(\.failure), [.timedOut, nil])
+        let second = try XCTUnwrap(app.sent(with: "You ran out of time.").first)
+        XCTAssertEqual(second.session, app.sent(with: Answers.gatherTask).first?.session, "What it read isn't read again")
+    }
+
     func testABusyServiceIsTriedAgainAndThenStuck() async throws {
         let id = try await start([.init(when: Answers.gatherTask, act: "busy"), .init(when: Answers.carryOn, act: "busy")])
         let item = try await app.waitForItem(.stuck, of: id)
@@ -153,6 +172,40 @@ final class TroubleTests: AppTestCase {
         XCTAssertTrue(again.prompt.contains("# The report so far"))
         XCTAssertTrue(again.prompt.contains("Leave out one"))
         XCTAssertNotEqual(again.session, app.sent(with: Answers.investigateTask).first?.session)
+    }
+
+    func testAConversationOfAnotherAccountStartsAgain() async throws {
+        try app.play(Answers.steps(first: [.init(when: Answers.briefTask, answer: Answers.brief(), act: "otherAccount")]))
+        let id = try await app.start(in: try await app.addProject())
+        try await app.waitForItem(.brief, of: id)
+        XCTAssertEqual(try attempts(.brief, id).map(\.failure), [.conversationGone, nil])
+        XCTAssertTrue(try XCTUnwrap(app.sent(with: Answers.briefTask).last).prompt.contains(Answers.words))
+    }
+
+    func testAConversationThatGoesOnUnderANewId() async throws {
+        try app.play(Answers.steps(first: [.init(when: Answers.briefTask, answer: Answers.brief(), act: "newSession")]))
+        let id = try await app.start(in: try await app.addProject())
+        try await app.waitForItem(.brief, of: id)
+        let sessions = try app.store.sessions(of: id).filter { $0.purpose == "prepare" }
+        XCTAssertEqual(sessions.count, 2, "The old one is still known, so it can be deleted too")
+        XCTAssertEqual(sessions.last?.replacesID, sessions.first?.id)
+        XCTAssertEqual(try attempts(.brief, id).last?.sessionID, sessions.last?.id)
+        let folder = app.config.appendingPathComponent("projects/fake")
+        for session in sessions { XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(session.externalID).jsonl").path)) }
+        try await app.assistant.deleteRequest(id)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [], "Nothing of it is left")
+    }
+
+    func testAnAccountWithoutTheSmallModel() async throws {
+        let id = try await start([.init(when: Answers.sortTask, answer: Answers.sort(), act: "smallModelRefused")])
+        try await app.waitForItem(.brief, of: id)
+        XCTAssertEqual(app.sent(with: Answers.sortTask).map { $0.arguments.contains("--model") }, [true, false])
+    }
+
+    func testHarmlessToolsOfANewerVersionDontStopARun() async throws {
+        let id = try await start([.init(when: Answers.gatherTask, answer: Answers.gather(), act: "moreTools")])
+        try await app.waitForItem(.brief, of: id)
+        XCTAssertEqual(try attempts(.gather, id).count, 1)
     }
 
     // MARK: The engine

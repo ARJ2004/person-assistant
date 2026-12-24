@@ -108,6 +108,30 @@ final class MeetingTests: AppTestCase {
         XCTAssertEqual(try app.store.heardRequests(of: id).filter { $0.state == .open }.count, 1, "Looking again replaces what nobody decided on")
     }
 
+    func testAVeryLongMeetingIsReadInPieces() async throws {
+        let filler = String(repeating: "bahut saari baatein ", count: 5_000)
+        let id = try meeting([try await app.addProject()], [(nil, "Client", "FIRSTPART " + filler), (nil, "Client", "LASTPART date badal do " + filler)])
+        try app.play([.init(when: "FIRSTPART", answer: found([])), .init(when: "LASTPART", answer: found([("Move the date", "LASTPART date badal do", 1)]))])
+        try await app.assistant.findRequests(in: id)
+        try await waitUntilSorted(id)
+        XCTAssertEqual(app.sent.count, 2)
+        XCTAssertTrue(app.sent.allSatisfy { $0.prompt.count < 160_000 })
+        XCTAssertEqual(try app.store.heardRequests(of: id).map(\.start), [70], "The line is found in the whole meeting")
+        XCTAssertEqual(MeetingFlow.pieces(of: []).count, 0)
+    }
+
+    func testStoppingASearchStopsAllOfIt() async throws {
+        let portal = try await app.addProject(), hr = try await app.addProject("HR App", files: ["a": ""])
+        let id = try meeting([portal, hr], [(portal.id, "Client", "PORTALPART please"), (hr.id, "Client", "HRPART please")])
+        try app.play([.init(when: task, act: "hang")])
+        try await app.assistant.findRequests(in: id)
+        try await app.wait("two runs") { app.sent.count == 2 }
+        try await app.assistant.stopFinding(in: id)
+        try await waitUntilSorted(id)
+        XCTAssertEqual(try app.store.runs(of: id).map(\.state), [.cancelled, .cancelled])
+        XCTAssertEqual(try app.store.meeting(id)?.problem, "You stopped it.")
+    }
+
     func testAQuitWithTwoRunsForOneMeeting() async throws {
         let portal = try await app.addProject(), hr = try await app.addProject("HR App", files: ["a": ""])
         let id = try meeting([portal, hr], [(portal.id, "Client", "PORTALPART please"), (hr.id, "Client", "HRPART please")])

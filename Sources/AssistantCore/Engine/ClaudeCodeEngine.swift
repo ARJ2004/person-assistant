@@ -19,7 +19,8 @@ public struct ClaudeCodeEngine: Engine {
     public let id = EngineID.claudeCode
     private let options: @Sendable () -> Options
 
-    static let oldest = [2, 1, 248]
+    /// The first version that knows every flag below. `--permission-prompts` came last, in 2.1.259.
+    static let oldest = [2, 1, 259]
     static let newestTested = [2, 1, 357]
 
     public init(options: @escaping @Sendable () -> Options) { self.options = options }
@@ -27,7 +28,33 @@ public struct ClaudeCodeEngine: Engine {
     // MARK: Finding it and checking the sign-in
 
     public func probe() async -> EngineProbe {
-        guard let program = await find() else { return .missing }
+        var first: EngineProbe?
+        // An old or broken copy in one place doesn't hide a good one in another.
+        for place in usualPlaces() {
+            let probe = await look(at: await ShellPath.behindShim(place))
+            if Self.canBeUsed(probe) { return await withSignIn(probe) }
+            first = first ?? probe
+        }
+        if options().program == nil, let program = await ShellPath.find("claude") {
+            let probe = await look(at: await ShellPath.behindShim(program))
+            if Self.canBeUsed(probe) { return await withSignIn(probe) }
+            first = first ?? probe
+        }
+        guard let first else { return .missing }
+        return first.version == nil ? first : await withSignIn(first)
+    }
+
+    private static func canBeUsed(_ probe: EngineProbe) -> Bool { probe.version != nil && probe.fit != .tooOld }
+
+    private func withSignIn(_ probe: EngineProbe) async -> EngineProbe {
+        guard let program = probe.program else { return probe }
+        var result = probe
+        result.signIn = await signIn(program)
+        return result
+    }
+
+    /// Whose it is and which version, before anything else is asked of it.
+    private func look(at program: URL) async -> EngineProbe {
         if options().checksSignature {
             // Before the first time it's run, not only before a step.
             do { try CodeSignature.check(program, team: "Q6L2SF6YDW", name: "Claude Code") } catch {
@@ -43,7 +70,7 @@ public struct ClaudeCodeEngine: Engine {
         let parts = [number.1, number.2, number.3].compactMap { Int($0) }
         let fit: EngineProbe.Fit = parts.lexicographicallyPrecedes(Self.oldest) ? .tooOld
             : Self.newestTested.lexicographicallyPrecedes(parts) ? .newer : .tested
-        return EngineProbe(program: program, version: String(number.0), fit: fit, signIn: await signIn(program))
+        return EngineProbe(program: program, version: String(number.0), fit: fit, signIn: .signedOut)
     }
 
     private static func words(of error: any Error) -> String {
@@ -52,11 +79,15 @@ public struct ClaudeCodeEngine: Engine {
     }
 
     private func signIn(_ program: URL) async -> EngineProbe.SignIn {
-        guard let result = try? await Command.run(program.path, ["auth", "status"], environment: environment(program)),
-              let start = result.output.firstIndex(of: "{"),
-              let status = try? JSONSerialization.jsonObject(with: Data(result.output[start...].utf8)) as? [String: Any]
-        else { return .unknown("Claude Code didn't answer when asked who is signed in.") }
-        return Self.signIn(from: status)
+        // Right after the Mac wakes, or while it's busy, the first answer can take too long.
+        for patience in [20.0, 40] {
+            if let result = try? await Command.run(program.path, ["auth", "status"], environment: environment(program), timeout: patience),
+               let start = result.output.firstIndex(of: "{"),
+               let status = try? JSONSerialization.jsonObject(with: Data(result.output[start...].utf8)) as? [String: Any] {
+                return Self.signIn(from: status)
+            }
+        }
+        return .unknown("Claude Code didn't answer when asked who is signed in.")
     }
 
     static func signIn(from status: [String: Any]) -> EngineProbe.SignIn {
@@ -70,18 +101,14 @@ public struct ClaudeCodeEngine: Engine {
             ?? (status["loginExpiresAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) })
     }
 
-    /// An app opened from Finder doesn't get the shell's PATH, so the usual places are tried first.
-    private func find() async -> URL? {
-        let options = options()
-        if let chosen = options.program {
-            return FileManager.default.isExecutableFile(atPath: chosen.path) ? chosen : nil
-        }
+    /// An app opened from Finder doesn't get the shell's PATH, so the usual places are tried first. Only when none
+    /// of them has a good copy is the shell asked, which also finds nvm, fnm, Volta, mise, asdf, pnpm and Bun.
+    private func usualPlaces() -> [URL] {
         let home = NSHomeDirectory()
-        for path in ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude",
-                     "\(home)/.claude/local/claude"] where FileManager.default.isExecutableFile(atPath: path) {
-            return URL(fileURLWithPath: path)
-        }
-        return await ShellPath.find("claude")
+        let places = options().program.map { [$0] } ?? [
+            "\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "\(home)/.claude/local/claude"
+        ].map { URL(fileURLWithPath: $0) }
+        return places.filter { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
     // MARK: Running a step
@@ -210,16 +237,6 @@ public struct ClaudeCodeEngine: Engine {
         for name in ["file-history", "session-env"] {
             try? FileManager.default.removeItem(at: configFolder.appendingPathComponent(name).appendingPathComponent(conversation))
         }
-    }
-}
-
-enum ShellPath {
-    /// Asks the user's login shell once where a program is.
-    static func find(_ name: String) async -> URL? {
-        guard let result = try? await Command.run("/bin/zsh", ["-lic", "command -v \(name)"], timeout: 8) else { return nil }
-        return result.output.split(whereSeparator: \.isNewline).map(String.init).last {
-            $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0)
-        }.map { URL(fileURLWithPath: $0) }
     }
 }
 

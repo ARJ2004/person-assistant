@@ -33,7 +33,7 @@ public struct Project: Codable, Sendable, Identifiable, Hashable {
     }
 
     public static let defaultBlockedFiles = [
-        ".env", ".env.*", ".envrc", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*",
+        ".env", ".env.*", ".envrc", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_ed25519*",
         ".netrc", ".npmrc", ".pypirc", ".aws/**", ".ssh/**", ".git/**", "secrets/**", "credentials*.json"
     ]
 }

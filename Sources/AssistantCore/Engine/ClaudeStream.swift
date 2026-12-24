@@ -6,13 +6,19 @@ struct ClaudeStream: StreamReader {
     let wantsJSON: Bool
     let projectFolder: String
     private var hasShownLimits = false
+    /// When a limit that turned this run away ends, as Claude Code says it in a field of its own.
+    private var refusedUntil: Date?
 
     init(allowedTools: Set<String>, wantsJSON: Bool, projectFolder: String) {
         self.allowedTools = allowedTools; self.wantsJSON = wantsJSON; self.projectFolder = projectFolder
     }
 
-    /// Claude Code adds these itself.
-    private static let builtIn: Set<String> = ["StructuredOutput", "EndConversation"]
+    /// Claude Code adds the first two itself. Versions and models differ in whether the others come along, even when
+    /// they aren't asked for. None of them can read or change a project's file, run a command, or reach the network:
+    /// they keep a list of steps for the run, load other tools (which would show in this same list) or give findings.
+    private static let harmless: Set<String> = [
+        "StructuredOutput", "EndConversation", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TodoWrite", "ToolSearch",
+        "DeferredToolPlaceholder", "WaitForMcpServers", "ReportFindings", "EnterPlanMode", "ExitPlanMode", "AskUserQuestion"]
 
     mutating func read(_ line: Data) -> [RunEvent] {
         // A line we don't know is skipped: new kinds appear often.
@@ -39,8 +45,9 @@ struct ClaudeStream: StreamReader {
         case "init":
             // The limits are checked against what the run really has, not only what was asked for.
             let extra = Set(object["tools"] as? [String] ?? ["unknown"])
-                .subtracting(allowedTools).subtracting(Self.builtIn)
-            let servers = (object["mcp_servers"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+                .subtracting(allowedTools).subtracting(Self.harmless)
+            let servers = (object["mcp_servers"] as? [[String: Any]] ?? [])
+                .filter { $0["status"] as? String != "disabled" }.map { $0["name"] as? String ?? "unknown" }
             guard extra.isEmpty, servers.isEmpty else {
                 return [.finished(.failed(.unsafeTools((extra + servers).sorted())))]
             }
@@ -101,8 +108,9 @@ struct ClaudeStream: StreamReader {
         return []
     }
 
-    private func usage(_ object: [String: Any]) -> [RunEvent] {
+    private mutating func usage(_ object: [String: Any]) -> [RunEvent] {
         guard let info = object["rate_limit_info"] as? [String: Any] else { return [] }
+        if info["status"] as? String == "rejected" { refusedUntil = Self.date(info["resetsAt"] ?? info["resets_at"]) }
         let used = (info["utilization"] as? NSNumber)?.doubleValue
         return [.planUsage(PlanUsage(
             used: used.map { $0 > 1 ? $0 / 100 : $0 },
@@ -116,12 +124,17 @@ struct ClaudeStream: StreamReader {
     }
 
     private func outcome(_ object: [String: Any]) -> RunOutcome {
-        let text = object["result"] as? String ?? ""
+        // An answer or an API's refusal is in "result". What stopped the run itself is in "errors", which can also
+        // hold notes meant for Claude Code's makers.
+        let errors = (object["errors"] as? [String] ?? []).filter { !$0.hasPrefix("[") }.joined(separator: " ")
+        let text = (object["result"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? errors
         let subtype = object["subtype"] as? String ?? ""
         // A failed sign-in and a plan limit arrive as "success" with is_error set.
         if object["is_error"] as? Bool == true || subtype != "success" {
-            return .failed(Self.classify(text: text, subtype: subtype, code: object["api_error"] as? String,
-                                         status: object["api_error_status"] as? Int))
+            let failure = Self.classify(text: text, subtype: subtype, code: object["api_error"] as? String,
+                                        status: object["api_error_status"] as? Int)
+            if case .planLimit = failure, let refusedUntil, refusedUntil > Date() { return .failed(.planLimit(resets: refusedUntil)) }
+            return .failed(failure)
         }
         guard wantsJSON else {
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,31 +146,61 @@ struct ClaudeStream: StreamReader {
     }
 
     static func classify(text: String, subtype: String = "", code: String? = nil, status: Int? = nil) -> RunFailure {
+        if subtype == "error_max_turns" { return .turnLimit }
+        if subtype == "error_max_structured_output_retries" {
+            let detail = text.components(separatedBy: "StructuredOutput error: ").dropFirst().last ?? ""
+            return .badAnswer("It didn't fit the expected form." + (detail.isEmpty ? "" : " \(detail.prefix(400))"))
+        }
         let lower = text.lowercased()
-        if code == "no_credential" || status == 401 || lower.contains("not logged in") || lower.contains("/login")
-            || lower.contains("oauth token has expired") { return .signedOut }
-        if lower.contains("no conversation found") { return .conversationGone }
-        if lower.contains("usage limit") || lower.contains("hit your limit") || lower.contains("limit reached")
-            || lower.contains("session limit") || lower.contains("weekly limit") {
+        func says(_ words: String...) -> Bool { words.contains { lower.contains($0) } }
+        if code == "no_credential" || status == 401 || says(
+            "not logged in", "/login", "login again", "login expired", "login reached its time limit", "oauth token has expired",
+            "oauth token revoked", "oauth session expired") { return .signedOut }
+        // The last ones can't go on as they are: they belong to another account, were ended or grew too long. The app has
+        // everything it needs to start the step again in a new one.
+        if says("no conversation found", "this session was started with", "ended this conversation", "prompt is too long",
+                "context limit reached") { return .conversationGone }
+        // "You've hit your session limit", and the same with weekly, Opus, monthly spend and so on.
+        if lower.firstMatch(of: /hit your [^.\n]{0,60}\blimit\b/) != nil
+            || says("hit your limit", "usage limit", "limit reached", "session limit", "weekly limit", "out of usage credits") {
             return .planLimit(resets: resetTime(in: text))
         }
-        if subtype == "error_max_turns" { return .turnLimit }
-        if subtype == "error_max_structured_output_retries" { return .badAnswer("It didn't fit the expected form.") }
         if status == 429 || status == 529 || (status ?? 0) >= 500 || lower.contains("overloaded") { return .serviceBusy }
         return .other(text.isEmpty ? "Claude Code stopped without saying why." : String(text.prefix(600)))
     }
 
-    /// "resets 3pm" and "resets at 3:30 pm" mean the next such time on this Mac. A Unix time after "|" is exact.
+    /// Reads "resets 3pm", "resets Mon 12:00am" and "resets Jul 15 at 12am (Australia/Melbourne)" as the next such time,
+    /// in the place it names or else on this Mac. A Unix time after "|" is exact.
     static func resetTime(in text: String, now: Date = Date(), calendar: Calendar = .current) -> Date? {
         if let match = text.firstMatch(of: /\|(\d{10})/), let seconds = Double(match.1) {
             return Date(timeIntervalSince1970: seconds)
         }
-        guard let match = text.lowercased().firstMatch(of: /resets\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/),
-              var hour = Int(match.1), hour <= 12 else { return nil }
-        hour = hour % 12 + (match.3 == "pm" ? 12 : 0)
-        let parts = DateComponents(hour: hour, minute: match.2.flatMap { Int($0) } ?? 0)
-        return calendar.nextDate(after: now, matching: parts, matchingPolicy: .nextTime)
+        let lower = text.lowercased()
+        guard let match = lower.firstMatch(of: /resets\s+(?:at\s+)?(?<day>[a-z]{3,9}(?:\s+\d{1,2})?,?\s+(?:at\s+)?)?(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s*(?<half>am|pm)/),
+              let hour = Int(match.hour), hour <= 12 else { return nil }
+        var parts = DateComponents(hour: hour % 12 + (match.half == "pm" ? 12 : 0), minute: match.minute.flatMap { Int($0) } ?? 0)
+        if let day = match.day {
+            let words = day.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            if words.count > 1, let number = Int(words[1]) {
+                guard let month = months.firstIndex(of: String(words[0].prefix(3))) else { return nil }
+                parts.month = month + 1
+                parts.day = number
+            } else {
+                guard let weekday = weekdays.firstIndex(of: String(words[0].prefix(3))) else { return nil }
+                parts.weekday = weekday + 1
+            }
+        }
+        var calendar = calendar
+        if let zone = text.firstMatch(of: /\(([A-Za-z_]+(?:\/[A-Za-z_+\-0-9]+)+|UTC)\)/).flatMap({ TimeZone(identifier: String($0.1)) }) {
+            calendar.timeZone = zone
+        }
+        // No limit lasts longer than a week, so a later date was read wrong or has just passed.
+        guard let next = calendar.nextDate(after: now, matching: parts, matchingPolicy: .nextTime),
+              next.timeIntervalSince(now) < 8 * 86400 else { return nil }
+        return next
     }
+    private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    private static let weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
 
     func failure(errors: String, exitCode: Int32?) -> RunFailure {
         let text = errors.trimmingCharacters(in: .whitespacesAndNewlines)

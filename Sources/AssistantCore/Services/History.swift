@@ -194,6 +194,7 @@ struct History: Sendable {
         // Folders with no row are left from a crash. New ones may be from a save that's still going on.
         removeStrays(in: paths.runs, table: "run")
         removeStrays(in: paths.requests, table: "request")
+        removeStrays(in: paths.worktrees, table: "code_change")
         let month = Date().addingTimeInterval(-30 * 86400)
         for copy in contents(of: paths.backups) where copy.changed < month { try? FileManager.default.removeItem(at: copy.url) }
     }

@@ -20,7 +20,7 @@ struct Script: Codable {
         /// JSON for a structured answer, or plain text for a chat.
         var answer: String?
         /// "crash", "hang", "stubborn", "signedOut", "limit", "badTools", "badToolsWithAnswer", "noTools", "noAnswer",
-        /// "busy", "gone", "halfLine" or "linger".
+        /// "busy", "gone", "halfLine", "linger", "moreTools", "otherAccount", "smallModelRefused" or "newSession".
         var act: String?
         var delay: Double?
         /// Waits until this file is there, so a test decides when the run goes on.
@@ -70,9 +70,14 @@ let config = environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
 let transcripts = URL(fileURLWithPath: config).appendingPathComponent("projects/fake")
 let session = value("--resume") ?? value("--session-id") ?? UUID().uuidString.lowercased()
 let transcript = transcripts.appendingPathComponent("\(session).jsonl")
-if arguments.contains("--resume"), !FileManager.default.fileExists(atPath: transcript.path) {
-    FileHandle.standardError.write(Data("No conversation found with session ID: \(session)\n".utf8))
+/// As 2.1.357 does it: the reason comes in "errors", before any "init", and in the error output too.
+func endBeforeStarting(_ reason: String) -> Never {
+    emit(["type": "result", "subtype": "error_during_execution", "is_error": true, "num_turns": 0, "session_id": session, "errors": [reason]])
+    FileHandle.standardError.write(Data("\(reason)\n".utf8))
     exit(1)
+}
+if arguments.contains("--resume"), !FileManager.default.fileExists(atPath: transcript.path) {
+    endBeforeStarting("No conversation found with session ID: \(session)")
 }
 var earlier: [String] = []
 if !arguments.contains("--no-session-persistence") {
@@ -106,10 +111,19 @@ if let log = environment["FAKE_LOG"] {
     close(file)
 }
 
+if step?.act == "gone" { endBeforeStarting("No conversation found with session ID: \(session)") }
+if step?.act == "otherAccount", arguments.contains("--resume") {
+    endBeforeStarting("This session was started with another account, and this run would send its history using a different one.")
+}
+/// Some versions continue a conversation under a new id.
+let shownSession = step?.act == "newSession" && arguments.contains("--resume") ? UUID().uuidString.lowercased() : session
+if shownSession != session { try? FileManager.default.copyItem(at: transcript, to: transcripts.appendingPathComponent("\(shownSession).jsonl")) }
+
 let isUnsafe = step?.act?.hasPrefix("badTools") == true
+let extraTools = isUnsafe ? ["Bash"] : step?.act == "moreTools" ? ["ToolSearch", "TaskCreate"] : []
 if step?.act != "noTools" {
-    emit(["type": "system", "subtype": "init", "session_id": session, "claude_code_version": "2.1.357", "mcp_servers": [],
-          "tools": tools + (arguments.contains("--json-schema") ? ["StructuredOutput"] : []) + (isUnsafe ? ["Bash"] : [])])
+    emit(["type": "system", "subtype": "init", "session_id": shownSession, "claude_code_version": "2.1.357", "mcp_servers": [],
+          "tools": tools + (arguments.contains("--json-schema") ? ["StructuredOutput"] : []) + extraTools])
 }
 emit(["type": "a_new_kind_of_event", "value": 1])
 if !tools.isEmpty {
@@ -125,7 +139,7 @@ for (name, content) in step?.edits ?? [:] {
 }
 
 func result(_ extra: [String: Any]) {
-    emit(["type": "result", "subtype": "success", "is_error": false, "result": "", "session_id": session].merging(extra) { $1 })
+    emit(["type": "result", "subtype": "success", "is_error": false, "result": "", "session_id": shownSession].merging(extra) { $1 })
 }
 switch step?.act {
 case "crash":
@@ -134,8 +148,9 @@ case "crash":
 case "halfLine":
     print("{\"type\":\"assistant\",\"message\":{\"cont", terminator: "")
     exit(143)
-case "gone":
-    FileHandle.standardError.write(Data("No conversation found with session ID: \(session)\n".utf8))
+case "smallModelRefused" where value("--model") != nil:
+    result(["is_error": true, "result": "There's an issue with the selected model (claude-small). It may not exist or you may not have access to it.",
+            "api_error_status": 404])
     exit(1)
 case "hang", "stubborn": while true { sleep(60) }
 case "badTools": while true { sleep(60) }

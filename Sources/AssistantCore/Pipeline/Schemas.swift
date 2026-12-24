@@ -35,7 +35,7 @@ enum Schemas {
         list(object([
             "file": string("Path from the project folder"),
             "line": ["type": "integer"],
-            "quote": string("One to three lines copied exactly from the file")
+            "quote": string("One to three lines copied exactly from the file, without line numbers")
         ]))
     }
 

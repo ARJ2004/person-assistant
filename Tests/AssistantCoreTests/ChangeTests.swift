@@ -132,6 +132,37 @@ final class ChangeTests: AppTestCase {
         XCTAssertNil(try app.store.isAllowed(allowed + " ", in: change.id), "One more space is another command")
     }
 
+    func testACommandThatHidesSomethingIsntPutToTheUser() async throws {
+        for command in ["npm test\nrm -rf ~", "npm test \u{202E}fr- mr", "npm test\u{200B}", " ", String(repeating: "a", count: 501)] {
+            XCTAssertNotNil(ChangeFlow.problem(with: [.init(command: "true", why: ""), .init(command: command, why: "")]), command)
+        }
+        XCTAssertNil(ChangeFlow.problem(with: [.init(command: "echo \"नमस्ते\" > a.txt && npm run gen -- --all", why: "")]))
+        let (_, id) = try await approved([edit(commands: ["npm test\nrm -rf ~"], once: true), edit(commands: ["true"]),
+                                          .init(when: "Your last answer couldn't be used", answer: Answers.change(["true"]))])
+        try await app.assistant.startChange(id)
+        let item = try await app.waitForItem(.permission, of: id)
+        XCTAssertEqual(item.need, "Run this command in the separate copy: true")
+    }
+
+    /// nvm and its like are often set up only for interactive shells, and a project's tests need what they give.
+    func testChecksFindWhatTheTerminalFinds() async throws {
+        let home = app.base.appendingPathComponent("home"), tool = home.appendingPathComponent("tools/only-in-terminal")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\necho it runs\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        for name in [".zshrc", ".bash_profile"] {
+            try Data("export PATH=\"\(home.path)/tools:$PATH\"\n".utf8).write(to: home.appendingPathComponent(name))
+        }
+        let (_, id) = try await approved([edit()], checks: ["only-in-terminal; echo \"${PA_FOLDERS:-clean}\""])
+        let before = ProcessInfo.processInfo.environment["HOME"] ?? ""
+        ShellPath.forget()
+        setenv("HOME", home.path, 1)
+        defer { setenv("HOME", before, 1); ShellPath.forget() }
+        try await app.assistant.startChange(id)
+        try await app.waitForItem(.change, of: id)
+        XCTAssertEqual(try latest(id).checks.map(\.output), ["it runs\nclean\n"])
+    }
+
     func testTwoAnswersAtOnceRunTheCommandsOnce() async throws {
         let commands = ["echo a >> count.txt", "echo b >> count.txt"]
         let (_, id) = try await approved([edit(commands: commands)])

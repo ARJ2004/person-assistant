@@ -358,6 +358,17 @@ final class StoreTests: XCTestCase {
 
     // MARK: Versions and backups
 
+    func testTheDataFolderIsForOneProgramAtATime() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lock-\(newID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = try AppPaths(root: root)
+        var first: DataLock? = try paths.claim()
+        XCTAssertNotNil(first)
+        XCTAssertThrowsError(try paths.claim()) { XCTAssertTrue($0.localizedDescription.hasPrefix("Person Assistant is open on the same data.")) }
+        first = nil
+        XCTAssertNoThrow(try paths.claim())
+    }
+
     func testANewerDatabaseIsLeftAlone() throws {
         try store.database.script("PRAGMA user_version = 99")
         store = nil

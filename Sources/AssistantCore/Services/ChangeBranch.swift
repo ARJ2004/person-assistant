@@ -6,7 +6,7 @@ extension ChangeFlow {
 
     /// Git in the change's own working copy, once it's certain that the copy still belongs to its repository. The AI
     /// can write there, and a link to a folder it made itself could name a program for Git to run.
-    func gitInCopy(_ arguments: [String], _ change: CodeChange, timeout: Double = 60, usesAgent: Bool = false) async throws -> CommandResult {
+    func gitInCopy(_ arguments: [String], _ change: CodeChange, timeout: Double = 300, usesAgent: Bool = false) async throws -> CommandResult {
         let link = try? String(contentsOf: url(change.worktree).appendingPathComponent(".git", isDirectory: false), encoding: .utf8)
         let common = try await Git.run(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: url(change.folder))
         let own = url(common.output.trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath().path + "/worktrees/"
