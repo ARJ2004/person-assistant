@@ -1,0 +1,43 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 makes a draft. A person reads it and publishes it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: The tag fits the version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          version=$(Scripts/version.sh)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but Resources/Info.plist says $version."; exit 1; }
+          Scripts/release-notes.sh > /dev/null
+  app:
+    needs: version
+    uses: ./.github/workflows/app.yml
+  draft:
+    name: Draft release
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Person-Assistant-*
+          path: packed
+          merge-multiple: true
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd packed && sha256sum --check ./*.sha256)
+          Scripts/release-notes.sh > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Person Assistant $(Scripts/version.sh)" --notes-file notes.md packed/*

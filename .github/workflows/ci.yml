@@ -28,8 +28,11 @@ jobs:
           restore-keys: |
             build-${{ github.ref_name }}-
             build-main-
+      # Fails when Package.resolved doesn't fit Package.swift, so everyone builds with the versions tested here.
       - name: Build
-        run: swift build --build-tests 2>&1 | Scripts/ci-filter.sh
+        run: |
+          set -o pipefail
+          swift build --build-tests --only-use-versions-from-resolved-file 2>&1 | Scripts/ci-filter.sh
       - name: Test
         run: |
           # Without this, the exit code is tail's and a failed test looks green.
