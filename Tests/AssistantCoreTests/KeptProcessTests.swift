@@ -14,13 +14,18 @@ final class KeptProcessTests: XCTestCase {
     }
 
     func testItsNoteIsThereForAsLongAsItRuns() async throws {
-        let kept = try start("echo gone >&2; exec sleep 30")
+        let kept = try start("exec sleep 30")
         XCTAssertEqual(saved.count, 1)
         XCTAssertNil(kept.lastWords)
         kept.stop()
         try await eventually("It's still running") { kept.lastWords != nil }
-        XCTAssertEqual(kept.lastWords, "gone\n")
         try await eventually("The note stayed") { saved.isEmpty }
+    }
+
+    func testItsLastWordsAreKept() async throws {
+        let kept = try start("echo gone >&2; exit 3")
+        try await eventually("It's still running") { kept.lastWords != nil }
+        XCTAssertEqual(kept.lastWords, "gone\n")
     }
 
     func testAProgramThatIsntThereLeavesNothing() {

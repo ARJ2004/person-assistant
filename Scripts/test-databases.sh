@@ -83,8 +83,8 @@ until_it_answers mariadb.txt "$maria/mariadb-admin" --no-defaults -u root -S /tm
 # One without encryption, as older ones are.
 "$maria/mariadb-install-db" --no-defaults --basedir="$(brew --prefix mariadb@11.4)" --datadir="$dir/mariadb-plain" --auth-root-authentication-method=normal --skip-test-db > mariadb-plain.txt 2>&1 || { cat mariadb-plain.txt; exit 1; }
 nohup "$maria/mariadbd" --no-defaults --bind-address=127.0.0.1 --skip-name-resolve --skip-ssl --datadir="$dir/mariadb-plain" --port=53308 --socket=/tmp/pa-mariadb-plain.sock >> mariadb-plain.txt 2>&1 &
-until_it_answers mariadb-plain.txt "$maria/mariadb-admin" --no-defaults -u root -S /tmp/pa-mariadb-plain.sock ping
-"$maria/mariadb" --no-defaults -u root -S /tmp/pa-mariadb-plain.sock -e "$users"
+until_it_answers mariadb-plain.txt "$maria/mariadb-admin" --no-defaults --skip-ssl -u root -S /tmp/pa-mariadb-plain.sock ping
+"$maria/mariadb" --no-defaults --skip-ssl -u root -S /tmp/pa-mariadb-plain.sock -e "$users"
 
 # A host to reach the first server through, one whose key nobody knows, and one that doesn't let this Mac in.
 ssh-keygen -q -t ed25519 -N "" -f host-key
