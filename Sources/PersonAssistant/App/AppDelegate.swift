@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Lets the Mac sleep, but keeps macOS from slowing runs down while the app is in the background.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Working on requests")
         WorkDrafts.shared.load(from: model.assistant)
+        // Takes out what belonged to something deleted since.
+        WorkDrafts.shared.save(for: model.assistant)
         Task {
             await model.assistant.open()
             await model.checkEngine(model.settings.engine)

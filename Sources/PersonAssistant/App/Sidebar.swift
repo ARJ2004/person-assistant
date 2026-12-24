@@ -20,6 +20,10 @@ struct Sidebar: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 RecordingStrip()
+                if delegate?.isFinishing == true {
+                    Label("Quits by itself when the running work is done", systemImage: "hourglass").font(.small).foregroundStyle(Theme.second)
+                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8)
+                }
                 EngineLine()
                 SidebarRow(title: "Settings", symbol: "gearshape", isSelected: model.screen == .settings) { model.screen = .settings }
             }.padding(.horizontal, 12).padding(.vertical, 12)
