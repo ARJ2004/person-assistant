@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(Scripts/version.sh)
-notes=$(awk -v start="## $version" 'index($0, "## ") == 1 { on = ($0 == start || index($0, start " ") == 1); next } on' CHANGELOG.md)
+notes=$(awk -v start="## $version" 'index($0, "## ") == 1 { on = index($0, start) == 1 && substr($0, length(start) + 1) !~ /^[0-9]/; next } on' CHANGELOG.md)
 [ -n "${notes//[[:space:]]/}" ] || { echo "CHANGELOG.md has nothing about $version." >&2; exit 1; }
 echo "$notes"
 cat <<'END'
