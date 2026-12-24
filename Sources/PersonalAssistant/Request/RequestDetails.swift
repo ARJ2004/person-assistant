@@ -24,6 +24,9 @@ struct RequestDetails {
     var changes: [CodeChange]
     /// What waits on the user for this request.
     var items: [AttentionItem]
+    /// What was asked of the project's database for this request, in the order it ran.
+    var lookups: [Lookup] = []
+    var databaseLink: DatabaseLink?
 
     static func load(_ id: RowID, from store: Store, items: [AttentionItem]) throws -> RequestDetails? {
         guard let request = try store.request(id) else { return nil }
@@ -34,7 +37,8 @@ struct RequestDetails {
             questions: try store.questions(of: id), briefs: try store.briefs(of: id), reports: reports,
             claims: try reports.last.map { try store.claims(of: $0.id) } ?? [], decisions: try store.decisions(of: id),
             followUps: try store.followUps(of: id), timeline: try store.timeline(of: id), changes: try store.changes(of: id),
-            items: items.filter { $0.requestID == id })
+            // A database belongs to the project, so it isn't what this request waits for.
+            items: items.filter { $0.requestID == id && $0.kind != .database })
     }
 
     var state: RequestState { request.state }
@@ -108,6 +112,34 @@ struct RequestDetails {
     /// The project's folders with one of them put right.
     func folders(replacing old: ProjectFolder, with new: URL) -> [URL] {
         folders.map { $0.id == old.id ? new : $0.url }
+    }
+}
+
+/// The history of a request: what happened, with the look-ups in its database in between. Several in a row are one entry.
+enum HistoryEntry: Identifiable, Equatable {
+    case event(TimelineEvent)
+    case lookups([Lookup])
+
+    var id: String {
+        switch self {
+        case .event(let event): "event:\(event.id)"
+        case .lookups(let lookups): "lookups:\(lookups.first?.id ?? "")"
+        }
+    }
+
+    static func all(_ events: [TimelineEvent], _ lookups: [Lookup]) -> [HistoryEntry] {
+        var result: [HistoryEntry] = [], rest = lookups[...]
+        func take(until date: Date?) {
+            let next = rest.prefix { lookup in date.map { lookup.createdAt < $0 } ?? true }
+            if !next.isEmpty { result.append(.lookups(Array(next))) }
+            rest = rest.dropFirst(next.count)
+        }
+        for event in events {
+            take(until: event.createdAt)
+            result.append(.event(event))
+        }
+        take(until: nil)
+        return result
     }
 }
 

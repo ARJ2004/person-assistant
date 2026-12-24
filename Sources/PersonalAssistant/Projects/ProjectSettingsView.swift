@@ -38,6 +38,7 @@ struct ProjectSettingsView: View {
             if !isSetupWaiting { ProjectSetupSection(project: project) }
             running(project)
             reading(project)
+            DatabaseSection(project: project)
             blocked(project)
             commands(project)
             SkillsSection(project: project)

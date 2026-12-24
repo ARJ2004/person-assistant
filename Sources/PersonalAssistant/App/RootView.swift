@@ -19,6 +19,7 @@ struct RootView: View {
         .background(WindowLook())
         .onAppear { MainWindowOpener.open = { openWindow(id: "main") } }
         .sheet(isPresented: $model.isAddingProject) { AddProjectView().frame(width: 720, height: 600) }
+        .background { Color.clear.sheet(item: $model.askingDatabase) { ConnectDatabaseSheet(ask: $0) } }
         .alert("That didn't work", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } }),
                presenting: model.problem) { _ in Button("OK") {} } message: { Text($0) }
     }

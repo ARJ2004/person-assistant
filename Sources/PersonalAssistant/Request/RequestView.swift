@@ -47,7 +47,11 @@ private struct RequestScreen: View {
     private func read() {
         do {
             let before = details?.state
-            details = try RequestDetails.load(requestID, from: model.store, items: model.attention)
+            var now = try RequestDetails.load(requestID, from: model.store, items: model.attention)
+            now?.lookups = model.lookups(ofRequest: requestID)
+            now?.databaseLink = model.databaseLink(of: now?.request.projectID)
+            model.databasePreview?.fill(&now)
+            details = now
             isGone = details == nil
             watch = details?.state.isWorking == true || details?.state == .stuck ? model.runWatch(requestID) : nil
             // Once it moves on, the screen goes along.

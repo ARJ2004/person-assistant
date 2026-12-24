@@ -116,6 +116,7 @@ private struct WaitingRow: View {
                     .fixedSize().frame(minWidth: isNarrow ? 0 : 152, alignment: .trailing)
                     .accessibilityHint(row.title)
             }
+            if case .database(let project) = row.action { databaseButtons(project) }
         }
         .padding(.horizontal, 20).padding(.vertical, isFirst ? 20 : 15)
         .background(isFirst ? Theme.markerSoft : .clear)
@@ -126,7 +127,21 @@ private struct WaitingRow: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var opens: Bool { if case .open = row.action { true } else { false } }
+    private var opens: Bool {
+        switch row.action {
+        case .open, .database: true
+        case .engine, .guideLine: false
+        }
+    }
+    private func databaseButtons(_ project: RowID) -> some View {
+        HStack(spacing: 6) {
+            Button("Connect") { model.open(row.item) }.buttonStyle(AppButtonStyle(kind: isFirst ? .main : .normal)).fixedSize().accessibilityHint(row.title)
+            MoreMenu(label: "More about this database") {
+                Button("Not for this project") { model.declineDatabase(of: project) }
+                Button("Project settings") { model.screen = .projectSettings(project) }
+            }
+        }.frame(minWidth: isNarrow ? 0 : 152, alignment: .trailing)
+    }
     private var labels: some View {
         VStack(alignment: .leading, spacing: 5) {
             WaitingTag(title: row.item.shortLabel, symbol: row.item.symbol)

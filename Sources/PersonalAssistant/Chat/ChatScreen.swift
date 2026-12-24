@@ -7,6 +7,7 @@ struct ChatScreen: View {
     let chatID: RowID
     @State private var chat: ChatThread?
     @State private var messages: [ChatMessage] = []
+    @State private var lookups: [Lookup] = []
     @State private var watch: RunWatch?
     @State private var isGone = false
     @State private var isSending = false
@@ -17,7 +18,7 @@ struct ChatScreen: View {
         VStack(spacing: 0) {
             if let chat {
                 header(chat)
-                ChatTranscript(chat: chat, rows: ChatRows.visible(messages), watch: watch,
+                ChatTranscript(chat: chat, rows: ChatRows.visible(messages), lookups: lookups, watch: watch,
                                retry: watch == nil ? ChatRows.questionToRetry(messages).map { question in { send(question) } } : nil)
                 if watch != nil || ChatRows.questionToRetry(messages) != nil, let trouble = model.trouble(with: model.engine(of: model.project(chat.projectID))),
                    !isRunning {
@@ -41,6 +42,8 @@ struct ChatScreen: View {
             isGone = chat == nil
             let saved = try model.store.messages(of: chatID)
             if saved != messages { messages = saved }
+            let asked = model.lookups(ofChat: chatID)
+            if asked != lookups { lookups = asked }
             watch = model.runWatch(chatID)
         } catch { model.problem = error.localizedDescription }
     }

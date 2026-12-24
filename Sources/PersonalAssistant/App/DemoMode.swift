@@ -31,6 +31,7 @@ final class DemoMode {
         guard let pictures, let ids else { return }
         try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         let rare = try? DemoData.addRareStates(to: model.assistant, ids)
+        model.databasePreview = DatabasePreview(ids)
         model.refresh()
         let rareScreens: [(String, Screen)] = rare.map { [
             ("draft", .request($0.draft)), ("approved", .request($0.approved)), ("permission", .request($0.permission)),
@@ -61,7 +62,7 @@ final class DemoMode {
             try? await Task.sleep(for: .milliseconds(700))
             if let panel = quickPaste.window { Self.capture(panel, to: pictures.appendingPathComponent("quick-paste-light.png")) }
             quickPaste.hide()
-            for (title, view, height) in [("tall-report", AnyView(RequestView(requestID: ids.report)), 3400.0), ("tall-meeting", AnyView(MeetingView(meetingID: ids.meeting)), 1300),
+            for (title, view, height) in [("tall-report", AnyView(RequestView(requestID: ids.report)), 4300.0), ("tall-meeting", AnyView(MeetingView(meetingID: ids.meeting)), 1300),
                                           ("tall-change", AnyView(RequestView(requestID: ids.change)), 1500)] {
                 let frame = NSRect(x: 0, y: 0, width: 1048, height: height)
                 let tall = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -120,7 +121,7 @@ final class DemoMode {
 
     private func extraViews(_ model: AppModel) -> [(String, AnyView)] {
         [("first-start", AnyView(FirstStartView().frame(width: 880, height: 620))),
-         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))] + ShellPictures.views(model)
+         ("add-project", AnyView(AddProjectView().frame(width: 720, height: 560)))] + (ids.map { DatabasePictures.views(model, $0) } ?? []) + ShellPictures.views(model)
     }
 
     /// Asks the window server, so the picture is what a person would see.

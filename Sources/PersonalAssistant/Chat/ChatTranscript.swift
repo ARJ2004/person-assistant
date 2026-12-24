@@ -6,6 +6,7 @@ struct ChatTranscript: View {
     @Environment(AppModel.self) private var model
     let chat: ChatThread
     let rows: [ChatMessage]
+    var lookups: [Lookup] = []
     let watch: RunWatch?
     let retry: (() -> Void)?
     /// Not observed, because it changes with every move of the scroll bar.
@@ -22,8 +23,12 @@ struct ChatTranscript: View {
                     VStack(spacing: 0) {
                         LazyVStack(alignment: .leading, spacing: 20) {
                             if rows.isEmpty, watch == nil { ChatWelcome(engine: engine) }
-                            ForEach(rows) { message in
-                                ChatMessageRow(message: message, projectID: chat.projectID, retry: message.id == rows.last?.id ? retry : nil)
+                            ForEach(ChatItem.all(rows, lookups)) { item in
+                                switch item {
+                                case .message(let message):
+                                    ChatMessageRow(message: message, projectID: chat.projectID, retry: message.id == rows.last?.id ? retry : nil)
+                                case .lookup(let lookup): LookupRow(lookup: lookup)
+                                }
                             }
                             if let watch { LiveAnswer(watch: watch, projectID: chat.projectID).id(watch.runID) }
                         }
@@ -112,9 +117,9 @@ private struct ChatMessageRow: View {
             .accessibilityElement(children: .contain).accessibilityLabel("You")
         case .assistant:
             VStack(alignment: .leading, spacing: 5) {
-                MarkdownBody(text: message.text, projectID: projectID)
+                MarkdownBody(text: ChatText.shown(message.text), projectID: projectID)
                 HStack(spacing: 0) {
-                    CopyIcon(text: message.text)
+                    CopyIcon(text: ChatText.shown(message.text))
                     files
                     time.padding(.leading, 6)
                 }.padding(.leading, -7)
@@ -167,7 +172,7 @@ private struct LiveAnswer: View {
 
     var body: some View {
         let live = model.current(watch)
-        let text = live.text.isEmpty ? lastText : live.text
+        let text = ChatText.shown(live.text.isEmpty ? lastText : live.text)
         VStack(alignment: .leading, spacing: 12) {
             if !text.isEmpty { MarkdownBody(text: text, projectID: projectID) }
             LiveLine(live: live)

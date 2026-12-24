@@ -11,7 +11,7 @@ struct RequestAside: View {
         if showsWords { ClientWords(details: details) }
         if !details.files.isEmpty { RequestFiles(files: details.files) }
         if let context = details.request.context { FoundSoFar(context: context, project: details.project) }
-        RequestTimeline(events: details.timeline)
+        RequestTimeline(events: details.timeline, lookups: details.lookups)
     }
 }
 
@@ -128,24 +128,33 @@ struct FoundSoFar: View {
 
 struct RequestTimeline: View {
     let events: [TimelineEvent]
+    var lookups: [Lookup] = []
     @State private var showsAll = false
 
     var body: some View {
-        if !events.isEmpty {
+        let entries = HistoryEntry.all(events, lookups)
+        if !entries.isEmpty {
             AsideSection(title: "What has happened") {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(showsAll ? events : Array(events.suffix(6))) { event in
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(verbatim: TimelineWords.words(for: event)).font(.control).foregroundStyle(Theme.ink)
-                                .lineLimit(showsAll ? nil : 3).fixedSize(horizontal: false, vertical: true)
-                            Text(verbatim: event.createdAt.plain).font(.small).monospacedDigit().foregroundStyle(Theme.third)
-                        }.accessibilityElement(children: .combine)
+                    ForEach(showsAll ? entries : Array(entries.suffix(6))) { entry in
+                        switch entry {
+                        case .lookups(let lookups): LookupHistory(lookups: lookups)
+                        case .event(let event): row(event)
+                        }
                     }
-                    if events.count > 6 {
-                        Button(showsAll ? "Show less" : "Show all \(events.count)") { showsAll.toggle() }.buttonStyle(.quiet).padding(.leading, -9)
+                    if entries.count > 6 {
+                        Button(showsAll ? "Show less" : "Show all \(entries.count)") { showsAll.toggle() }.buttonStyle(.quiet).padding(.leading, -9)
                     }
                 }
             }
         }
+    }
+
+    private func row(_ event: TimelineEvent) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: TimelineWords.words(for: event)).font(.control).foregroundStyle(Theme.ink)
+                .lineLimit(showsAll ? nil : 3).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: event.createdAt.plain).font(.small).monospacedDigit().foregroundStyle(Theme.third)
+        }.accessibilityElement(children: .combine)
     }
 }

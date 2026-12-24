@@ -56,7 +56,7 @@ struct ScriptPanel: View {
             Rule()
             CodeBox(text: text.isEmpty ? "The report has none." : text, maxHeight: 316)
             Rule()
-            Text(verbatim: "A person runs these on the database. The app has no access to it."
+            Text(verbatim: "A person runs these on the database. The app never does."
                  + (change.expectedRows.isEmpty ? "" : " Rows that should change: \(change.expectedRows)."))
                 .font(.control).foregroundStyle(Theme.second).padding(.horizontal, 16).padding(.vertical, 9)
                 .fixedSize(horizontal: false, vertical: true)
@@ -121,7 +121,8 @@ struct AskMorePart: View {
     var body: some View {
         @Bindable var drafts = WorkDrafts.shared.request(details.request.id)
         let canAsk = details.state == .reportReady
-        ReportPart(title: "Ask more", note: "It answers from the project's code. The report only changes when the answer calls for it.") {
+        ReportPart(title: "Ask more", note: details.databaseLink == nil ? "It answers from the project's code. The report only changes when the answer calls for it."
+                   : "It answers from the project's code and its database. The report only changes when the answer calls for it.") {
             ForEach(details.followUps) { FollowUpRow(followUp: $0, projectID: details.request.projectID) }
             if details.state == .investigating, let watch {
                 LiveLine(live: model.current(watch)) { model.perform { try await model.assistant.stop(details.request.id) } }

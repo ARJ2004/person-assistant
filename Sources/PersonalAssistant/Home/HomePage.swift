@@ -18,6 +18,7 @@ struct HomePage {
         case open(String)
         case engine(EngineTrouble)
         case guideLine
+        case database(RowID)
     }
     struct Working: Identifiable {
         let request: Request
@@ -65,6 +66,9 @@ struct HomePage {
     }
 
     private static func waiting(_ item: AttentionItem, model: AppModel, project: String) -> Waiting {
+        if item.kind == .database, let id = model.projectID(of: item) {
+            return Waiting(item: item, title: item.need, detail: item.why, why: "", project: project, action: .database(id))
+        }
         if let request = model.request(item.requestID) {
             return Waiting(item: item, title: model.store.name(of: request), detail: item.need, why: item.why, project: project,
                            action: .open(actionTitle(item, model: model)))
