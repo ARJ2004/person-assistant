@@ -1,7 +1,5 @@
 name: Score speech to text
 on:
-  push:
-    branches: ["score/speech*"]
   workflow_dispatch:
 permissions:
   contents: read

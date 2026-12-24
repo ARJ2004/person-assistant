@@ -1,9 +1,12 @@
 name: CI
 
+# GitHub's Macs are used sparingly: one job when the code on main changes, and nothing on other branches.
+# The other jobs run only when someone starts this workflow by hand.
 on:
   push:
-    branches: [main, "work/**"]
-  pull_request:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -89,6 +92,7 @@ jobs:
         run: tail -n 80 "$RUNNER_TEMP"/servers/*.txt
   claude-flags:
     name: Flags of the real Claude Code
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -113,6 +117,7 @@ jobs:
         run: Scripts/check-claude.sh "$RUNNER_TEMP/claude/node_modules/.bin/claude" "$PWD/.build/debug/pa" "$RUNNER_TEMP/flags"
   screens:
     name: Pictures of the screens
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 40
     env:
@@ -149,6 +154,7 @@ jobs:
           done
   long-recording:
     name: A recording on a Retina screen
+    if: github.event_name == 'workflow_dispatch'
     # The newest macOS, because this is where a window that kept resizing itself once ended a real recording.
     runs-on: macos-26
     timeout-minutes: 40
@@ -170,8 +176,7 @@ jobs:
         run: Scripts/rehearse.sh .build/debug/PersonalAssistant "$RUNNER_TEMP/retina-screen" 60
   speech:
     name: Speech on real models
-    # Takes about ten minutes, so other branches don't wait for it.
-    if: contains(fromJSON('["main", "work/v020", "work/speech-engine", "work/speech-join"]'), github.ref_name)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 60
     env:

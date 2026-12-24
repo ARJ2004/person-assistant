@@ -88,7 +88,7 @@ Short parts of EdAcc (Indian English speakers over video calls), Common Voice (E
 
 ## Run it again
 
-Push to a branch that starts with `score/speech`, or start **Score speech to text** by hand on GitHub once it's on `main`. The setups are in the matrix of [speech-score.yml](../.github/workflows/speech-score.yml). Half `a` is for choosing and half `b` for confirming. Each job prints its table and what it heard.
+Start **Score speech to text** by hand on GitHub. The setups are in the matrix of [speech-score.yml](../.github/workflows/speech-score.yml). Half `a` is for choosing and half `b` for confirming. Each job prints its table and what it heard.
 
 On a Mac:
 

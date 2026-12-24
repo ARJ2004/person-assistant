@@ -698,8 +698,8 @@ Swift looks for a package's resource files beside `Contents`, where a signed app
 
 | Workflow | When | What it does |
 | --- | --- | --- |
-| [CI](../.github/workflows/ci.yml) | Each push to `main` and `work/**`, and pull requests | Five jobs: builds and tests, with the pinned packages, then the tests of `DatabaseKit` on real servers. The flags with the real Claude Code. Pictures of the screens. A recording played for minutes on a virtual Retina screen. On `main`, speech with real models and the real audio devices |
-| [Ready-to-open app](../.github/workflows/app.yml) | `main`, or by hand | Builds from nothing, zips, unzips, checks what came out, and uploads it. Also installs and updates with `install.sh`, using only the Command Line Tools, and updates a Mac that has 0.1.1 with its data |
+| [CI](../.github/workflows/ci.yml) | A change of code on `main`, or by hand | On `main`, one job: builds and tests, with the pinned packages, then the tests of `DatabaseKit` on real servers. By hand, four more. The flags with the real Claude Code. Pictures of the screens. A recording played for minutes on a virtual Retina screen. Speech with real models and the real audio devices |
+| [Ready-to-open app](../.github/workflows/app.yml) | By hand, or for a release | Builds from nothing, zips, unzips, checks what came out, and uploads it. Also installs and updates with `install.sh`, using only the Command Line Tools, and updates a Mac that has 0.1.1 with its data |
 | [Release](../.github/workflows/release.yml) | A tag `v*` | Checks that the tag fits the version, builds as above, and makes a draft release with the zip and its SHA-256 |
 
 ## 10. Tests

@@ -125,7 +125,7 @@ A guide you chose to save in a repository stays there.
 
 ## What's proven and what isn't
 
-Every push is built and tested on GitHub's Macs (macOS 15, and a recording's screens on macOS 26 too, Apple silicon).
+The code on `main` is built and tested on GitHub's Macs (macOS 15, Apple silicon). The longer checks below run there when started by hand, a recording's screens on macOS 26 too.
 
 **Tested there:**
 
