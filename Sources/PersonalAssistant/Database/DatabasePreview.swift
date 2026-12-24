@@ -40,7 +40,7 @@ struct DatabasePreview {
             var now = before
             now.ranAt = Date()
             if before.label == "L1" {
-                now.rows[0][4] = "2027-01-15"
+                now.rows[0][3] = "2027-01-15"
                 now.rows[2][2] = "delivered"
                 now.rows.remove(at: 6)
             }
@@ -76,8 +76,8 @@ struct DatabasePreview {
                    columns: columns, rows: rows, isCut: isCut, hidden: hidden, problem: problem, seconds: 0.2, createdAt: ran.addingTimeInterval(Double(number)), ranAt: ran)
         }
         return [
-            lookup(1, "Which of the 12 orders are open, and which have an invoice", "SELECT o.id, o.order_no, o.status, o.dispatch_date, o.delivery_date, o.invoice_id, o.amount, s.name AS supplier, s.phone_pin, o.updated_at, o.notes FROM orders o JOIN suppliers s ON s.id = o.supplier_id WHERE o.order_no IN ('OP-20418', 'OP-20419', 'OP-20422', 'OP-20425', 'OP-20426', 'OP-20429', 'OP-20431', 'OP-20433', 'OP-20435', 'OP-20437', 'OP-20439', 'OP-20440') ORDER BY o.order_no",
-                   columns: ["id", "order_no", "status", "dispatch_date", "delivery_date", "invoice_id", "amount", "supplier", "phone_pin", "updated_at", "notes"],
+            lookup(1, "Which of the 12 orders are open, and which have an invoice", "SELECT o.id, o.order_no, o.status, o.delivery_date, s.phone_pin, o.notes, o.invoice_id, o.amount, s.name AS supplier, o.dispatch_date, o.updated_at FROM orders o JOIN suppliers s ON s.id = o.supplier_id WHERE o.order_no IN ('OP-20418', 'OP-20419', 'OP-20422', 'OP-20425', 'OP-20426', 'OP-20429', 'OP-20431', 'OP-20433', 'OP-20435', 'OP-20437', 'OP-20439', 'OP-20440') ORDER BY o.order_no",
+                   columns: ["id", "order_no", "status", "delivery_date", "phone_pin", "notes", "invoice_id", "amount", "supplier", "dispatch_date", "updated_at"],
                    rows: orders, hidden: ["phone_pin"]),
             lookup(2, "The invoices of those orders, and whether they're paid", "SELECT i.id, o.order_no, i.due_date, i.paid_at, i.amount\nFROM invoices i\nJOIN orders o ON o.invoice_id = i.id\nWHERE o.order_no IN ('OP-20431', 'OP-20437', 'OP-20440')",
                    columns: ["id", "order_no", "due_date", "paid_at", "amount"],
@@ -94,8 +94,8 @@ struct DatabasePreview {
         let invoice: String? = ["OP-20431": "8812", "OP-20437": "8815", "OP-20440": "8820"][number]
         let note: String? = index == 0 ? "सप्लायर ने बताया कि माल 15 जनवरी को गोदाम पहुँचेगा, इसलिए जिन ऑर्डर का इनवॉइस अभी नहीं बना है उनकी तारीख बदलनी है"
             : index == 1 ? "" : index % 4 == 2 ? "Call the warehouse before the truck leaves, the second gate is closed until the end of the month" : nil
-        return ["\(51200 + index * 7)", number, index == 3 ? "in_progress" : "open", "2027-01-0\(2 + index % 3)", index % 2 == 0 ? "2027-01-05" : "2027-01-08", invoice,
-                "\(18250 + index * 3170).50", index % 2 == 0 ? "North Traders" : "Lakeside Packaging and Paper", "(hidden)", "2026-12-2\(index % 4) 17:0\(index % 10):12", note]
+        return ["\(51200 + index * 7)", number, index == 3 ? "in_progress" : "open", index % 2 == 0 ? "2027-01-05" : "2027-01-08", "(hidden)", note, invoice,
+                "\(18250 + index * 3170).50", index % 2 == 0 ? "North Traders" : "Lakeside Packaging and Paper", "2027-01-0\(2 + index % 3)", "2026-12-2\(index % 4) 17:0\(index % 10):12"]
     }
 
     static func waiting(_ project: RowID, request: RowID) -> Lookup {

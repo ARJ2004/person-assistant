@@ -102,6 +102,13 @@ final class DatabaseScreenTests: AssistantTestCase {
         model.open(row.item)
         XCTAssertEqual(model.askingDatabase, DatabaseAsk(project: ids.portal))
         XCTAssertEqual(model.screen, .home)
+
+        // With one that's connected, the item is about a problem.
+        model.askingDatabase = nil
+        model.databasePreview = DatabasePreview(ids)
+        model.open(row.item)
+        XCTAssertNil(model.askingDatabase)
+        XCTAssertEqual(model.screen, .projectSettings(ids.portal))
     }
 
     func testTheReportSaysWhenNobodyLooked() throws {

@@ -34,7 +34,7 @@ struct LookupTable: View {
     }
 
     private func height(isWide: Bool) -> CGFloat {
-        Self.headHeight + CGFloat(min(content.rows.count, Self.mostRows)) * Self.rowHeight + 2
+        Self.headHeight + CGFloat(min(content.rows.count, Self.mostRows)) * Self.rowHeight
             + (isWide && room > 0 ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
     }
 }

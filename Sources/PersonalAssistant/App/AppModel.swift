@@ -200,7 +200,8 @@ final class AppModel {
     /// Goes to the screen where an item is dealt with.
     func open(_ item: AttentionItem) {
         if item.kind == .database, let project = projectID(of: item) {
-            askingDatabase = DatabaseAsk(project: project)
+            // One that's connected already has a problem, and that's dealt with in the settings.
+            if databaseLink(of: project) == nil { askingDatabase = DatabaseAsk(project: project) } else { screen = .projectSettings(project) }
         } else if let request = item.requestID { screen = .request(request) } else if let meeting = item.meetingID {
             screen = .meeting(meeting)
         } else if item.kind == .guide || item.dedupeKey.hasPrefix("setup:"), let project = item.projectID {
