@@ -9,20 +9,31 @@ struct QueryCheck {
     let hidden: HiddenColumns
     let outline: DatabaseOutline
 
+    /// A query that may be run.
+    struct Passed: Equatable {
+        var sql: String
+        /// Columns it brings back whose meaning stands in the column beside them, as in a table of settings. In small letters.
+        var values: Set<String> = []
+    }
+
     /// The query as it may be run, or a `QueryRefusal`.
-    func clean(_ sql: String) throws -> String {
+    func clean(_ sql: String) throws -> String { try pass(sql).sql }
+
+    func pass(_ sql: String) throws -> Passed {
         guard sql.count <= Self.longest else { throw QueryRefusal("The query is too long.") }
         let text = try SQLText(sql, kind), tokens = text.tokens
         guard let first = tokens.first else { throw QueryRefusal("The query is empty.") }
+        if tokens.contains(where: { $0.isWord("outfile", "dumpfile") }) { throw QueryRefusal("The app only reads, and never writes a file.") }
+        var values: Set<String> = []
         switch first.lower {
-        case "select" where first.kind == .word, "with" where first.kind == .word: try checkBody(tokens)
+        case "select" where first.kind == .word, "with" where first.kind == .word: values = try checkBody(tokens)
         case "explain" where first.kind == .word:
             let start = try startAfterExplain(tokens)
-            try checkBody(Array(tokens[start...]))
+            values = try checkBody(Array(tokens[start...]))
         case "show" where first.kind == .word: try checkShow(tokens)
         default: throw QueryRefusal("Start with SELECT, WITH, SHOW or EXPLAIN. The app only reads.")
         }
-        return text.clean
+        return Passed(sql: text.clean, values: values)
     }
 
     // MARK: Explain and show
@@ -55,7 +66,8 @@ struct QueryCheck {
             case "create": ["table", "view", "trigger"].contains(rest.dropFirst().first ?? "")
             default: false
             }
-            guard isFine, !tokens.contains(where: { $0.isSymbol("(") || $0.isSymbol("@") || $0.isWord("select", "mysql", "performance_schema", "sys") }) else {
+            let elsewhere: Set<String> = ["select", "into", "mysql", "performance_schema", "sys"]
+            guard isFine, !tokens.contains(where: { $0.isSymbol("(") || ($0.isName && elsewhere.contains($0.lower)) }) else {
                 throw QueryRefusal("The app runs only SHOW TABLES, COLUMNS, INDEX, TRIGGERS, TABLE STATUS and CREATE TABLE.")
             }
         case .sqlite: throw QueryRefusal("SQLite has no SHOW. Use the list of tables.")
@@ -64,17 +76,24 @@ struct QueryCheck {
 
     // MARK: Queries
 
-    private func checkBody(_ tokens: [SQLToken]) throws {
+    private func checkBody(_ tokens: [SQLToken]) throws -> Set<String> {
         try checkWords(tokens)
-        try checkFunctions(tokens)
-        let shape = QueryShape(tokens)
-        for table in shape.tables { try checkTable(table) }
+        let shape = try QueryShape(tokens, kind)
+        try checkFunctions(tokens, shape)
+        for table in shape.tables where !table.path.isEmpty { try checkTable(table, tokens, shape) }
+        try checkGivenNames(shape)
         try checkHiddenNames(tokens, shape)
+        try checkJSON(tokens, shape)
         try checkWholeRows(tokens, shape)
+        return try checkValues(tokens, shape)
     }
 
+    private static func isAfterDot(_ index: Int, _ tokens: [SQLToken]) -> Bool { index > 0 && tokens[index - 1].isSymbol(".") }
+    /// The name stands right after AS, so it's a label and not a column.
+    private static func isLabel(_ index: Int, _ tokens: [SQLToken]) -> Bool { index > 0 && tokens[index - 1].isWord("as") && !isAfterDot(index - 1, tokens) }
+
     private func checkWords(_ tokens: [SQLToken]) throws {
-        for (index, token) in tokens.enumerated() where token.kind == .word && !(index > 0 && tokens[index - 1].isSymbol(".")) {
+        for (index, token) in tokens.enumerated() where token.kind == .word && !Self.isAfterDot(index, tokens) {
             let next = index + 1 < tokens.count ? tokens[index + 1] : nil
             switch token.lower {
             // MySQL has functions named insert and replace.
@@ -83,285 +102,288 @@ struct QueryCheck {
                 throw QueryRefusal("The app only reads, and \(token.text.uppercased()) changes something. If it's the name of a column, put it in quotes.")
             case "for": if next?.isWord("update", "share", "no", "key") == true { throw QueryRefusal("A look-up can't lock rows. Leave out FOR \((next?.text ?? "").uppercased()).") }
             case "lock": if next?.isWord("in") == true { throw QueryRefusal("A look-up can't lock rows. Leave out LOCK IN SHARE MODE.") }
+            case "value": if next?.isWord("for") == true { throw QueryRefusal("A look-up can't take the next number of a sequence.") }
             case "table": throw QueryRefusal("Write SELECT with the columns you need instead of TABLE.")
+            case "procedure" where kind == .mysql: throw QueryRefusal("Leave out PROCEDURE. It shows values of columns the app hides.")
             case "current_user", "session_user", "system_user", "current_role": throw Self.aboutTheConnection
             case "user": if kind == .postgres { throw QueryRefusal("Put the name user in double quotes if it's a table or a column.") }
             default: break
             }
         }
-        if kind == .mysql, zip(tokens, tokens.dropFirst()).contains(where: { ($0.isSymbol(":") && $1.isSymbol("=")) || ($0.isSymbol("@") && $1.isSymbol("@")) }) {
-            throw QueryRefusal("A look-up can't set variables or read the server's settings.")
-        }
     }
     private static let aboutTheConnection = QueryRefusal("The app doesn't show how it's connected.")
 
-    /// They wait, stop others, reach files or other servers, change settings or counters, or run a query given as a text.
-    private static let refusedFunctions: Set<String> = [
-        "set_config", "nextval", "setval", "loread", "lowrite", "pg_notify", "pg_reload_conf", "pg_promote", "pg_prewarm", "pg_stat_file", "ts_stat",
-        "crosstab", "crosstab2", "crosstab3", "crosstab4", "crosstabn", "connectby", "normal_rand", "query_to_xml", "query_to_xmlschema",
-        "query_to_xml_and_xmlschema", "table_to_xml", "table_to_xmlschema", "table_to_xml_and_xmlschema", "cursor_to_xml", "cursor_to_xmlschema",
-        "sleep", "benchmark", "load_file", "get_lock", "release_lock", "release_all_locks", "is_free_lock", "is_used_lock", "master_pos_wait",
-        "source_pos_wait", "sys_exec", "sys_eval", "load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "zeroblob", "randomblob"]
-    private static let refusedStarts = [
-        "pg_sleep", "pg_terminate", "pg_cancel", "pg_rotate", "pg_read_", "pg_ls_", "pg_file_", "pg_advisory", "pg_try_advisory", "pg_logical", "pg_create_",
-        "pg_drop_", "pg_copy_", "pg_switch_", "pg_start_", "pg_stop_", "pg_backup_", "pg_wal_", "pg_replication", "pg_export_", "pg_import_", "pg_stat_reset",
-        "pg_stat_get_activity", "pg_stat_get_backend", "pg_sync_", "lo_", "dblink", "postgres_fdw", "schema_to_xml", "database_to_xml", "http", "wait_"]
-    private static let connectionFunctions: Set<String> = [
-        "current_setting", "inet_server_addr", "inet_server_port", "inet_client_addr", "inet_client_port", "user", "current_user", "session_user", "system_user",
-        "current_role", "connection_id", "pg_show_all_settings"]
-    private static let readingPragmas: Set<String> = [
-        "pragma_table_info", "pragma_table_xinfo", "pragma_table_list", "pragma_foreign_key_list", "pragma_index_list", "pragma_index_info", "pragma_index_xinfo"]
-
-    private func checkFunctions(_ tokens: [SQLToken]) throws {
-        for (name, open) in zip(tokens, tokens.dropFirst()) where name.isName && open.isSymbol("(") {
-            if Self.connectionFunctions.contains(name.lower) { throw Self.aboutTheConnection }
-            if Self.refusedFunctions.contains(name.lower) || Self.refusedStarts.contains(where: name.lower.hasPrefix) {
-                throw QueryRefusal("The app doesn't run the function \(name.lower), because it does more than read rows.")
+    private func checkFunctions(_ tokens: [SQLToken], _ shape: QueryShape) throws {
+        let known = KnownFunctions.names(kind)
+        for index in tokens.indices.dropLast() where tokens[index].isName && tokens[index + 1].isSymbol("(") && !shape.given.contains(index) {
+            let name = tokens[index], isAfterDot = Self.isAfterDot(index, tokens)
+            if KnownFunctions.aboutTheConnection.contains(name.lower) { throw Self.aboutTheConnection }
+            if name.kind == .word, !isAfterDot, KnownFunctions.words.contains(name.lower) { continue }
+            // PostgreSQL reads name(row) as row.name.
+            if hidden.hides(name.text) { throw QueryRefusal("The app hides what's in \(name.text). Leave that column out of the query.") }
+            // With a schema in front, or in quotes, it could be one of the project's own with the same name.
+            let isOwn = isAfterDot && !(kind == .postgres && tokens[index - 2].isWord("pg_catalog") && !Self.isAfterDot(index - 2, tokens))
+            guard name.kind == .word, known.contains(name.lower), !isOwn else {
+                throw QueryRefusal("The app doesn't run the function \(name.lower). It runs only the server's own functions that do nothing but read, "
+                                   + "such as count, coalesce, lower and those for dates and JSON.")
+            }
+            if KnownFunctions.pairs.contains(name.lower), !shape.tableFunctions.contains(index) {
+                throw QueryRefusal("Put \(name.lower) into FROM, and read its key and its value side by side.")
             }
         }
     }
 
-    private func checkTable(_ table: QueryShape.Table) throws {
-        let name = table.path.last ?? "", schema = table.path.dropLast().last ?? ""
-        // They hold examples of values from other tables, other people's queries, or how users sign in.
-        let isRefused = switch kind {
+    // MARK: Tables
+
+    private static let postgresCatalog: Set<String> = [
+        "pg_class", "pg_namespace", "pg_attribute", "pg_attrdef", "pg_constraint", "pg_index", "pg_indexes", "pg_type", "pg_enum", "pg_range", "pg_proc", "pg_trigger",
+        "pg_views", "pg_matviews", "pg_tables", "pg_description", "pg_sequences", "pg_sequence", "pg_inherits", "pg_depend", "pg_rewrite", "pg_rules", "pg_policy",
+        "pg_policies", "pg_extension", "pg_collation", "pg_partitioned_table", "pg_database", "pg_stat_user_tables", "pg_stat_all_tables", "pg_stat_user_indexes",
+        "pg_stat_all_indexes", "pg_statio_user_tables", "pg_locks"]
+    private static let mysqlCatalog: Set<String> = [
+        "tables", "columns", "statistics", "key_column_usage", "referential_constraints", "table_constraints", "check_constraints", "views", "triggers", "routines",
+        "parameters", "partitions", "schemata"]
+    private static let sqliteCatalog: Set<String> = ["sqlite_master", "sqlite_schema", "sqlite_sequence"]
+
+    /// One of the server's own tables that say how the database is built. The others hold examples of values, other people's
+    /// queries, or how users sign in.
+    private func isCatalog(_ table: QueryShape.Table) -> Bool {
+        let name = table.name, schema = table.schema ?? ""
+        return switch kind {
         case .postgres:
-            ["pg_stats", "pg_stats_ext", "pg_stats_ext_exprs", "pg_statistic", "pg_statistic_ext_data", "pg_authid", "pg_shadow", "pg_user_mapping",
-             "pg_user_mappings", "user_mapping_options", "pg_largeobject", "pg_stat_activity", "pg_stat_statements", "pg_stat_ssl", "pg_stat_replication",
-             "pg_hba_file_rules", "pg_file_settings", "pg_settings", "pg_subscription", "pg_foreign_server", "foreign_server_options", "pg_user", "pg_roles"].contains(name)
-        case .mysql: ["mysql", "performance_schema", "sys"].contains(schema) || (schema == "information_schema" && ["column_statistics", "processlist"].contains(name))
-        case .sqlite: name.hasPrefix("sqlite_stat") || (name.hasPrefix("pragma_") && !Self.readingPragmas.contains(name))
+            schema == "information_schema" ? !name.hasSuffix("_options") && !name.hasPrefix("user_mapping") : ["", "pg_catalog"].contains(schema) && Self.postgresCatalog.contains(name)
+        case .mysql: (schema == "information_schema" && Self.mysqlCatalog.contains(name)) || (schema.isEmpty && name == "dual")
+        case .sqlite: Self.sqliteCatalog.contains(name) || (name.hasPrefix("pragma_") && KnownFunctions.names(.sqlite).contains(name))
         }
-        if isRefused { throw QueryRefusal("The app doesn't read \(name), because it can show what it hides elsewhere.") }
+    }
+
+    private func checkTable(_ table: QueryShape.Table, _ tokens: [SQLToken], _ shape: QueryShape) throws {
+        let name = table.name, schema = table.schema ?? ""
+        let isServers = switch kind {
+        case .postgres: name.hasPrefix("pg_") || ["pg_catalog", "information_schema", "pg_toast"].contains(schema)
+        case .mysql: ["mysql", "performance_schema", "sys", "information_schema"].contains(schema)
+        case .sqlite: name.hasPrefix("sqlite_") || name.hasPrefix("pragma_")
+        }
+        if isServers, !table.isFunction, !isCatalog(table) { throw QueryRefusal("The app doesn't read \(name), because it can show what it hides elsewhere.") }
+        // A column that the app took for a table would get past the check of names.
+        if table.place > 0, tokens[table.place - 1].isSymbol(","), hidden.hides(name), !table.isFunction, known(table).isEmpty, !shape.isCommon(name, at: table.place) {
+            throw QueryRefusal("There's no table \(name) in the list of tables.")
+        }
+    }
+
+    /// What the list of tables has under this name.
+    private func known(_ table: QueryShape.Table) -> [DatabaseOutline.Table] {
+        outline.tables.filter { $0.name.lowercased() == table.name && (table.schema == nil || $0.schema.isEmpty || $0.schema.lowercased() == table.schema) }
+    }
+    /// A table of the project, and not a function, something made by WITH or one of the server's own.
+    private func isReal(_ table: QueryShape.Table, _ shape: QueryShape) -> Bool {
+        !table.path.isEmpty && !table.isFunction && !(table.schema == nil && shape.isCommon(table.name, at: table.place)) && !isCatalog(table)
+    }
+    /// The same name for two things is where one of them could be taken for the other.
+    private func checkGivenNames(_ shape: QueryShape) throws {
+        let tables = Set(outline.tables.map { $0.name.lowercased() })
+        if let name = shape.givenNames.first(where: { tables.contains($0) || $0.hasPrefix("pg_") || $0.hasPrefix("sqlite_") }) {
+            throw QueryRefusal("Give the WITH part \(name) a name that no table has.")
+        }
     }
 
     // MARK: Hidden columns
 
+    private var allColumns: Set<String> { Set(outline.tables.flatMap(\.columns).map { $0.name.lowercased() }) }
+    private static func labels(_ tokens: [SQLToken]) -> Set<String> { Set(tokens.indices.filter { tokens[$0].isName && isLabel($0, tokens) }.map { tokens[$0].lower }) }
+
     private func checkHiddenNames(_ tokens: [SQLToken], _ shape: QueryShape) throws {
-        for (index, token) in tokens.enumerated() where (token.isName || token.kind == .number) && !shape.places.contains(index) && hidden.hides(token.text) {
+        // MySQL takes several letters for the same one, more than the app knows of. So a name with others than plain letters has to be a known one.
+        let plain = kind == .mysql ? allColumns.union(outline.tables.map { $0.name.lowercased() }).union(Self.labels(tokens)) : []
+        for (index, token) in tokens.enumerated() where (token.isName || token.kind == .number) && !shape.places.contains(index) {
             if token.kind == .number, !token.text.contains(where: \.isLetter) { continue }
-            let next = index + 1 < tokens.count ? tokens[index + 1] : nil
-            // The name of a table or a function, or a label.
-            if next?.isSymbol(".") == true || next?.isSymbol("(") == true || (index > 0 && tokens[index - 1].isWord("as")) { continue }
-            throw QueryRefusal("The app hides what's in \(token.text). Leave that column out of the query.")
-        }
-        // A name inside JSON is a text: after an arrow, in square brackets, or in a function for JSON.
-        var functions: [Bool] = []
-        for (index, token) in tokens.enumerated() {
-            let before = index > 0 ? tokens[index - 1] : nil
-            if token.isSymbol("(") { functions.append(functions.last == true || (before?.isName == true && before?.lower.contains("json") == true)) }
-            if token.isSymbol(")") { _ = functions.popLast() }
-            guard token.kind == .text, functions.last == true || before?.isSymbol(">") == true || before?.isSymbol("[") == true else { continue }
-            let names = token.text.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
-            if names.count <= 8, let name = names.first(where: { hidden.hides(String($0)) }) {
-                throw QueryRefusal("The app hides what's in \(name), inside JSON too. Leave it out of the query.")
+            // The name of a table, or a label.
+            if (index + 1 < tokens.count && tokens[index + 1].isSymbol(".")) || Self.isLabel(index, tokens) { continue }
+            if hidden.hides(token.text) { throw QueryRefusal("The app hides what's in \(token.text). Leave that column out of the query.") }
+            if kind == .mysql, !token.text.allSatisfy(\.isASCII), !plain.contains(token.lower) {
+                throw QueryRefusal("There's no column \(token.text) in the list of tables.")
             }
         }
     }
 
-    /// These bring back rows of a table, and nothing in them is a column with a hidden name.
-    private static let plainSources: Set<String> = [
-        "generate_series", "generate_subscripts", "unnest", "json_each", "json_each_text", "jsonb_each", "jsonb_each_text", "json_array_elements",
-        "json_array_elements_text", "jsonb_array_elements", "jsonb_array_elements_text", "json_object_keys", "jsonb_object_keys", "json_to_record",
-        "jsonb_to_record", "json_to_recordset", "jsonb_to_recordset", "json_table", "json_tree", "string_to_table", "regexp_split_to_table", "regexp_matches",
-        "rows", "values", "lateral"]
-    private static let systemColumns: Set<String> = ["ctid", "xmin", "xmax", "cmin", "cmax", "tableoid", "oid", "rowid", "_rowid_"]
+    /// A name inside JSON is a text: after an arrow, in square brackets, or in a function for JSON.
+    private func checkJSON(_ tokens: [SQLToken], _ shape: QueryShape) throws {
+        struct Bracket { var function = "", isJSON = false, isPath = false, hasComma = false }
+        let documents = Set(outline.tables.flatMap(\.columns).filter { $0.type.lowercased().contains("json") }.map { $0.name.lowercased() })
+        var brackets: [Bracket] = []
+        func isSymbol(_ index: Int, _ signs: Set<String>) -> Bool { index >= 0 && index < tokens.count && tokens[index].kind == .symbol && signs.contains(tokens[index].text) }
+        for (index, token) in tokens.enumerated() {
+            let before = index > 0 ? tokens[index - 1] : nil
+            // -> ->> #> #>>
+            let isAfterArrow = isSymbol(index - 1, [">"]) && !token.isSymbol(">") && (isSymbol(index - 2, ["-", "#"]) || (isSymbol(index - 2, [">"]) && isSymbol(index - 3, ["-", "#"])))
+            let isPlace = token.kind == .text || (token.kind == .number && token.text.allSatisfy(\.isNumber))
+            if isAfterArrow, !isPlace, !token.isWord("array"), !token.isSymbol("-") {
+                throw QueryRefusal("Write the name of a field inside JSON as a plain text, such as ->> 'status'.")
+            }
+            if token.isName, documents.contains(token.lower), !shape.places.contains(index), !(isSymbol(index + 1, ["-", "#"]) && isSymbol(index + 2, [">"])) {
+                let function = brackets.last { !$0.function.isEmpty && !KnownFunctions.words.contains($0.function) }?.function ?? ""
+                if !function.isEmpty, !function.contains("json"), !KnownFunctions.keepJSON.contains(function) {
+                    throw QueryRefusal("Don't put the whole of \(token.text) into \(function). Take the field you need out of it with ->> or a function for JSON.")
+                }
+            }
+            if token.isSymbol("(") {
+                let name = before?.isName == true ? before?.lower ?? "" : ""
+                brackets.append(Bracket(function: name, isJSON: brackets.last?.isJSON == true || name.contains("json"), isPath: KnownFunctions.paths.contains(name)))
+                continue
+            }
+            if token.isSymbol("[") {
+                // ARRAY[…] is a list of values, except after an arrow. Anything else in front is JSON or an array to look into.
+                let isList = before?.isWord("array") == true
+                brackets.append(Bracket(isJSON: isList ? isSymbol(index - 2, [">"]) : before?.isName == true || before?.isSymbol(")") == true || before?.isSymbol("]") == true))
+                continue
+            }
+            if token.isSymbol(")") || token.isSymbol("]") { _ = brackets.popLast(); continue }
+            if token.isSymbol(","), !brackets.isEmpty { brackets[brackets.count - 1].hasComma = true }
+            let isInPath = brackets.last?.isPath == true && brackets.last?.hasComma == true
+            if isInPath, !isPlace, !isSymbol(index, [",", ":", "-"]), !token.isWord(in: Self.besidePaths) {
+                throw QueryRefusal("Write the path inside JSON as one plain text, such as '$.status'.")
+            }
+            if token.kind == .text, isAfterArrow || isInPath || brackets.last?.isJSON == true || before?.isSymbol(">") == true {
+                try checkPath(token.text, isPath: isAfterArrow || isInPath)
+            }
+        }
+    }
+    private static let besidePaths: Set<String> = [
+        "jsonpath", "text", "json", "jsonb", "true", "false", "null", "returning", "varchar", "char", "int", "integer", "signed", "unsigned", "numeric", "decimal",
+        "date", "datetime", "on", "error", "empty", "default", "with", "without", "wrapper"]
+
+    private func checkPath(_ text: String, isPath: Bool) throws {
+        let names = text.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }.map(String.init)
+        // A longer one is a sentence, or a whole document to compare with.
+        if isPath || names.count <= 8, let name = names.first(where: hidden.hides) {
+            throw QueryRefusal("The app hides what's in \(name), inside JSON too. Leave it out of the query.")
+        }
+        guard isPath else { return }
+        if text.contains("\\") { throw QueryRefusal("Write the path inside JSON without a backslash.") }
+        // Every value of a document, without the names that tell what to hide.
+        let everything = QueryRefusal("Name the fields you need inside JSON. The path can't take all of them at once.")
+        if text.firstMatch(of: /keyvalue\s*\(/) != nil { throw everything }
+        for star in text.matches(of: /(?:\.\s*\*{1,2}|\*\*)(?:\{[^}]*\})?/) {
+            let rest = text[star.range.upperBound...]
+            if rest.prefixMatch(of: /\s*\.\s*["A-Za-z_]/) == nil || rest.prefixMatch(of: /\s*\.\s*(?:type|size)\b/) != nil { throw everything }
+        }
+    }
+
+    // MARK: Whole rows
+
+    private static let systemColumns: Set<String> = ["ctid", "xmin", "xmax", "cmin", "cmax", "tableoid", "oid", "rowid", "_rowid_", "key", "value"]
 
     /// A table with a hidden column may be read only in ways that keep each column's name, because the values are hidden by name.
+    /// The same goes for a table of settings, where one column has the name of what's in the other.
     private func checkWholeRows(_ tokens: [SQLToken], _ shape: QueryShape) throws {
-        let guarded = shape.tables.filter { hidesSomething($0, shape) }
-        guard !guarded.isEmpty else { return }
-        let advice = "\(guarded[0].path.last ?? "That table") has columns the app hides."
-        if shape.renamesColumns { throw QueryRefusal("\(advice) Don't give its columns new names in a list. Name the ones you need.") }
-        for star in shape.stars where !star.isPlain || star.depth > 0 || shape.combines {
-            throw QueryRefusal("\(advice) Name the columns you need instead of *.")
-        }
-        let names = Set(guarded.compactMap { $0.alias ?? $0.path.last })
-        var known = Set(outline.tables.flatMap(\.columns).map { $0.name.lowercased() }).union(Self.systemColumns)
-        for (index, token) in tokens.enumerated().dropFirst() where token.isName && tokens[index - 1].isWord("as") { known.insert(token.lower) }
-        for (index, token) in tokens.enumerated() where token.isName && names.contains(token.lower) && !shape.places.contains(index) {
+        let guarded = shape.tables.filter { hidesSomething($0, shape) || pair($0, shape) != nil }
+        if let first = guarded.first { try checkStars(tokens, shape, guarded, Self.advice(first)) }
+        guard kind == .postgres else { return }
+        let names = Set(guarded.flatMap(\.names)), rows = names.union(shape.tables.filter { !$0.inner.isEmpty || isReal($0, shape) }.flatMap(\.names))
+        let columns = allColumns.union(Self.systemColumns).union(Self.labels(tokens))
+        for (index, token) in tokens.enumerated() where token.isName && !shape.places.contains(index) {
             guard index + 1 < tokens.count, tokens[index + 1].isSymbol(".") else {
-                if index > 0, tokens[index - 1].isSymbol(".") { continue }
-                if index + 1 < tokens.count, tokens[index + 1].isSymbol("(") { continue }
-                throw QueryRefusal("\(advice) Name the columns you need instead of the whole row \(token.text).")
+                if names.contains(token.lower), !Self.isAfterDot(index, tokens), !(index + 1 < tokens.count && tokens[index + 1].isSymbol("(")) {
+                    throw QueryRefusal("\(Self.advice(guarded.first { $0.names.contains(token.lower) })) Name the columns you need instead of the whole row \(token.text).")
+                }
+                continue
             }
             // PostgreSQL also takes row.function for function(row).
-            if index + 2 < tokens.count, tokens[index + 2].isName, !known.contains(tokens[index + 2].lower) {
+            if rows.contains(token.lower), index + 2 < tokens.count, tokens[index + 2].isName, !shape.places.contains(index + 2), !columns.contains(tokens[index + 2].lower) {
                 throw QueryRefusal("There's no column \(tokens[index + 2].text) in the list of tables.")
             }
         }
     }
+    private static func advice(_ table: QueryShape.Table?) -> String {
+        "\(table.flatMap { $0.path.last ?? $0.alias } ?? "That table") has columns the app hides, or may have."
+    }
+
+    private func checkStars(_ tokens: [SQLToken], _ shape: QueryShape, _ guarded: [QueryShape.Table], _ advice: String) throws {
+        if shape.renamesColumns || guarded.contains(where: { $0.isFunction && shape.renamedFunctions.contains($0.alias ?? "") }) {
+            throw QueryRefusal("\(advice) Don't give its columns new names in a list. Name the ones you need.")
+        }
+        for star in shape.stars where !star.isPlain || star.depth > 0 || shape.combines {
+            throw QueryRefusal("\(advice) Name the columns you need instead of *.")
+        }
+        if shape.isNatural { throw QueryRefusal("\(advice) Say with ON or USING which columns belong together instead of NATURAL.") }
+        guard !shape.stars.isEmpty else { return }
+        // A place in the row can be a hidden column's, and its order would show something of it.
+        for index in tokens.indices.dropFirst() where shape.depths[index] == 0 && tokens[index].kind == .number && ["order", "group"].contains(shape.clauses[index]) {
+            if tokens[index - 1].isWord("by") || tokens[index - 1].isSymbol(",") { throw QueryRefusal("\(advice) With *, order and group by a column's name and not by its place.") }
+        }
+        // SQLite reads what's hidden as nothing, so rows that differ only there would count as one.
+        if kind == .sqlite, tokens.count > 1, tokens[1].isWord("distinct") { throw QueryRefusal("\(advice) Name the columns you need after DISTINCT.") }
+    }
 
     private func hidesSomething(_ table: QueryShape.Table, _ shape: QueryShape) -> Bool {
-        let name = table.path.last ?? "", schema = table.path.dropLast().last
-        if table.isFunction { return !Self.plainSources.contains(name) }
-        if schema == nil, shape.common.contains(name) { return false }
-        let found = outline.tables.filter { $0.name.lowercased() == name && (schema == nil || $0.schema.isEmpty || $0.schema.lowercased() == schema) }
+        if !table.inner.isEmpty { return table.inner.contains { hidesSomething($0, shape) || pair($0, shape) != nil } }
+        guard isReal(table, shape) else { return false }
+        let found = known(table)
         // One the app doesn't know may hold anything.
         return found.isEmpty || found.contains { $0.columns.contains { hidden.hides($0.name) } }
     }
-}
 
-/// Where a query names tables, gives them other names and takes whole rows. Not a parser of SQL: only what the check needs,
-/// and where it's unsure it says more rather than less.
-struct QueryShape {
-    struct Table: Equatable {
-        /// In small letters, such as ["public", "orders"].
-        var path: [String]
-        var alias: String?
-        var isFunction = false
+    // MARK: Names with values
+
+    /// The columns of a table that has the name of a setting or a field in one column and its value in another. Nil stands for
+    /// every column that sounds like one.
+    private struct Pair { var names: Set<String>?, values: Set<String>? }
+
+    private func pair(_ table: QueryShape.Table, _ shape: QueryShape) -> Pair? {
+        if table.isFunction { return KnownFunctions.pairs.contains(table.name) ? Pair(names: ["key", "fullkey"], values: ["value", "atom"]) : nil }
+        guard isReal(table, shape) else { return nil }
+        let columns = known(table).flatMap(\.columns)
+        guard !columns.isEmpty else { return Pair() }
+        let names = columns.filter { HiddenColumns.isNameOfPair($0.name) }, values = columns.filter { HiddenColumns.isValueOfPair($0.name) && Self.isText($0.type) }
+        return names.isEmpty || values.isEmpty ? nil : Pair(names: Set(names.map { $0.name.lowercased() }), values: Set(values.map { $0.name.lowercased() }))
     }
-    struct Star: Equatable {
-        /// How many brackets it's in.
-        var depth: Int
-        /// It stands alone, as in SELECT *, and nothing is done with the row.
-        var isPlain: Bool
-    }
-    private(set) var tables: [Table] = []
-    /// The tokens that name a table or give one another name, so they're not columns.
-    private(set) var places: Set<Int> = []
-    /// Names given with WITH.
-    private(set) var common: Set<String> = []
-    private(set) var stars: [Star] = []
-    /// A list of new column names after a table, as in users AS u (a, b, c).
-    private(set) var renamesColumns = false
-    /// UNION and its like, which name every column after the first part.
-    private(set) var combines = false
-
-    private let tokens: [SQLToken]
-
-    private struct Frame {
-        var isQuery: Bool
-        var isInFrom = false
-        var wantsTable = false
-        /// The bracket that's open now stands where a table would, so another name can follow it.
-        var wantsAlias = false
-        /// Set when that bracket belongs to a function.
-        var function: [String]?
+    private static func isText(_ type: String) -> Bool {
+        let type = type.lowercased()
+        return type.isEmpty || ["char", "text", "json", "clob", "blob", "binary", "bytea", "string", "xml", "store"].contains { type.contains($0) }
     }
 
-    private static let afterTable: Set<String> = [
-        "where", "join", "inner", "left", "right", "full", "cross", "natural", "on", "using", "group", "order", "having", "limit", "offset", "fetch", "for",
-        "union", "intersect", "except", "window", "tablesample", "straight_join", "use", "force", "ignore", "partition", "indexed", "not", "with", "lock", "select"]
-    private static let afterStar: Set<String> = ["from", "where", "union", "intersect", "except", "limit", "order", "group", "having", "offset", "fetch", "window"]
-
-    init(_ tokens: [SQLToken]) {
-        self.tokens = tokens
-        findCommon()
-        walk()
-    }
-
-    private func token(_ index: Int) -> SQLToken? { tokens.indices.contains(index) ? tokens[index] : nil }
-
-    /// name [(columns)] AS [NOT] [MATERIALIZED] ( SELECT …
-    private mutating func findCommon() {
-        for index in tokens.indices.dropFirst() where tokens[index].isWord("as") {
-            var next = index + 1
-            if token(next)?.isWord("not") == true { next += 1 }
-            if token(next)?.isWord("materialized") == true { next += 1 }
-            guard token(next)?.isSymbol("(") == true, token(next + 1)?.isWord("select", "with", "values", "insert", "update", "delete", "merge", "table") == true
-                    || token(next + 1)?.isSymbol("(") == true else { continue }
-            var name = index - 1
-            if tokens[name].isSymbol(")") {
-                var depth = 0
-                while name >= 0 {
-                    if tokens[name].isSymbol(")") { depth += 1 }
-                    if tokens[name].isSymbol("(") { depth -= 1 }
-                    if depth == 0 { break }
-                    name -= 1
-                }
-                name -= 1
-                renamesColumns = true
+    /// Whether such a value has to be hidden shows only in the column beside it, so the two have to come back together, as they are.
+    private func checkValues(_ tokens: [SQLToken], _ shape: QueryShape) throws -> Set<String> {
+        let found = shape.tables.compactMap { table in pair(table, shape).map { (table: table, pair: $0) } }
+        guard !found.isEmpty else { return [] }
+        for token in tokens where token.kind == .text {
+            let names = token.text.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }.map(String.init)
+            if let name = names.first(where: hidden.hidesSetting) { throw QueryRefusal("The app hides the value of \(name). Leave it out of the query.") }
+        }
+        func qualifier(_ index: Int) -> String? { index > 1 && Self.isAfterDot(index, tokens) ? tokens[index - 2].lower : nil }
+        func belongs(_ index: Int, _ part: (Pair) -> Set<String>?, _ sounds: (String) -> Bool) -> Bool {
+            let front = qualifier(index)
+            return found.contains { entry in
+                if let front, !entry.table.names.contains(front) { return false }
+                return part(entry.pair)?.contains(tokens[index].lower) ?? sounds(tokens[index].text)
             }
-            guard let found = token(name), found.isName else { continue }
-            common.insert(found.lower)
-            places.insert(name)
         }
-    }
-
-    private mutating func walk() {
-        var frames = [Frame(isQuery: true)], index = 0
-        while index < tokens.count {
-            let token = tokens[index], top = frames.count - 1
-            if token.isSymbol("(") {
-                let startsQuery = self.token(index + 1)?.isWord("select", "with", "values", "table") == true
-                let isJoin = frames[top].wantsTable && !startsQuery
-                if frames[top].wantsTable { frames[top].wantsTable = false; frames[top].wantsAlias = true }
-                frames.append(Frame(isQuery: startsQuery || isJoin, isInFrom: isJoin, wantsTable: isJoin))
-                index += 1
-                continue
+        /// An item of the outermost SELECT with nothing done to it and no other name.
+        func isBare(_ index: Int) -> Bool {
+            var start = index
+            while start > 1, Self.isAfterDot(start, tokens) { start -= 2 }
+            guard shape.depths[index] == 0, shape.clauses[index] == "select", start > 0 else { return false }
+            guard tokens[start - 1].isSymbol(",") || tokens[start - 1].isWord("select", "distinct", "all") else { return false }
+            return index + 1 == tokens.count || tokens[index + 1].isSymbol(",") || tokens[index + 1].isWord("from")
+        }
+        let columns = tokens.indices.filter { index in
+            tokens[index].isName && !shape.places.contains(index) && !Self.isLabel(index, tokens)
+                && !(index + 1 < tokens.count && (tokens[index + 1].isSymbol(".") || tokens[index + 1].isSymbol("(")))
+        }
+        let names = columns.filter { isBare($0) && belongs($0, \.names, HiddenColumns.isNameOfPair) }.map(qualifier)
+        let stars = shape.stars.filter { $0.depth == 0 }.map { qualifier($0.place) }
+        var values: Set<String> = []
+        for index in columns where belongs(index, \.values, HiddenColumns.isValueOfPair) {
+            values.insert(tokens[index].lower)
+            // To compare with it is fine. What's compared is in the query already.
+            if ["where", "from", "group", "order", "having", "limit"].contains(shape.clauses[index]) { continue }
+            let front = qualifier(index)
+            guard isBare(index), !shape.combines, names.contains(front) || stars.contains(nil) || stars.contains(front) else {
+                throw QueryRefusal("Read \(tokens[index].text) together with the column that says what it's the value of, both as they are, in the outermost SELECT. "
+                                   + "The app hides the value when that name is one of a secret.")
             }
-            if token.isSymbol(")") {
-                if frames.count > 1 { frames.removeLast() }
-                let top = frames.count - 1
-                index += 1
-                if frames[top].wantsAlias {
-                    frames[top].wantsAlias = false
-                    let function = frames[top].function
-                    frames[top].function = nil
-                    let alias = readAlias(&index, isFunction: function != nil)
-                    if let function { tables.append(Table(path: function, alias: alias, isFunction: true)) }
-                }
-                continue
-            }
-            if token.isSymbol("*") { noteStar(index, depth: top) }
-            if token.isSymbol(","), frames[top].isInFrom { frames[top].wantsTable = true; index += 1; continue }
-            if token.kind == .word, frames[top].isQuery, !(index > 0 && tokens[index - 1].isSymbol(".")) {
-                switch token.lower {
-                case "from" where !(index > 1 && tokens[index - 1].isWord("distinct") && tokens[index - 2].isWord("is", "not")), "join", "straight_join":
-                    frames[top].isInFrom = true; frames[top].wantsTable = true
-                    index += 1
-                    continue
-                case "lateral" where frames[top].wantsTable, "only" where frames[top].wantsTable:
-                    index += 1
-                    continue
-                case "union", "intersect", "except", "minus":
-                    combines = true
-                    frames[top].isInFrom = false; frames[top].wantsTable = false
-                case "select", "where", "group", "order", "having", "limit", "offset", "window", "fetch", "for":
-                    frames[top].isInFrom = false; frames[top].wantsTable = false
-                default: break
-                }
-            }
-            if frames[top].wantsTable, token.isName { readTable(&index, &frames[top]); continue }
-            index += 1
         }
-    }
-
-    private mutating func readTable(_ index: inout Int, _ frame: inout Frame) {
-        var path = [tokens[index].lower]
-        places.insert(index)
-        index += 1
-        while token(index)?.isSymbol(".") == true, let next = token(index + 1), next.isName {
-            path.append(next.lower)
-            places.insert(index + 1)
-            index += 2
-        }
-        frame.wantsTable = false
-        if token(index)?.isSymbol("(") == true {
-            frame.wantsAlias = true
-            frame.function = path
-        } else {
-            tables.append(Table(path: path, alias: readAlias(&index, isFunction: false)))
-        }
-    }
-
-    private mutating func readAlias(_ index: inout Int, isFunction: Bool) -> String? {
-        if token(index)?.isWord("as") == true { index += 1 } else {
-            guard let next = token(index), next.isName, !next.isWord(in: Self.afterTable) else { return nil }
-        }
-        guard let name = token(index), name.isName else { return nil }
-        places.insert(index)
-        index += 1
-        if !isFunction, token(index)?.isSymbol("(") == true { renamesColumns = true }
-        return name.lower
-    }
-
-    /// Tells the star of a row from the one that multiplies, and from count(*).
-    private mutating func noteStar(_ index: Int, depth: Int) {
-        let before = token(index - 1), after = token(index + 1)
-        if before?.isSymbol("(") == true, token(index - 2)?.isName == true, after?.isSymbol(")") == true { return }
-        let endsThere = after == nil || after?.isSymbol(",") == true || after?.isSymbol(")") == true || after?.isWord(in: Self.afterStar) == true
-        if endsThere || before?.isSymbol(".") == true { stars.append(Star(depth: depth, isPlain: endsThere)) }
+        if !shape.stars.isEmpty { values.formUnion(found.flatMap { $0.pair.values ?? [] }) }
+        return values
     }
 }

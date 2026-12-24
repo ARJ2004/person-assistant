@@ -5,20 +5,14 @@ import Foundation
 /// A way to a database through a host the user can reach with ssh. It uses their own keys and settings, and never asks for a password.
 final class Tunnel: Sendable {
     let port: Int
-    private let work: Task<CommandResult, any Error>
-    private let ended: Ended
+    private let host: String
+    private let process: KeptProcess
 
-    private final class Ended: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value: String?
-        var words: String? { lock.withLock { value } }
-        func set(_ words: String) { lock.withLock { value = words } }
-    }
+    private init(port: Int, host: String, process: KeptProcess) { self.port = port; self.host = host; self.process = process }
 
-    private init(port: Int, work: Task<CommandResult, any Error>, ended: Ended) { self.port = port; self.work = work; self.ended = ended }
-
-    var isOpen: Bool { ended.words == nil }
-    func close() { work.cancel() }
+    var isOpen: Bool { process.lastWords == nil }
+    func close() { process.stop() }
+    func ended() async { await process.waitForExit() }
 
     static func arguments(through host: String, to place: (host: String, port: Int), port: Int) -> [String] {
         let target = place.host.contains(":") ? "[\(place.host)]" : place.host
@@ -27,30 +21,25 @@ final class Tunnel: Sendable {
                 "-o", "ServerAliveInterval=15", "-o", "ControlPath=none", host]
     }
 
-    static func open(through host: String, to place: (host: String, port: Int), program: String) async throws -> Tunnel {
+    /// Starts ssh. Whoever holds the result can close it from this moment on, also while it's still finding its way.
+    static func start(through host: String, to place: (host: String, port: Int), program: String, notes: URL?) throws -> Tunnel {
         guard !host.hasPrefix("-"), !host.contains(where: \.isWhitespace) else { throw DatabaseProblem(.connection, "That SSH host can't be used.") }
         let port = try freePort(), own = ProcessInfo.processInfo.environment
         var environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"]
         for name in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SSH_AUTH_SOCK"] { environment[name] = own[name] }
-        let ended = Ended(), settled = environment
-        let work = Task.detached {
-            do {
-                let result = try await Command.run(program, arguments(through: host, to: place, port: port), environment: settled, timeout: 7 * 86_400)
-                ended.set(result.errors)
-                return result
-            } catch {
-                ended.set(error.localizedDescription)
-                throw error
-            }
-        }
-        let tunnel = Tunnel(port: port, work: work, ended: ended)
+        do {
+            return Tunnel(port: port, host: host, process: try KeptProcess(program, arguments(through: host, to: place, port: port), environment: environment, notes: notes))
+        } catch { throw DatabaseProblem(.connection, "ssh couldn't be started: \(error.localizedDescription)") }
+    }
+
+    /// Comes back when ssh is through.
+    func ready() async throws {
         for _ in 0..<300 {
-            if let words = ended.words { throw DatabaseProblem(.connection, reason(words, host)) }
+            if let words = process.lastWords { throw DatabaseProblem(.connection, Self.reason(words, host)) }
             // ssh holds the port once it's through. Looking this way doesn't open a connection to the database.
-            if !isFree(port) { return tunnel }
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { tunnel.close(); throw error }
+            if !Self.isFree(port) { return }
+            try await Task.sleep(for: .milliseconds(50))
         }
-        tunnel.close()
         throw DatabaseProblem(.connection, "The SSH host \(host) didn't answer in time.")
     }
 

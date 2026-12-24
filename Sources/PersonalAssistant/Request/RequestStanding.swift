@@ -204,7 +204,7 @@ struct UnderWayStep: View {
         ClientWords(details: details)
         if !details.lookups.isEmpty {
             AsideSection(title: "Looked up in the database") {
-                VStack(spacing: 6) { ForEach(details.lookups) { LookupRow(lookup: $0) } }
+                VStack(spacing: 6) { ForEach(details.lookups) { LookupRow(lookup: $0) } }.environment(\.connectedDatabase, details.databaseLink)
             }.padding(.top, 10)
         }
         if details.state != .stuck { next.padding(.top, 10) }

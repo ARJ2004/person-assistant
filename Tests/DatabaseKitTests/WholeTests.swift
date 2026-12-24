@@ -30,8 +30,9 @@ final class WholeTests: XCTestCase {
             } else { XCTAssertFalse(answer.lines.joined().contains("4111")) }
         }
         for sql in ["DELETE FROM payments", "SELECT card_number AS x FROM invoices", "SELECT x.c FROM (SELECT card_number AS c FROM invoices) x", "SELECT id FROM invoices UNION SELECT card_number FROM invoices", "SELECT 1; SELECT 2",
-                    "SELECT change_it()", "SELECT concat(card_number, '') FROM invoices"] + (isPostgres ? ["SELECT i FROM invoices i", "SELECT row_to_json(i) FROM invoices i", "SELECT pg_read_file('/etc/hosts')", "SELECT * FROM dblink('x', 'y') AS t(a int)"]
-                                                                                              : ["SELECT LOAD_FILE('/etc/hosts')", "SELECT number FROM invoices INTO OUTFILE '/tmp/x'", "SELECT /*!50000 change_it() */ 1"]) {
+                    "SELECT change_it()", "SELECT concat(card_number, '') FROM invoices"] + (isPostgres ? ["SELECT E'x'\n'\\' ', (SELECT card_number FROM invoices LIMIT 1) AS a --'", "SELECT j FROM (invoices JOIN payments ON true) AS j", "SELECT i::text FROM ONLY (invoices) AS i",
+                                                                               "SELECT i FROM invoices*i", "SELECT 1, 'a', NULL, 2. UNION SELECT id, number, status, total FROM invoices i ORDER BY i::text", "SELECT i FROM invoices i", "SELECT row_to_json(i) FROM invoices i", "SELECT pg_read_file('/etc/hosts')", "SELECT * FROM dblink('x', 'y') AS t(a int)"]
+                                                                                              : ["SELECT LOAD_FILE('/etc/hosts')", "SELECT number, 1. INTO OUTFILE '/tmp/x' FROM invoices", "SELECT 1. LOCK IN SHARE MODE", "SELECT number FROM invoices INTO OUTFILE '/tmp/x'", "SELECT /*!50000 change_it() */ 1"]) {
             let answer = try await assistant.askDatabase(sql, of: project)
             XCTAssertNotEqual(answer.state, .done, sql)
             XCTAssertFalse(answer.lines.joined().contains("4111"), sql)

@@ -50,6 +50,29 @@ final class ConnectionTextTests: XCTestCase {
         XCTAssertEqual(try read("mysql://u:p@h/d?ssl-mode=REQUIRED").tls, .require)
         XCTAssertEqual(try read("jdbc:mysql://h/d?user=u&sslMode=VERIFY_IDENTITY").tls, .checkAll)
         XCTAssertEqual(try read("jdbc:mysql://h/d?user=u&useSSL=false").tls, .off)
+        for (options, tls) in [("ssl=require", DatabaseTarget.TLS.require), ("ssl=verify-full", .checkAll), ("ssl=no-verify", .require), ("ssl=1", .require), ("ssl=false", .off), ("ssl", .require),
+                               (#"ssl={"rejectUnauthorized":true}"#, .checkAll), ("ssl=%7B%22rejectUnauthorized%22%3Afalse%7D", .require), ("ssl={}", .require),
+                               ("sslmode=verify_full", .checkAll), ("sslmode=allow", .prefer), ("sslmode=require&sslrootcert=system", .checkAll), ("sslaccept=accept_invalid_certs", .prefer)] {
+            XCTAssertEqual(try read("postgresql://u:p@h/d?\(options)").tls, tls, options)
+        }
+        for (options, tls) in [(#"ssl={"rejectUnauthorized":true}"#, DatabaseTarget.TLS.checkAuthority), (#"ssl={"rejectUnauthorized":true,"verifyIdentity":true}"#, .checkAll), ("tls=skip-verify", .require),
+                               ("tls=preferred", .prefer), ("ssl_verify_cert=true", .checkAuthority), ("ssl_verify_identity=true", .checkAll), ("sslMode=trust", .require)] {
+            XCTAssertEqual(try read("mysql://u:p@h/d?\(options)").tls, tls, options)
+        }
+        XCTAssertEqual(try read("host=h dbname=d user=u ssl=require").tls, .require)
+    }
+
+    /// Going on without encryption would be the opposite of what these ask for.
+    func testAnUnknownWishForEncryptionIsRefused() {
+        for options in ["sslmode=TOPSECRET", "sslmode=", "ssl=TOPSECRET", "ssl={rejectUnauthorized:true}", "ssl=[1]", "tls=my-setup", "useSSL=TOPSECRET", "requireSSL=perhaps", "sslaccept=sometimes",
+                        "verifyServerCertificate=TOPSECRET", "ssl-mode=VERIFY"] {
+            for scheme in ["postgresql", "mysql"] {
+                XCTAssertThrowsError(try read("\(scheme)://u:p@h/d?\(options)"), options) {
+                    XCTAssertTrue($0.localizedDescription.contains("doesn't know the value of"), $0.localizedDescription)
+                    XCTAssertFalse($0.localizedDescription.contains("TOPSECRET"))
+                }
+            }
+        }
     }
 
     func testFiles() throws {

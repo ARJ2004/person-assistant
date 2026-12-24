@@ -61,6 +61,7 @@ final class LookupTests: AppTestCase {
         XCTAssertEqual(lookups.map(\.why), ["GATHERED", "INVESTIGATED", "CHECKED"])
         XCTAssertEqual(lookups[1].rows, [["INV-1023", "paid"]])
         XCTAssertNotNil(lookups[1].ranAt)
+        XCTAssertEqual(Set(lookups.map(\.source)), ["orders on db.internal.example.com, port 5432"])
 
         // Evidence from rows is compared by the app, and the second check needs its own.
         let claims = try app.store.claims(of: app.report(of: id).id)
@@ -78,6 +79,7 @@ final class LookupTests: AppTestCase {
         }
         let marks = app.sent.flatMap { $0.prompt.matches(of: /<database id="([0-9a-f]{8})">/).map { String($0.1) } }
         XCTAssertEqual(Set(marks).count, marks.count)
+        XCTAssertTrue(try XCTUnwrap(app.sent.first { $0.prompt.hasPrefix("# \(results)") }).prompt.contains(/\nRead at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S+\n\n/), "The rows say how old they are")
         XCTAssertTrue(app.sent.contains { $0.prompt.contains("number | status\nINV-1023 | paid\n(1 row)\n</database id=") })
         XCTAssertTrue(app.sent(with: Answers.checkTask)[0].prompt.contains("  look-up L2"), "The check knows where the statement comes from")
         XCTAssertTrue(app.sent(with: Answers.briefTask)[0].session == app.sent(with: Answers.gatherTask)[0].session)
@@ -90,7 +92,7 @@ final class LookupTests: AppTestCase {
         XCTAssertTrue(run.spec.rules.contains("PostgreSQL"))
 
         let text = try app.assistant.markdown(for: id)
-        for part in ["### In the database now", "- Invoice INV-1023 is paid. (L2)", "**L2. INVESTIGATED**", "```sql\nSELECT number, status FROM invoices", "| number | status |\n| --- | --- |\n| INV-1023 | paid |", "`look-up L2` **Confirmed**"] {
+        for part in ["### In the database now", "- Invoice INV-1023 is paid. (L2, read ", "**L2. INVESTIGATED**", "```sql\nSELECT number, status FROM invoices", "| number | status |\n| --- | --- |\n| INV-1023 | paid |", "`look-up L2` **Confirmed**"] {
             XCTAssertTrue(text.contains(part), "\(part) isn't in \(text)")
         }
         XCTAssertTrue(try app.store.questions(of: id).isEmpty, "They don't count as questions")
@@ -390,6 +392,71 @@ final class LookupTests: AppTestCase {
         XCTAssertEqual(try app.assistant.databaseLink(of: project.id)?.hiddenColumns, ["status"], "The list outlasts the connection")
     }
 
+    /// Taken away while the server is still being tried, the project leaves no string behind.
+    func testAProjectThatGoesWhileItsConnected() async throws {
+        let project = try await app.addProject()
+        app.database.holdChecks(at: app.gate("check"))
+        let assistant = app.assistant, place = project.id
+        let work = Task { try await assistant.connectDatabase(FakeDatabase.string, sshHost: nil, for: place) }
+        try await app.wait("the server to be tried") { app.database.reachedWith.count == 1 }
+        try await app.assistant.removeProject(project.id)
+        app.open(gate: "check")
+        let result = await work.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0.localizedDescription, "That project no longer exists.") }
+        XCTAssertNil(app.secrets.read(project.id))
+        XCTAssertNil(try app.assistant.databaseLink(of: project.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: app.assistant.paths.tables(of: project.id).path))
+    }
+
+    /// The same when the connection was only being changed. The earlier string doesn't come back.
+    func testAProjectThatGoesWhileItsConnectionChanges() async throws {
+        let project = try await connected()
+        app.database.holdChecks(at: app.gate("check"))
+        let count = app.database.reachedWith.count
+        let assistant = app.assistant, place = project.id
+        let work = Task { try await assistant.connectDatabase(FakeDatabase.string, sshHost: nil, for: place) }
+        try await app.wait("the server to be tried") { app.database.reachedWith.count > count }
+        try await app.assistant.removeProject(project.id)
+        app.open(gate: "check")
+        _ = await work.result
+        XCTAssertNil(app.secrets.read(project.id))
+    }
+
+    /// Rows of the database that was connected before aren't taken for the ones of today's.
+    func testRowsFromAnotherDatabaseAreMarked() async throws {
+        let project = try await connected()
+        try playEveryStep()
+        let id = try await reachReport(in: project), prompts = app.assistant.flow.prompts
+        let words = "This is from another database than the one that's connected now"
+        XCTAssertFalse(try XCTUnwrap(prompts.savedLookups(id)).contains(words))
+        XCTAssertFalse(try app.assistant.markdown(for: id).contains("From another database"))
+        let link = try await app.assistant.connectDatabase(FakeDatabase.string.replacingOccurrences(of: "/orders", with: "/staging"), sshHost: nil, for: project.id)
+        let saved = try XCTUnwrap(prompts.savedLookups(id))
+        XCTAssertEqual(saved.components(separatedBy: words).count, 4)
+        XCTAssertFalse(saved.contains("db.internal"), "The AI isn't told which")
+        XCTAssertTrue(try app.assistant.markdown(for: id).contains("From another database than the one that's connected now."))
+        XCTAssertTrue(try app.assistant.lookups(of: id).allSatisfy { $0.isElsewhere(than: link) })
+        let again = try await app.assistant.lookAgain(id)
+        XCTAssertTrue(again.allSatisfy(\.isElsewhere))
+        XCTAssertEqual(again[0].now.source, link.source)
+    }
+
+    func testWhetherTheWayIsEncryptedIsKept() async throws {
+        let project = try await app.addProject()
+        app.database.encrypts(false)
+        var link = try await app.assistant.connectDatabase(FakeDatabase.string, sshHost: nil, for: project.id)
+        XCTAssertEqual(try app.assistant.databaseLink(of: project.id)?.isEncrypted, false)
+        XCTAssertTrue(link.isExposed)
+        app.database.encrypts(true)
+        link = try await app.assistant.testDatabase(of: project.id)
+        XCTAssertEqual(link.isEncrypted, true)
+        XCTAssertFalse(link.isExposed)
+        app.database.encrypts(false)
+        link = try await app.assistant.connectDatabase(FakeDatabase.string, sshHost: "bastion", for: project.id)
+        XCTAssertFalse(link.isExposed, "SSH encrypts it")
+        for host in ["localhost", "127.0.0.1", "::1"] { link.sshHost = nil; link.host = host; XCTAssertFalse(link.isExposed, host) }
+    }
+
     func testLongResultsAreCut() async throws {
         let project = try await connected()
         app.database.answer("invoices", ["id", "note"], (1...50).map { ["\($0)", String(repeating: "x", count: 501)] }, isCut: false)
@@ -579,10 +646,19 @@ final class LookupTests: AppTestCase {
         var failed = lookup
         failed.label = "L3"; failed.state = .failed
         let checker = EvidenceChecker(folders: [], lookups: [lookup, failed])
-        for quote in ["9", "in progress", "INV-1023 | in progress", "INV-1023|in progress|9", "status: in progress", "status=in progress", "NULL", "1023", "INV-1023 | in progress | 9\nINV-1024 | NULL"] {
+        for quote in ["9", "in progress", "INV-1023 | in progress", "INV-1023|in progress|9", "status: in progress", "status=in progress", "NULL", "INV-1023 | in progress | 9\nINV-1024 | NULL", "in progress | 9",
+                      "| INV-1023 | in progress | 9 |", "number: INV-1023 | status: in progress", "INV-1024 | NULL | (hidden)"] {
             XCTAssertTrue(checker.matches(file: "lookup:L2", line: 0, quote: quote), quote)
         }
-        for quote in ["1", "99", "paid", "", " ", "(hidden)", "INV-1024 | in progress", "status: 9"] { XCTAssertFalse(checker.matches(file: "lookup:L2", line: 0, quote: quote), quote) }
+        for quote in ["1", "99", "paid", "", " ", "(hidden)", "INV-1024 | in progress", "status: 9", "1023", "INV", "progress", "INV-1023 | in", "1023 | in progress", "progress | 9", "in progress 9",
+                      "INV-1023 | 9", "INV-1024 | NULL\nINV-1023 | in progress", "INV-1023 | in progress | 9 | INV-1024", "count: (hidden)", "INV-1023 |"] { XCTAssertFalse(checker.matches(file: "lookup:L2", line: 0, quote: quote), quote) }
+        var odd = lookup
+        odd.rows = [["unpaid", "a\nb", String(repeating: "x", count: 500) + DatabaseFlow.cutMark], ["100", "200", nil]]
+        for quote in ["unpaid", "a\\nb", "unpaid | a\\nb", String(repeating: "x", count: 500), "100 | 200"] { XCTAssertTrue(EvidenceChecker.holds(odd, quote), quote) }
+        for quote in ["paid", "a", "xxx", "00", "00 | 20", "200 | 100"] { XCTAssertFalse(EvidenceChecker.holds(odd, quote), quote) }
+        odd.rows = [["INV-1", "", "paid"], ["", "", ""]]
+        for quote in ["INV-1 |  | paid", "INV-1 | "] { XCTAssertTrue(EvidenceChecker.holds(odd, quote), quote) }
+        for quote in ["INV-1 | paid", " | ", "x"] { XCTAssertFalse(EvidenceChecker.holds(odd, quote), quote) }
         XCTAssertFalse(checker.matches(file: "lookup:L3", line: 0, quote: "9"))
         XCTAssertFalse(checker.matches(file: "lookup:L9", line: 0, quote: "9"))
     }

@@ -38,6 +38,30 @@ final class DatabaseWordsTests: XCTestCase {
         }
     }
 
+    func testTheWayToTheServerIsSaid() {
+        func link(_ isEncrypted: Bool?, host: String = "db.example.com", ssh: String? = nil, kind: DatabaseKind = .postgres) -> DatabaseLink {
+            DatabaseLink(projectID: "p", kind: kind, host: host, database: "orders", sshHost: ssh, isEncrypted: isEncrypted)
+        }
+        XCTAssertEqual(DatabaseWords.way(of: link(true)), "Encrypted")
+        XCTAssertEqual(DatabaseWords.way(of: link(false)), "Not encrypted")
+        XCTAssertTrue(link(false).isExposed)
+        XCTAssertEqual(DatabaseWords.way(of: link(false, host: "localhost")), "Not encrypted, and it stays on this Mac")
+        XCTAssertEqual(DatabaseWords.way(of: link(false, ssh: "bastion")), "Encrypted by SSH")
+        XCTAssertNil(DatabaseWords.way(of: link(nil)), "Not tested since the app can tell")
+        XCTAssertNil(DatabaseWords.way(of: link(false, host: "", kind: .sqlite)))
+        for safe in [link(true), link(nil), link(false, host: "127.0.0.1"), link(false, ssh: "bastion"), link(false, host: "", kind: .sqlite)] { XCTAssertFalse(safe.isExposed) }
+    }
+
+    func testTheWarningAboutWriting() {
+        func link(_ canWrite: Bool?, _ kind: DatabaseKind = .postgres) -> DatabaseLink { DatabaseLink(projectID: "p", kind: kind, host: "h", database: "orders", user: "app", canWrite: canWrite) }
+        XCTAssertTrue(DatabaseWords.needsWarning(link(true)))
+        XCTAssertTrue(DatabaseWords.needsWarning(link(nil)), "Not knowing isn't safe")
+        XCTAssertFalse(DatabaseWords.needsWarning(link(false)))
+        XCTAssertFalse(DatabaseWords.needsWarning(link(nil, .sqlite)))
+        XCTAssertEqual(DatabaseWords.writeWarning(for: link(true)), "The user app could also change data")
+        XCTAssertTrue(DatabaseWords.writeDetail.contains("Only a user that can't write is a real wall"))
+    }
+
     func testASentenceEndsOnce() {
         XCTAssertEqual("It stopped".closed, "It stopped.")
         XCTAssertEqual("It stopped.".closed, "It stopped.")
@@ -63,6 +87,21 @@ final class DatabaseResultTests: XCTestCase {
         XCTAssertNil(findings.groups[2].lookup)
         XCTAssertEqual(findings.others.map(\.label), ["L3"])
         XCTAssertEqual(findings.failed.map(\.failureWords), ["A look-up failed: Why L4. Too slow.", "The app didn't run a look-up: Why L5. It gave no reason."])
+    }
+
+    func testRowsSayWhenAndWhereTheyWereRead() {
+        let link = DatabaseLink(projectID: "p", kind: .postgres, host: "db.example.com", port: 5432, database: "orders")
+        var old = lookup("L1", at: 1000), now = lookup("L2", at: 2000)
+        old.source = "staging on db.example.com, port 5432"
+        now.source = link.source
+        XCTAssertTrue(now.readWords(connected: link).hasPrefix("Read "))
+        XCTAssertFalse(now.readWords(connected: link).contains("another database"))
+        XCTAssertTrue(old.readWords(connected: link).hasSuffix("From another database than the one that's connected now: staging on db.example.com, port 5432."))
+        XCTAssertFalse(old.readWords(connected: nil).contains("another database"))
+        XCTAssertEqual(lookup("L3").readWords(connected: link).contains("another database"), false, "Saved before the app kept it")
+        XCTAssertEqual(DatabaseFindings([], lookups: [now]).words(connected: link), "Read from orders on db.example.com while the report was written. It may have changed since.")
+        XCTAssertTrue(DatabaseFindings([], lookups: [now, old]).words(connected: link).hasPrefix("Some of this was read from another database"))
+        XCTAssertTrue(DatabaseFindings([], lookups: [old]).words(connected: link).hasPrefix("Read from another database"))
     }
 
     func testAChangedValueIsNamedAndMarked() {
