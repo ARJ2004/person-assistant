@@ -64,14 +64,7 @@ final class DatabaseScreenTests: AssistantTestCase {
     }
 
     func testTheStringIsHiddenAndLeavesNoTrace() async throws {
-        @Observable final class Box { var text = "", isShown = false, sent = 0 }
-        struct Host: View {
-            @Bindable var box: Box
-            var body: some View {
-                SecretField(label: "Connection string", prompt: "Paste it here", text: $box.text, isShown: $box.isShown, onSubmit: { box.sent += 1 }).frame(width: 400)
-            }
-        }
-        let box = Box(), window = show(Host(box: box), width: 420, height: 100)
+        let box = SecretTyping(), window = show(SecretHost(box: box), width: 420, height: 100)
         defer { window.close() }
         var pair: SecretFieldPair?
         await eventually("There's no field") { pair = find(SecretFieldPair.self, in: window.contentView); return pair?.fields.first?.currentEditor() != nil }
@@ -131,5 +124,17 @@ final class DatabaseScreenTests: AssistantTestCase {
         XCTAssertNil(model.databasePreview)
         XCTAssertNil(model.databaseLink(of: ids.portal))
         XCTAssertEqual(model.lookups(ofRequest: ids.report), [])
+    }
+}
+
+@Observable private final class SecretTyping {
+    var text = ""
+    var isShown = false
+    var sent = 0
+}
+private struct SecretHost: View {
+    @Bindable var box: SecretTyping
+    var body: some View {
+        SecretField(label: "Connection string", prompt: "Paste it here", text: $box.text, isShown: $box.isShown, onSubmit: { box.sent += 1 }).frame(width: 400)
     }
 }
